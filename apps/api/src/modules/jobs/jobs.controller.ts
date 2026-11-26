@@ -141,6 +141,14 @@ export const jobsController = {
         res.status(StatusCodes.OK).json({ status: 'success', data: { job } });
     },
 
+    followUp: async (req: Request, res: Response) => {
+        const input = z
+            .object({ title: z.string().max(200).optional(), note: z.string().max(2000).optional() })
+            .parse(req.body ?? {});
+        const job = await jobsService.followUp(req.params.id, req.user!.companyId, req.user!.userId, input);
+        res.status(StatusCodes.CREATED).json({ status: 'success', data: { job } });
+    },
+
     completeByOffice: async (req: Request, res: Response) => {
         const { note } = z.object({ note: z.string().max(1000).optional() }).parse(req.body ?? {});
         const job = await jobsService.completeByOffice(

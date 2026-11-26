@@ -1884,6 +1884,42 @@ export const jobsService = {
      * apply. Any clock still running on this job is stopped at now. A canceled
      * or already-completed job is refused.
      */
+    /**
+     * Follow-up job (a return visit, the part that was on order, the quote that
+     * came out of this job): same customer and site, unscheduled, pointing back
+     * to the original in its description and timeline. Nothing is copied that
+     * belongs to the first visit (line items, checklist, photos, time).
+     */
+    followUp: async (id: string, companyId: string, userId: string, input: { title?: string; note?: string } = {}) => {
+        const source = await prisma.job.findFirst({ where: { id, companyId, deletedAt: null } });
+        if (!source) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
+        const ref = '#' + source.id.slice(0, 8);
+        const title = (input.title?.trim() || 'Follow-up: ' + source.title).slice(0, 200);
+        const description = ['Follow-up to job ' + ref + ' (' + source.title + ').', input.note?.trim()]
+            .filter(Boolean)
+            .join('\n\n');
+        const job = await prisma.job.create({
+            data: {
+                companyId,
+                customerId: source.customerId,
+                propertyId: source.propertyId,
+                branchId: source.branchId,
+                projectId: source.projectId,
+                templateId: source.templateId,
+                requiredSkills: source.requiredSkills,
+                priority: source.priority,
+                title,
+                description,
+                status: 'REQUESTED',
+            },
+            include: { customer: true, property: true },
+        });
+        await prisma.jobTimelineEvent.create({
+            data: { companyId, jobId: source.id, type: 'NOTE', message: 'Follow-up job created: ' + job.id.slice(0, 8), actorId: userId },
+        }).catch(() => undefined);
+        return job;
+    },
+
     completeByOffice: async (id: string, companyId: string, userId: string, note?: string) => {
         const job = await prisma.job.findFirst({ where: { id, companyId, deletedAt: null } });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);

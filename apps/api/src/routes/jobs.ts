@@ -26,6 +26,8 @@ jobRouter.post('/:id/cancel', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catch
 jobRouter.post('/:id/reopen', restrictTo('ADMIN', 'OFFICE'), catchAsync(jobsController.reopen));
 // Office completion without field events: no time entries, no customer messages.
 jobRouter.post('/:id/complete', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(jobsController.completeByOffice));
+// Return visit / follow-up: new unscheduled job for the same customer and site.
+jobRouter.post('/:id/follow-up', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR'), catchAsync(jobsController.followUp));
 jobRouter.delete('/:id', restrictTo('ADMIN', 'OFFICE'), catchAsync(jobsController.softDelete));
 // Field writes carry an Idempotency-Key so a replayed offline action runs once.
 jobRouter.patch('/:id/status', idempotency, catchAsync(jobsController.updateStatus));

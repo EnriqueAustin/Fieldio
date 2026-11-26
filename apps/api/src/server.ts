@@ -1,3 +1,5 @@
+// Must be first: error tracking hooks Node before the app loads.
+import './instrument';
 import express from 'express';
 import { createServer } from 'http';
 import cors from 'cors';

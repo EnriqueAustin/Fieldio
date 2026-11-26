@@ -36,3 +36,7 @@ Thumbs.db
 /apps/web/test-results/
 /apps/web/blob-report/
 /apps/web/playwright/.cache/
+!.env.prod.example
+
+# Production database backups (deploy/backup.sh)
+deploy/backups/

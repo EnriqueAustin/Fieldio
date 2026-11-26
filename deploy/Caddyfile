@@ -1,0 +1,17 @@
+# Automatic HTTPS (Let's Encrypt) for both hosts. The web app and the API must
+# share a parent domain (app.example.co.za + api.example.co.za) so the login
+# refresh cookie (SameSite=Lax) is sent and techs stay signed in.
+{
+	email {$ACME_EMAIL}
+}
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:3000
+}
+
+{$API_DOMAIN} {
+	encode zstd gzip
+	# Socket.io (live job updates) upgrades to WebSockets through this proxy.
+	reverse_proxy api:3001
+}

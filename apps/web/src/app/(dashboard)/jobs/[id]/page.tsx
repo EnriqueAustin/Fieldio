@@ -40,6 +40,7 @@ import { format } from "date-fns";
 import { StatusPill } from "@/components/ui/status-pill";
 import { useAuthStore } from "@/store/auth";
 import { JobOfficeControls } from "@/components/jobs/job-office-controls";
+import { JobNextStep } from "@/components/jobs/job-next-step";
 import { CertificatesSection } from "@/components/forms/certificates-section";
 import {
     Dialog,
@@ -495,6 +496,25 @@ export default function JobDetailPage() {
                     </div>
                     )}
                 </div>
+
+                {isOffice && (
+                    <div className="mt-4">
+                        <JobNextStep
+                            job={{
+                                id: job.id,
+                                status: job.status,
+                                techId: job.techId,
+                                vanId: job.vanId,
+                                scheduledStart: job.scheduledStart,
+                                customer: job.customer,
+                                invoice: job.invoice,
+                                techName: job.tech ? [job.tech.firstName, job.tech.lastName].filter(Boolean).join(" ") || job.tech.email : job.van?.name ?? null,
+                            }}
+                            canBill={role === "ADMIN" || role === "OFFICE"}
+                            onCreateInvoice={generateInvoice}
+                        />
+                    </div>
+                )}
 
                 {isOffice && (
                     <div className="mt-4 border-t border-border/60 pt-4">

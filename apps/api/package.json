@@ -3,18 +3,19 @@
     "version": "0.0.0",
     "private": true,
     "scripts": {
-        "build": "tsc",
+        "build": "tsc --noEmit -p . && node build.mjs",
         "dev": "tsx --watch src/server.ts",
         "lint": "tsc --noEmit",
         "test": "vitest run",
         "test:watch": "vitest",
         "test:legacy": "node --experimental-strip-types scripts/test.ts",
-        "start": "node dist/server.js"
+        "start": "node --enable-source-maps dist/server.js"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.600.0",
         "@aws-sdk/s3-request-presigner": "^3.600.0",
         "@fieldio/database": "*",
+        "@sentry/node": "^8.55.0",
         "@types/pdfkit": "^0.17.6",
         "bcryptjs": "^2.4.3",
         "cookie-parser": "^1.4.6",

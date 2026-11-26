@@ -1,0 +1,114 @@
+# Deploying Fieldio (soft launch)
+
+One small Linux server runs everything: the web app, the API, Postgres, HTTPS and nightly backups. A 2 vCPU / 4 GB VPS is enough for the first few companies. Pick a host in South Africa or nearby (for example, Johannesburg or Cape Town) for speed and POPIA comfort.
+
+## 1. Before you start
+
+You need:
+
+- **A server:** Ubuntu 22.04 or 24.04 with Docker and the Docker Compose plugin.
+- **A domain with two DNS A records pointing at the server**, both under the same parent domain:
+  - `app.yourdomain.co.za` for the web app.
+  - `api.yourdomain.co.za` for the API.
+
+  They must share the parent domain, or techs get logged out (the sign-in cookie is `SameSite=Lax`).
+- **Ports 80 and 443 open.** Caddy uses them to get and renew Let's Encrypt certificates automatically.
+- **Accounts for the services you'll switch on:**
+  - Resend (email).
+  - An S3-compatible bucket (photos and PDFs), for example AWS `af-south-1` or Cloudflare R2.
+  - Optional: Twilio (SMS), WhatsApp Cloud API, and Sentry (error alerts).
+
+## 2. First deploy
+
+```bash
+git clone <your repo> fieldio && cd fieldio/deploy
+cp .env.prod.example .env.prod
+nano .env.prod                                  # fill it in (see below)
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+docker compose -f docker-compose.prod.yml --env-file .env.prod ps
+```
+
+What to fill in, in `.env.prod`:
+
+| Setting | How |
+|---|---|
+| `APP_DOMAIN`, `API_DOMAIN`, `ACME_EMAIL` | Your two hostnames, and an email address for certificate notices. |
+| `POSTGRES_PASSWORD` | A long random value: `openssl rand -hex 24`. |
+| `JWT_SECRET`, `JWT_REFRESH_SECRET` | Two **different** values, each from `openssl rand -hex 32`. |
+| `VAPID_*` | Run `npx web-push generate-vapid-keys` once. Phone job alerts need these, and HTTPS. |
+| `SENTRY_DSN` | From sentry.io → your project → Client Keys. Leave it empty to switch Sentry off. Only server errors (5xx) are sent, without request bodies or cookies. |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Verify your sending domain in Resend first. |
+| `S3_*` | The bucket, its keys, and `S3_PUBLIC_URL`. |
+
+The API applies database migrations by itself on every start.
+
+Check it's up:
+
+- `https://api.yourdomain.co.za/health` returns `{"status":"ok"}`.
+- `https://app.yourdomain.co.za` shows the sign-in page.
+
+## 3. Add a company (each demo customer)
+
+Public sign-up is off (`ALLOW_PUBLIC_REGISTRATION=false`), so you create each company yourself:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec api \
+  node dist/create-company.js --company "Mthembu Plumbing" --email owner@mthembu.co.za --first Sipho --last Mthembu
+```
+
+The command prints a **temporary password once** and the company's public booking link. Send the owner the login details, and ask them to change the password after signing in.
+
+Then, with the owner, in the app:
+
+1. **Settings → Company:** upload the logo, add the VAT number, bank (EFT) details and business hours. Business hours drive the online booking windows.
+2. **Settings → Team:**
+   - Add technicians.
+   - Tick **Issue CoC** for qualified people.
+   - Set **Cost / hour** so job costing shows real profit.
+3. **Price book:** add cost prices as well as sell prices. Without cost prices, job costing flags the profit as incomplete.
+4. **Forms:** switch on the SANS 10142-1 or PIRB certificate templates. If a form should be required, limit it to the job types that need it.
+5. Put the booking link (`https://app.yourdomain.co.za/book/<company id>`) on their website or Google profile.
+
+## 4. Backups
+
+- **What runs:** the `backup` container writes `deploy/backups/fieldio-YYYYmmdd-HHMM.sql.gz` once when it starts, then every night (default 00:00 UTC, which is 02:00 SAST). It keeps 14 days.
+- **Copy them off the server.** A backup on the same disk won't survive losing the server. For example, a nightly cron job on the host:
+
+  ```bash
+  rclone copy /path/to/fieldio/deploy/backups remote:fieldio-backups --max-age 48h
+  ```
+
+- **Test a restore** before you rely on it. This restores into a scratch database:
+
+  ```bash
+  docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
+    sh -c 'createdb -U "$POSTGRES_USER" restore_test && gunzip -c | psql -U "$POSTGRES_USER" -d restore_test' \
+    < backups/fieldio-YYYYmmdd-HHMM.sql.gz
+  ```
+
+## 5. Updating
+
+```bash
+cd fieldio && git pull
+cd deploy && docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+```
+
+Migrations run when the API starts. Every migration so far only adds things, so an update doesn't take anything away.
+
+## 6. Day-to-day checks
+
+| What | Where |
+|---|---|
+| Is it up? | `docker compose ... ps`, and `/health` on the API. |
+| API logs | `docker compose ... logs -f api` |
+| Errors | Sentry (an email arrives for each new error). |
+| Backups | `ls -lh deploy/backups` shows one file per night. |
+
+## 7. Before the first real customer
+
+Do a real-phone test on the production URL:
+
+1. Install the app to the home screen (Android Chrome, or iOS Safari → Share → Add to Home Screen).
+2. Turn on job alerts. Assign a job from the office and check the alert arrives with the app closed.
+3. Switch airplane mode on, then work the job: start the route, arrive, tick the checklist, take a photo, get a signature. Switch airplane mode off and check everything syncs and the customer gets their messages.
+4. Log out with nothing waiting to sync, and check the app opens empty.

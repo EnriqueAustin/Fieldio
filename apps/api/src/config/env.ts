@@ -106,6 +106,8 @@ export const envSchema = z.object({
     // Blank values (as copied from .env.example) count as unset.
     VAPID_PUBLIC_KEY: z.preprocess(blankToUndefined, z.string().optional()),
     VAPID_PRIVATE_KEY: z.preprocess(blankToUndefined, z.string().optional()),
+    SENTRY_DSN: z.preprocess(blankToUndefined, z.string().url().optional()),
+    SENTRY_ENVIRONMENT: z.preprocess(blankToUndefined, z.string().optional()),
     VAPID_SUBJECT: z.preprocess(
         blankToUndefined,
         z.string().regex(/^(mailto:|https:\/\/)/, 'VAPID_SUBJECT must start with mailto: or https://').optional(),
