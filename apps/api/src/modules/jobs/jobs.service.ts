@@ -370,6 +370,75 @@ async function getJobNotes(companyId: string, jobIds: string[]) {
     }));
 }
 
+export interface JobListFilters {
+    // Scheduled window, e.g. today or this week.
+    from?: Date;
+    to?: Date;
+    // Done but not billed (also reachable as status=TO_INVOICE).
+    uninvoiced?: boolean;
+    // Free text: title, customer, site address, or the short job id.
+    q?: string;
+    // A user id, or "unassigned" for jobs with neither a tech nor a van.
+    techId?: string;
+    sort?: 'recent' | 'scheduled';
+}
+
+const JOB_STATUSES = ['REQUESTED', 'ASSIGNED', 'EN_ROUTE', 'ON_SITE', 'PAUSED', 'COMPLETED', 'CANCELED'];
+
+/** The office jobs-list filter, shared by the list and its tab counts. Always
+ *  scoped to the caller's company. `status` also takes two virtual views:
+ *  UNSCHEDULED (open, no start time) and TO_INVOICE (completed, not billed). */
+export function buildJobListWhere(
+    companyId: string,
+    f: JobListFilters & { status?: string; branchId?: string },
+): any {
+    const and: any[] = [{ companyId, deletedAt: null }];
+    if (f.branchId) and.push({ branchId: f.branchId });
+
+    if (f.status === 'UNSCHEDULED') {
+        and.push({ scheduledStart: null, status: { notIn: ['COMPLETED', 'CANCELED'] } });
+    } else if (f.status === 'TO_INVOICE') {
+        and.push({ status: 'COMPLETED' });
+        and.push({ OR: [{ invoice: { is: null } }, { invoice: { is: { status: 'VOID' } } }] });
+    } else if (f.status === 'IN_PROGRESS') {
+        and.push({ status: { in: ['EN_ROUTE', 'ON_SITE', 'PAUSED'] } });
+    } else if (f.status && JOB_STATUSES.includes(f.status)) {
+        and.push({ status: f.status });
+    }
+
+    if (f.uninvoiced) {
+        and.push({ OR: [{ invoice: { is: null } }, { invoice: { is: { status: 'VOID' } } }] });
+    }
+    if (f.from || f.to) {
+        and.push({
+            scheduledStart: {
+                ...(f.from ? { gte: f.from } : {}),
+                ...(f.to ? { lt: f.to } : {}),
+            },
+        });
+    }
+    if (f.techId === 'unassigned') {
+        and.push({ techId: null, vanId: null });
+    } else if (f.techId) {
+        // A tech's work includes jobs dispatched to the van they crew.
+        and.push({ OR: [{ techId: f.techId }, { van: { members: { some: { userId: f.techId } } } }] });
+    }
+    const q = f.q?.trim();
+    if (q) {
+        const contains = { contains: q, mode: 'insensitive' as const };
+        and.push({
+            OR: [
+                { title: contains },
+                { customer: { name: contains } },
+                { property: { addressLine1: contains } },
+                { property: { city: contains } },
+                ...(/^[0-9a-f-]{4,36}$/i.test(q) ? [{ id: { startsWith: q.toLowerCase() } }] : []),
+            ],
+        });
+    }
+    return { AND: and };
+}
+
 export const jobsService = {
     create: async (companyId: string, userId: string, input: z.infer<typeof createJobSchema>) => {
         const parsed = createJobSchema.parse(input);
@@ -937,27 +1006,59 @@ export const jobsService = {
         });
     },
 
-    getAll: async (companyId: string, page = 1, limit = 20, status?: string, branchId?: string) => {
+    getAll: async (
+        companyId: string,
+        page = 1,
+        limit = 20,
+        status?: string,
+        branchId?: string,
+        opts: JobListFilters = {},
+    ) => {
         const skip = (page - 1) * limit;
-        const where: any = { companyId, deletedAt: null };
-        if (status) where.status = status;
-        if (branchId) where.branchId = branchId;
+        const where = buildJobListWhere(companyId, { ...opts, status, branchId });
+        const windowed = Boolean(opts.from || opts.to);
+        const orderBy: any =
+            status === 'TO_INVOICE'
+                ? [{ actualEnd: { sort: 'desc', nulls: 'last' } }, { updatedAt: 'desc' }]
+                : windowed || opts.sort === 'scheduled'
+                ? [{ scheduledStart: { sort: 'asc', nulls: 'last' } }, { updatedAt: 'desc' }]
+                : { updatedAt: 'desc' };
 
         const [items, total] = await Promise.all([
             prisma.job.findMany({
                 where,
                 skip,
                 take: limit,
-                orderBy: { updatedAt: 'desc' },
+                orderBy,
                 include: {
                     customer: { select: { name: true } },
+                    property: { select: { addressLine1: true, city: true } },
                     tech: { select: { id: true, email: true, firstName: true, lastName: true } },
+                    van: { select: { id: true, name: true } },
                 },
             }),
             prisma.job.count({ where }),
         ]);
 
         return { items, total, page, totalPages: Math.ceil(total / limit) };
+    },
+
+    /** Badge counts for the jobs list tabs under the same search/tech/date/branch
+     *  filters as the list (status itself is what's being counted). */
+    getListCounts: async (companyId: string, branchId: string | undefined, opts: JobListFilters = {}) => {
+        const base = buildJobListWhere(companyId, { ...opts, branchId });
+        const [byStatus, unscheduled, toInvoice] = await Promise.all([
+            prisma.job.groupBy({ by: ['status'], where: base, _count: { _all: true } }),
+            prisma.job.count({ where: buildJobListWhere(companyId, { ...opts, branchId, status: 'UNSCHEDULED' }) }),
+            prisma.job.count({ where: buildJobListWhere(companyId, { ...opts, branchId, status: 'TO_INVOICE' }) }),
+        ]);
+        const counts: Record<string, number> = { ALL: 0, UNSCHEDULED: unscheduled, TO_INVOICE: toInvoice };
+        for (const row of byStatus as any[]) {
+            counts[row.status] = row._count._all;
+            counts.ALL += row._count._all;
+        }
+        counts.IN_PROGRESS = (counts.EN_ROUTE ?? 0) + (counts.ON_SITE ?? 0) + (counts.PAUSED ?? 0);
+        return counts;
     },
 
     updateStatus: async (

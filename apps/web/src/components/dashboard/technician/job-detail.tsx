@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { ChevronLeft } from "lucide-react";
+import { Check, ChevronLeft, Pause } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
 import { ActiveJobHeader } from "./active-job-header";
 import { WorkTab } from "./work-tab";
@@ -18,6 +18,8 @@ import type { useJobPhotos } from "./use-photos";
 import type { useSignature } from "./use-signature";
 import type { useJobSummary } from "./use-job-summary";
 import type { useJobProgress } from "./use-job-progress";
+
+export type JobDetailTab = "work" | "media" | "closeout";
 
 interface JobDetailProps {
     job: TechnicianJob;
@@ -43,6 +45,8 @@ interface JobDetailProps {
     // action bar. On desktop the status button stays in the header.
     mobile?: boolean;
     onBack?: () => void;
+    // Tab to open on (e.g. "closeout" from the home "Finish closeout" button).
+    initialTab?: JobDetailTab;
 }
 
 export function JobDetail({
@@ -67,6 +71,7 @@ export function JobDetail({
     quoteSending,
     mobile = false,
     onBack,
+    initialTab = "work",
 }: JobDetailProps) {
     const tabsRef = useRef<HTMLDivElement>(null);
     // A required-before-completion form (e.g. a CoC template the office flagged)
@@ -110,7 +115,7 @@ export function JobDetail({
             />
 
             <Tabs
-                defaultValue="work"
+                defaultValue={initialTab}
                 onValueChange={() => {
                     // Each tab is a distinct step (audit P2 #11): reset to the tab bar
                     // on switch so a deep scroll in one tab doesn't carry into the next.
@@ -122,9 +127,34 @@ export function JobDetail({
                 }}
             >
                 <TabsList ref={tabsRef} className="grid h-[52px] w-full grid-cols-3">
-                    <TabsTrigger className="min-h-[44px]" value="work">Work</TabsTrigger>
-                    <TabsTrigger className="min-h-[44px]" value="media">Media</TabsTrigger>
-                    <TabsTrigger className="min-h-[44px]" value="closeout">Done</TabsTrigger>
+                    <TabsTrigger className="min-h-[44px] gap-1.5" value="work">
+                        Work
+                        {checklistRequired > 0 && (
+                            <span
+                                className={`rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${
+                                    checklistCompleted === checklistRequired
+                                        ? "bg-emerald-100 text-emerald-700"
+                                        : "bg-slate-200 text-slate-600"
+                                }`}
+                            >
+                                {checklistCompleted}/{checklistRequired}
+                            </span>
+                        )}
+                    </TabsTrigger>
+                    <TabsTrigger className="min-h-[44px] gap-1.5" value="media">
+                        Media
+                        {job.photos.length > 0 && (
+                            <span className="rounded-full bg-slate-200 px-1.5 text-[11px] font-semibold tabular-nums text-slate-600">
+                                {job.photos.length}
+                            </span>
+                        )}
+                    </TabsTrigger>
+                    <TabsTrigger className="min-h-[44px] gap-1.5" value="closeout">
+                        Done
+                        {job.signatures.length > 0 && (
+                            <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        )}
+                    </TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="work" className="space-y-4">
@@ -179,46 +209,56 @@ export function JobDetail({
 
             {/* Sticky primary status action — always thumb-reachable above the bottom nav. */}
             {mobile && (
-                <div className="fixed inset-x-0 bottom-[var(--mobile-nav-h)] z-40 border-t border-border bg-background/95 px-4 py-3 backdrop-blur md:hidden">
-                    {primary ? (
-                        <button
-                            type="button"
-                            // Never blocked by an earlier change that is still syncing: the
-                            // FIFO field-ops queue orders it behind that one, and the
-                            // optimistic status has already advanced `primary`.
-                            disabled={primaryDisabled}
-                            onClick={() =>
-                                statusMutation.mutate({ jobId: job.id, status: primary.nextStatus })
-                            }
-                            className="flex min-h-[52px] w-full items-center justify-center rounded-xl bg-primary text-base font-semibold text-primary-foreground transition active:scale-[0.99] disabled:opacity-50"
-                        >
-                            {primary.label}
-                        </button>
-                    ) : (
-                        <button
-                            type="button"
-                            disabled
-                            className="min-h-[52px] w-full rounded-xl bg-emerald-600 text-base font-semibold text-white disabled:opacity-70"
-                        >
-                            Job completed
-                        </button>
-                    )}
+                <div className="fixed inset-x-0 bottom-[var(--mobile-nav-h)] z-40 border-t border-border bg-background/95 px-4 pb-3 pt-2 backdrop-blur md:hidden">
                     {primaryDisabled && (
-                        <p className="mt-1.5 text-center text-xs text-amber-700">
+                        <p className="mb-1.5 text-center text-xs text-amber-700">
                             {blockReason ?? "Finish the checklist and capture a signature to complete."}
                         </p>
                     )}
-                    {secondary && (
-                        <button
-                            type="button"
-                            onClick={() =>
-                                statusMutation.mutate({ jobId: job.id, status: secondary.nextStatus })
-                            }
-                            className="mt-2 flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-300 text-sm font-semibold transition active:scale-[0.99]"
-                        >
-                            {secondary.label}
-                        </button>
-                    )}
+                    <div className="flex gap-2">
+                        {primary ? (
+                            <button
+                                type="button"
+                                // Never blocked by an earlier change that is still syncing: the
+                                // FIFO field-ops queue orders it behind that one, and the
+                                // optimistic status has already advanced `primary`.
+                                disabled={primaryDisabled}
+                                onClick={() =>
+                                    statusMutation.mutate({ jobId: job.id, status: primary.nextStatus })
+                                }
+                                className="flex min-h-[52px] flex-1 items-center justify-center rounded-xl bg-primary text-base font-semibold text-primary-foreground transition active:scale-[0.99] disabled:opacity-50"
+                            >
+                                {primary.label}
+                            </button>
+                        ) : (
+                            <button
+                                type="button"
+                                disabled
+                                className="min-h-[52px] flex-1 rounded-xl bg-emerald-600 text-base font-semibold text-white disabled:opacity-70"
+                            >
+                                Job completed
+                            </button>
+                        )}
+                        {secondary && (
+                            <button
+                                type="button"
+                                aria-label={secondary.label}
+                                onClick={() =>
+                                    statusMutation.mutate({ jobId: job.id, status: secondary.nextStatus })
+                                }
+                                className="flex min-h-[52px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-4 text-sm font-semibold transition active:scale-[0.99]"
+                            >
+                                {secondary.nextStatus === "PAUSED" ? (
+                                    <>
+                                        <Pause className="h-4 w-4" />
+                                        Pause
+                                    </>
+                                ) : (
+                                    "On site"
+                                )}
+                            </button>
+                        )}
+                    </div>
                 </div>
             )}
         </div>

@@ -1,17 +1,35 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery, keepPreviousData } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import api from "../../../lib/api";
-import { format } from "date-fns";
+import { addDays, format, isToday, isTomorrow, startOfWeek } from "date-fns";
 import { Avatar, AvatarFallback } from "../../../components/ui/avatar";
 import { StatusPill } from "../../../components/ui/status-pill";
-import { Briefcase, Plus, Search, Calendar as CalIcon, Zap, ChevronLeft, ChevronRight, Download } from "lucide-react";
-import { cn } from "../../../lib/utils";
+import {
+    Briefcase,
+    Plus,
+    Search,
+    Zap,
+    ChevronLeft,
+    ChevronRight,
+    Download,
+    MapPin,
+    Truck,
+    X,
+} from "lucide-react";
+import { cn, displayName } from "../../../lib/utils";
 import { downloadCsv, csvDate, csvSlug, type CsvColumn } from "../../../lib/csv";
 import { toast } from "../../../components/ui/use-toast";
+
+interface Person {
+    id: string;
+    email: string;
+    firstName?: string | null;
+    lastName?: string | null;
+}
 
 interface Job {
     id: string;
@@ -19,12 +37,14 @@ interface Job {
     status: string;
     priority: string;
     scheduledStart: string | null;
+    scheduledEnd?: string | null;
+    actualEnd?: string | null;
     customer: { name: string };
-    tech: { email: string } | null;
+    property?: { addressLine1: string; city: string } | null;
+    tech: Person | null;
+    van?: { id: string; name: string } | null;
 }
 
-// GET /jobs returns a page of rows plus pagination meta. There is no per-status
-// count endpoint, so the filter tabs carry no badge counts.
 interface JobsResponse {
     items: Job[];
     total: number;
@@ -32,40 +52,162 @@ interface JobsResponse {
     totalPages: number;
 }
 
-const FILTERS = ["ALL", "REQUESTED", "ASSIGNED", "EN_ROUTE", "ON_SITE", "PAUSED", "COMPLETED"] as const;
-type FilterValue = (typeof FILTERS)[number];
+// Tabs follow how the office thinks about the work (Jobber/Tradify style), not
+// the raw enum. UNSCHEDULED, IN_PROGRESS and TO_INVOICE are server-side views.
+const TABS = [
+    { value: "ALL", label: "All" },
+    { value: "UNSCHEDULED", label: "Unscheduled" },
+    { value: "REQUESTED", label: "Requested" },
+    { value: "ASSIGNED", label: "Scheduled" },
+    { value: "IN_PROGRESS", label: "In progress" },
+    { value: "COMPLETED", label: "Completed" },
+    { value: "TO_INVOICE", label: "To invoice" },
+    { value: "CANCELED", label: "Canceled" },
+] as const;
+type TabValue = (typeof TABS)[number]["value"];
+// Upcoming work reads best in schedule order; history reads newest first.
+const SCHEDULE_ORDER_TABS: TabValue[] = ["UNSCHEDULED", "REQUESTED", "ASSIGNED", "IN_PROGRESS"];
+
+const WHEN_OPTIONS = [
+    { value: "", label: "Any date" },
+    { value: "today", label: "Today" },
+    { value: "tomorrow", label: "Tomorrow" },
+    { value: "week", label: "This week" },
+    { value: "next7", label: "Next 7 days" },
+    { value: "past", label: "Before today" },
+] as const;
+type WhenValue = (typeof WHEN_OPTIONS)[number]["value"];
+
 const LIMIT = 25;
 
-interface Branch { id: string; name: string }
+interface Branch {
+    id: string;
+    name: string;
+}
+
+/** Local-time window for a date preset, as ISO strings for the API. */
+function whenRange(when: WhenValue): { from?: string; to?: string } {
+    if (!when) return {};
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    switch (when) {
+        case "today":
+            return { from: today.toISOString(), to: addDays(today, 1).toISOString() };
+        case "tomorrow":
+            return { from: addDays(today, 1).toISOString(), to: addDays(today, 2).toISOString() };
+        case "week": {
+            const mon = startOfWeek(today, { weekStartsOn: 1 });
+            return { from: mon.toISOString(), to: addDays(mon, 7).toISOString() };
+        }
+        case "next7":
+            return { from: today.toISOString(), to: addDays(today, 7).toISOString() };
+        case "past":
+            return { to: today.toISOString() };
+    }
+}
+
+function scheduleLabel(job: Job) {
+    if (!job.scheduledStart) return null;
+    const start = new Date(job.scheduledStart);
+    const day = isToday(start) ? "Today" : isTomorrow(start) ? "Tomorrow" : format(start, "EEE d MMM");
+    const end = job.scheduledEnd ? `–${format(new Date(job.scheduledEnd), "HH:mm")}` : "";
+    return { day, time: `${format(start, "HH:mm")}${end}` };
+}
+
+const isOpen = (status: string) => status !== "COMPLETED" && status !== "CANCELED";
+
+function Assignee({ job, compact = false }: { job: Job; compact?: boolean }) {
+    if (job.tech) {
+        const name = displayName(job.tech, job.tech.email);
+        return (
+            <div className="flex min-w-0 items-center gap-2">
+                {!compact && (
+                    <Avatar className="h-7 w-7">
+                        <AvatarFallback className="bg-slate-100 text-[10px] font-medium text-slate-700">
+                            {name
+                                .split(" ")
+                                .map((p) => p[0])
+                                .slice(0, 2)
+                                .join("")
+                                .toUpperCase()}
+                        </AvatarFallback>
+                    </Avatar>
+                )}
+                <span className="truncate text-sm">{name}</span>
+            </div>
+        );
+    }
+    if (job.van) {
+        return (
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-sm">
+                <Truck className="h-4 w-4 shrink-0 text-slate-500" />
+                <span className="truncate">{job.van.name}</span>
+            </span>
+        );
+    }
+    return (
+        <span
+            className={cn(
+                "text-xs font-medium",
+                isOpen(job.status) ? "rounded-full bg-amber-50 px-2 py-0.5 text-amber-700" : "italic text-slate-400"
+            )}
+        >
+            Unassigned
+        </span>
+    );
+}
+
+function PriorityTag({ priority }: { priority: string }) {
+    if (priority !== "EMERGENCY" && priority !== "HIGH") return null;
+    return (
+        <span
+            className={cn(
+                "rounded px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide",
+                priority === "EMERGENCY" ? "bg-rose-600 text-white" : "bg-amber-100 text-amber-800"
+            )}
+        >
+            {priority === "EMERGENCY" ? "Emergency" : "High"}
+        </span>
+    );
+}
 
 export default function JobsPage() {
     const router = useRouter();
     const searchParams = useSearchParams();
 
-    const statusParam = (searchParams.get("status") ?? "ALL") as FilterValue;
-    const filter: FilterValue = (FILTERS as readonly string[]).includes(statusParam) ? statusParam : "ALL";
+    const statusParam = searchParams.get("status") ?? "ALL";
+    const tab: TabValue = TABS.some((t) => t.value === statusParam) ? (statusParam as TabValue) : "ALL";
     const page = Math.max(1, Number(searchParams.get("page")) || 1);
+    const techId = searchParams.get("techId") ?? "";
+    const whenParam = searchParams.get("when") ?? "";
+    const when: WhenValue = WHEN_OPTIONS.some((o) => o.value === whenParam) ? (whenParam as WhenValue) : "";
+    const q = searchParams.get("q") ?? "";
 
-    // Search has no server-side param on GET /jobs, so it filters the current
-    // page client-side only.
-    const [query, setQuery] = useState(searchParams.get("q") ?? "");
+    // Search box is local and pushed to the URL (and the server) after a pause.
+    const [queryInput, setQueryInput] = useState(q);
     const [branchId, setBranchId] = useState<string>(
         () =>
             searchParams.get("branchId") ??
             (typeof window !== "undefined" ? localStorage.getItem("branchFilter") ?? "" : "")
     );
 
-    // Reflect filter / page / branch into the URL so the view is shareable and
-    // survives a refresh. Defaults (ALL / empty) are dropped from the query.
     const updateUrl = (patch: Record<string, string | number | undefined>) => {
         const params = new URLSearchParams(searchParams.toString());
         for (const [k, v] of Object.entries(patch)) {
             if (v === undefined || v === "" || v === "ALL") params.delete(k);
             else params.set(k, String(v));
         }
+        if (params.get("page") === "1") params.delete("page");
         const qs = params.toString();
         router.replace(qs ? `/jobs?${qs}` : "/jobs");
     };
+
+    useEffect(() => {
+        if (queryInput.trim() === q) return;
+        const t = setTimeout(() => updateUrl({ q: queryInput.trim() || undefined, page: 1 }), 300);
+        return () => clearTimeout(t);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [queryInput]);
 
     const { data: branchesData } = useQuery<Branch[]>({
         queryKey: ["branches"],
@@ -73,38 +215,62 @@ export default function JobsPage() {
     });
     const branches = branchesData ?? [];
 
-    const { data, isLoading: loading } = useQuery<JobsResponse>({
-        queryKey: ["jobs", filter, page, branchId],
+    const { data: techs = [] } = useQuery<(Person & { role: string })[]>({
+        queryKey: ["users", "technicians"],
         queryFn: () =>
-            api
-                .get("/jobs", {
-                    params: {
-                        page,
-                        limit: LIMIT,
-                        ...(filter !== "ALL" ? { status: filter } : {}),
-                        ...(branchId ? { branchId } : {}),
-                    },
-                })
-                .then((res) => res.data.data as JobsResponse),
+            api.get("/users").then((r) => (r.data.data.users as any[]).filter((u) => u.role === "TECHNICIAN")),
+        retry: false,
+    });
+
+    // Filters shared by the list, the tab counts and the export.
+    const filterParams = useMemo(
+        () => ({
+            ...(branchId ? { branchId } : {}),
+            ...(techId ? { techId } : {}),
+            ...(q ? { q } : {}),
+            ...whenRange(when),
+        }),
+        [branchId, techId, q, when]
+    );
+    const listParams = (p: number, limit: number) => ({
+        ...filterParams,
+        page: p,
+        limit,
+        ...(tab !== "ALL" ? { status: tab } : {}),
+        ...(SCHEDULE_ORDER_TABS.includes(tab) ? { sort: "scheduled" } : {}),
+    });
+
+    const { data, isLoading: loading, isFetching } = useQuery<JobsResponse>({
+        queryKey: ["jobs", tab, page, filterParams],
+        queryFn: () => api.get("/jobs", { params: listParams(page, LIMIT) }).then((res) => res.data.data),
+        placeholderData: keepPreviousData,
+    });
+
+    const { data: counts } = useQuery<Record<string, number>>({
+        queryKey: ["jobs-counts", filterParams],
+        queryFn: () => api.get("/jobs/counts", { params: filterParams }).then((r) => r.data.data.counts),
+        placeholderData: keepPreviousData,
     });
 
     const jobs = data?.items ?? [];
     const total = data?.total ?? 0;
-    const totalPages = data?.totalPages ?? 1;
-
-    const visible = useMemo(() => {
-        if (!query) return jobs;
-        const q = query.toLowerCase();
-        return jobs.filter((j) =>
-            `${j.title} ${j.customer?.name ?? ""} ${j.tech?.email ?? ""}`.toLowerCase().includes(q)
-        );
-    }, [jobs, query]);
-
+    const totalPages = Math.max(1, data?.totalPages ?? 1);
     const rangeStart = total === 0 ? 0 : (page - 1) * LIMIT + 1;
     const rangeEnd = Math.min(page * LIMIT, total);
+    const hasFilters = Boolean(q || techId || when || branchId);
 
-    // Export every job matching the current status/branch filters — not just the
-    // visible page. Loops the paginated endpoint with a high limit, capped.
+    const clearFilters = () => {
+        setQueryInput("");
+        setBranchId("");
+        try {
+            localStorage.removeItem("branchFilter");
+        } catch {
+            /* ignore */
+        }
+        updateUrl({ q: undefined, techId: undefined, when: undefined, branchId: undefined, page: 1 });
+    };
+
+    // Export every job matching the current tab + filters, across all pages.
     const [exporting, setExporting] = useState(false);
     const [exportCount, setExportCount] = useState(0);
 
@@ -119,14 +285,7 @@ export default function JobsPage() {
             let pages = 1;
             do {
                 const res = await api
-                    .get("/jobs", {
-                        params: {
-                            page: p,
-                            limit: EXPORT_LIMIT,
-                            ...(filter !== "ALL" ? { status: filter } : {}),
-                            ...(branchId ? { branchId } : {}),
-                        },
-                    })
+                    .get("/jobs", { params: listParams(p, EXPORT_LIMIT) })
                     .then((r) => r.data.data as JobsResponse);
                 all.push(...res.items);
                 pages = res.totalPages ?? 1;
@@ -134,26 +293,18 @@ export default function JobsPage() {
                 p++;
             } while (p <= pages && all.length < EXPORT_CAP);
 
-            // Apply the same client-side search the table uses, so the file reflects
-            // what the user has narrowed the view to.
-            const q = query.trim().toLowerCase();
-            const rows = q
-                ? all.filter((j) =>
-                      `${j.title} ${j.customer?.name ?? ""} ${j.tech?.email ?? ""}`.toLowerCase().includes(q)
-                  )
-                : all;
-
             const cols: CsvColumn<Job>[] = [
                 { header: "Job ID", value: (j) => j.id },
                 { header: "Title", value: (j) => j.title },
                 { header: "Customer", value: (j) => j.customer?.name ?? "" },
+                { header: "Address", value: (j) => [j.property?.addressLine1, j.property?.city].filter(Boolean).join(", ") },
                 { header: "Status", value: (j) => j.status },
                 { header: "Priority", value: (j) => j.priority },
                 { header: "Scheduled", value: (j) => csvDate(j.scheduledStart) },
-                { header: "Technician", value: (j) => j.tech?.email ?? "" },
+                { header: "Technician", value: (j) => (j.tech ? displayName(j.tech, j.tech.email) : j.van?.name ?? "") },
             ];
-            const parts = ["jobs", filter !== "ALL" ? csvSlug(filter) : "", q ? csvSlug(q) : ""].filter(Boolean);
-            downloadCsv(`${parts.join("-")}.csv`, cols, rows);
+            const parts = ["jobs", tab !== "ALL" ? csvSlug(tab) : "", when, q ? csvSlug(q) : ""].filter(Boolean);
+            downloadCsv(`${parts.join("-")}.csv`, cols, all);
         } catch {
             toast({ title: "Failed to export jobs", variant: "destructive" });
         } finally {
@@ -161,197 +312,298 @@ export default function JobsPage() {
         }
     };
 
+    const selectClass =
+        "h-9 rounded-lg border border-border bg-background px-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]";
+
     return (
-        <div className="space-y-6">
+        <div className="space-y-5">
             {/* Header */}
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+            <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
                 <div>
                     <h1 className="page-title">Jobs</h1>
-                    <p className="page-subtitle">Manage all service requests and operations.</p>
+                    <p className="page-subtitle">
+                        {counts ? `${counts.ALL ?? 0} jobs` : "All service work"}
+                        {counts?.TO_INVOICE ? ` · ${counts.TO_INVOICE} waiting to be invoiced` : ""}
+                    </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <button
                         onClick={exportAll}
                         disabled={exporting || total === 0}
-                        title="Exports every job matching the current filters, across all pages"
-                        className="inline-flex items-center gap-2 rounded-lg border border-border bg-white px-4 py-2 text-sm font-medium transition hover:bg-slate-50 disabled:opacity-50"
+                        title="Exports every job matching the current tab and filters"
+                        className="inline-flex items-center gap-2 rounded-lg border border-border bg-white px-3 py-2 text-sm font-medium transition hover:bg-slate-50 disabled:opacity-50"
                     >
                         <Download className="h-4 w-4" />
-                        {exporting ? `Exporting… ${exportCount}` : "Export all matches"}
+                        {exporting ? `Exporting… ${exportCount}` : "Export"}
                     </button>
                     <Link
-                        href="/jobs/quick"
-                        className="inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm font-medium text-amber-700 hover:bg-amber-100 transition"
-                    >
-                        <Zap className="h-4 w-4" />
-                        Quick Job
-                    </Link>
-                    <Link
                         href="/schedule"
-                        className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 transition"
+                        className="inline-flex items-center gap-2 rounded-lg border border-border bg-white px-3 py-2 text-sm font-medium transition hover:bg-slate-50"
                     >
                         <Plus className="h-4 w-4" />
-                        Schedule new job
+                        Schedule job
+                    </Link>
+                    <Link
+                        href="/jobs/quick"
+                        className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800"
+                    >
+                        <Zap className="h-4 w-4" />
+                        New job
                     </Link>
                 </div>
             </div>
 
-            {/* Toolbar */}
-            <div className="surface-card p-3 flex flex-col lg:flex-row lg:items-center gap-3">
+            {/* Tabs with counts */}
+            <div className="-mx-1 flex gap-1 overflow-x-auto border-b border-border px-1 scrollbar-thin" role="tablist">
+                {TABS.map((t) => {
+                    const active = tab === t.value;
+                    const n = counts?.[t.value];
+                    return (
+                        <button
+                            key={t.value}
+                            role="tab"
+                            aria-selected={active}
+                            onClick={() => updateUrl({ status: t.value, page: 1 })}
+                            className={cn(
+                                "-mb-px inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm font-medium transition",
+                                active
+                                    ? "border-slate-900 text-slate-900"
+                                    : "border-transparent text-muted-foreground hover:text-slate-900"
+                            )}
+                        >
+                            {t.label}
+                            {n !== undefined && (
+                                <span
+                                    className={cn(
+                                        "rounded-full px-1.5 text-[11px] font-semibold tabular-nums",
+                                        t.value === "TO_INVOICE" && n > 0
+                                            ? "bg-rose-100 text-rose-700"
+                                            : t.value === "UNSCHEDULED" && n > 0
+                                            ? "bg-amber-100 text-amber-800"
+                                            : active
+                                            ? "bg-slate-900 text-white"
+                                            : "bg-slate-100 text-slate-600"
+                                    )}
+                                >
+                                    {n}
+                                </span>
+                            )}
+                        </button>
+                    );
+                })}
+            </div>
+
+            {/* Filters */}
+            <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
                 <div className="relative flex-1">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                     <input
                         type="search"
-                        value={query}
-                        onChange={(e) => {
-                            setQuery(e.target.value);
-                            updateUrl({ q: e.target.value || undefined });
-                        }}
-                        placeholder="Search this page by job title, customer or technician…"
-                        className="w-full rounded-lg border border-border bg-background/60 pl-9 pr-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]"
+                        value={queryInput}
+                        onChange={(e) => setQueryInput(e.target.value)}
+                        placeholder="Search all jobs by title, customer, address or job #"
+                        aria-label="Search jobs"
+                        className="h-9 w-full rounded-lg border border-border bg-background pl-9 pr-3 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]"
                     />
                 </div>
-                {branches.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
                     <select
-                        value={branchId}
-                        onChange={(e) => {
-                            setBranchId(e.target.value);
-                            if (typeof window !== "undefined") localStorage.setItem("branchFilter", e.target.value);
-                            updateUrl({ branchId: e.target.value || undefined, page: 1 });
-                        }}
-                        className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium"
+                        aria-label="Technician"
+                        value={techId}
+                        onChange={(e) => updateUrl({ techId: e.target.value || undefined, page: 1 })}
+                        className={selectClass}
                     >
-                        <option value="">All branches</option>
-                        {branches.map((b) => (
-                            <option key={b.id} value={b.id}>
-                                {b.name}
+                        <option value="">All technicians</option>
+                        <option value="unassigned">Unassigned</option>
+                        {techs.map((t) => (
+                            <option key={t.id} value={t.id}>
+                                {displayName(t, t.email)}
                             </option>
                         ))}
                     </select>
-                )}
-                <div className="flex items-center gap-1 overflow-x-auto scrollbar-thin">
-                    {FILTERS.map((f) => {
-                        const active = filter === f;
-                        return (
-                            <button
-                                key={f}
-                                onClick={() => updateUrl({ status: f, page: 1 })}
-                                className={cn(
-                                    "whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition",
-                                    active
-                                        ? "bg-slate-900 text-white"
-                                        : "text-muted-foreground hover:bg-slate-100"
-                                )}
-                            >
-                                {f === "ALL" ? "All" : f.replace("_", " ")}
-                            </button>
-                        );
-                    })}
+                    <select
+                        aria-label="Date"
+                        value={when}
+                        onChange={(e) => updateUrl({ when: e.target.value || undefined, page: 1 })}
+                        className={selectClass}
+                    >
+                        {WHEN_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>
+                                {o.label}
+                            </option>
+                        ))}
+                    </select>
+                    {branches.length > 0 && (
+                        <select
+                            aria-label="Branch"
+                            value={branchId}
+                            onChange={(e) => {
+                                setBranchId(e.target.value);
+                                try {
+                                    localStorage.setItem("branchFilter", e.target.value);
+                                } catch {
+                                    /* ignore */
+                                }
+                                updateUrl({ branchId: e.target.value || undefined, page: 1 });
+                            }}
+                            className={selectClass}
+                        >
+                            <option value="">All branches</option>
+                            {branches.map((b) => (
+                                <option key={b.id} value={b.id}>
+                                    {b.name}
+                                </option>
+                            ))}
+                        </select>
+                    )}
+                    {hasFilters && (
+                        <button
+                            onClick={clearFilters}
+                            className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-sm font-medium text-muted-foreground hover:bg-slate-100"
+                        >
+                            <X className="h-4 w-4" />
+                            Clear
+                        </button>
+                    )}
                 </div>
             </div>
 
-            {/* Table */}
-            <div className="surface-card overflow-hidden">
-                <table className="w-full">
-                    <thead>
-                        <tr className="border-b border-border/60 bg-slate-50/50">
-                            <Th>Job</Th>
-                            <Th>Customer</Th>
-                            <Th>Status</Th>
-                            <Th>Scheduled</Th>
-                            <Th>Technician</Th>
-                            <Th className="text-right">Actions</Th>
-                        </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/60">
-                        {loading ? (
-                            [...Array(5)].map((_, i) => (
-                                <tr key={i}>
-                                    <td colSpan={6} className="px-6 py-3">
-                                        <div className="h-6 rounded bg-slate-100 animate-pulse" />
-                                    </td>
+            {/* List */}
+            <div className={cn("surface-card overflow-hidden transition-opacity", isFetching && !loading && "opacity-70")}>
+                {loading ? (
+                    <div className="divide-y divide-border/60">
+                        {[...Array(6)].map((_, i) => (
+                            <div key={i} className="px-5 py-4">
+                                <div className="h-5 animate-pulse rounded bg-slate-100" />
+                            </div>
+                        ))}
+                    </div>
+                ) : jobs.length === 0 ? (
+                    <div className="flex flex-col items-center py-16 text-center">
+                        <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+                            <Briefcase className="h-5 w-5" />
+                        </div>
+                        <p className="mt-3 text-sm font-medium">
+                            {tab === "TO_INVOICE" && !hasFilters ? "Everything is invoiced" : "No jobs match"}
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                            {hasFilters ? "Try clearing the filters." : "New jobs will show up here."}
+                        </p>
+                        {hasFilters && (
+                            <button onClick={clearFilters} className="mt-3 text-sm font-medium text-blue-600 hover:text-blue-700">
+                                Clear filters
+                            </button>
+                        )}
+                    </div>
+                ) : (
+                    <>
+                        {/* Desktop table */}
+                        <table className="hidden w-full md:table">
+                            <thead>
+                                <tr className="border-b border-border/60 bg-slate-50/50">
+                                    <Th>Job</Th>
+                                    <Th>Customer &amp; site</Th>
+                                    <Th>When</Th>
+                                    <Th>Assigned to</Th>
+                                    <Th>Status</Th>
                                 </tr>
-                            ))
-                        ) : visible.length === 0 ? (
-                            <tr>
-                                <td colSpan={6}>
-                                    <div className="flex flex-col items-center text-center py-16">
-                                        <div className="h-12 w-12 rounded-full bg-slate-100 flex items-center justify-center text-slate-400">
-                                            <Briefcase className="h-5 w-5" />
-                                        </div>
-                                        <p className="mt-3 text-sm font-medium">No jobs match your filter</p>
-                                        <p className="text-xs text-muted-foreground mt-1">
-                                            Try clearing the search or schedule a new job.
-                                        </p>
-                                    </div>
-                                </td>
-                            </tr>
-                        ) : (
-                            visible.map((job) => (
-                                <tr key={job.id} className="hover:bg-slate-50/70 transition">
-                                    <td className="px-6 py-3.5">
-                                        <Link
-                                            href={`/jobs/${job.id}`}
-                                            className="font-medium text-foreground hover:text-blue-600 transition"
+                            </thead>
+                            <tbody className="divide-y divide-border/60">
+                                {jobs.map((job) => {
+                                    const sched = scheduleLabel(job);
+                                    return (
+                                        <tr
+                                            key={job.id}
+                                            onClick={() => router.push(`/jobs/${job.id}`)}
+                                            className="cursor-pointer transition hover:bg-slate-50/70"
                                         >
-                                            {job.title}
-                                        </Link>
-                                        <div className="text-xs text-muted-foreground mt-0.5 font-mono">
-                                            #{job.id.substring(0, 8)}
-                                        </div>
-                                    </td>
-                                    <td className="px-6 py-3.5 text-sm">{job.customer?.name}</td>
-                                    <td className="px-6 py-3.5">
-                                        <StatusPill status={job.status} />
-                                    </td>
-                                    <td className="px-6 py-3.5 text-sm text-muted-foreground">
-                                        {job.scheduledStart ? (
-                                            <span className="inline-flex items-center gap-1.5">
-                                                <CalIcon className="h-3.5 w-3.5" />
-                                                {format(new Date(job.scheduledStart), "MMM d, h:mm a")}
-                                            </span>
-                                        ) : (
-                                            <span className="italic text-slate-400">Unscheduled</span>
-                                        )}
-                                    </td>
-                                    <td className="px-6 py-3.5">
-                                        {job.tech ? (
-                                            <div className="flex items-center gap-2">
-                                                <Avatar className="h-7 w-7">
-                                                    <AvatarFallback className="bg-slate-100 text-slate-700 text-[10px] font-medium">
-                                                        {job.tech.email[0].toUpperCase()}
-                                                    </AvatarFallback>
-                                                </Avatar>
-                                                <span className="text-sm text-muted-foreground truncate max-w-[160px]">
-                                                    {job.tech.email}
+                                            <td className="max-w-[320px] px-5 py-3">
+                                                <div className="flex items-center gap-2">
+                                                    <Link
+                                                        href={`/jobs/${job.id}`}
+                                                        onClick={(e) => e.stopPropagation()}
+                                                        className="truncate font-medium text-foreground hover:text-blue-600"
+                                                    >
+                                                        {job.title}
+                                                    </Link>
+                                                    <PriorityTag priority={job.priority} />
+                                                </div>
+                                                <div className="mt-0.5 font-mono text-xs text-muted-foreground">
+                                                    #{job.id.substring(0, 8)}
+                                                </div>
+                                            </td>
+                                            <td className="max-w-[260px] px-5 py-3">
+                                                <div className="truncate text-sm">{job.customer?.name}</div>
+                                                {job.property && (
+                                                    <div className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted-foreground">
+                                                        <MapPin className="h-3 w-3 shrink-0" />
+                                                        <span className="truncate">
+                                                            {job.property.addressLine1}, {job.property.city}
+                                                        </span>
+                                                    </div>
+                                                )}
+                                            </td>
+                                            <td className="whitespace-nowrap px-5 py-3 text-sm">
+                                                {sched ? (
+                                                    <>
+                                                        <div className="font-medium">{sched.day}</div>
+                                                        <div className="text-xs tabular-nums text-muted-foreground">
+                                                            {sched.time}
+                                                        </div>
+                                                    </>
+                                                ) : (
+                                                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                                                        Unscheduled
+                                                    </span>
+                                                )}
+                                            </td>
+                                            <td className="max-w-[200px] px-5 py-3">
+                                                <Assignee job={job} />
+                                            </td>
+                                            <td className="px-5 py-3">
+                                                <StatusPill status={job.status} />
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+
+                        {/* Mobile cards */}
+                        <ul className="divide-y divide-border/60 md:hidden">
+                            {jobs.map((job) => {
+                                const sched = scheduleLabel(job);
+                                return (
+                                    <li key={job.id}>
+                                        <Link href={`/jobs/${job.id}`} className="block space-y-1.5 px-4 py-3 active:bg-slate-50">
+                                            <div className="flex items-start justify-between gap-2">
+                                                <span className="font-medium leading-snug">{job.title}</span>
+                                                <StatusPill status={job.status} />
+                                            </div>
+                                            <div className="truncate text-sm text-muted-foreground">
+                                                {job.customer?.name}
+                                                {job.property ? ` · ${job.property.city}` : ""}
+                                            </div>
+                                            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                                                <span>{sched ? `${sched.day} ${sched.time}` : "Unscheduled"}</span>
+                                                <span className="flex min-w-0 items-center gap-2">
+                                                    <PriorityTag priority={job.priority} />
+                                                    <Assignee job={job} compact />
                                                 </span>
                                             </div>
-                                        ) : (
-                                            <span className="text-xs italic text-slate-400">Unassigned</span>
-                                        )}
-                                    </td>
-                                    <td className="px-6 py-3.5 text-right">
-                                        <Link
-                                            href={`/jobs/${job.id}`}
-                                            className="text-xs font-medium text-blue-600 hover:text-blue-700"
-                                        >
-                                            View →
                                         </Link>
-                                    </td>
-                                </tr>
-                            ))
-                        )}
-                    </tbody>
-                </table>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </>
+                )}
 
-                {/* Pager — totals come straight from the API's pagination meta */}
+                {/* Pager */}
                 {!loading && total > 0 && (
-                    <div className="flex items-center justify-between border-t border-border/60 px-6 py-3">
+                    <div className="flex items-center justify-between border-t border-border/60 px-5 py-3">
                         <p className="text-xs text-muted-foreground">
-                            Showing {rangeStart}–{rangeEnd} of {total}
-                            {query && (
-                                <span className="ml-1">({visible.length} match on this page)</span>
-                            )}
+                            {rangeStart}–{rangeEnd} of {total}
                         </p>
                         <div className="flex items-center gap-2">
                             <button
@@ -383,7 +635,7 @@ function Th({ children, className }: { children: React.ReactNode; className?: st
     return (
         <th
             className={cn(
-                "px-6 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground",
+                "px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-muted-foreground",
                 className
             )}
         >

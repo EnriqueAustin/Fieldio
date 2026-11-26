@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import api from "../../lib/api";
@@ -34,6 +35,32 @@ const JOB_STATUS_SERIES = [
     { key: "CANCELED", label: "Canceled", color: "#e11d48" },
 ];
 
+type HomeView = "today" | "business";
+const HOME_VIEW_KEY = "fieldio.homeView";
+
+/** Today (the day's work and to-dos) vs Business (revenue analytics). */
+function HomeViewToggle({ value, onChange }: { value: HomeView; onChange: (v: HomeView) => void }) {
+    return (
+        <div role="tablist" aria-label="Home view" className="inline-flex rounded-lg border border-border bg-white p-0.5">
+            {(["today", "business"] as const).map((v) => (
+                <button
+                    key={v}
+                    type="button"
+                    role="tab"
+                    aria-selected={value === v}
+                    onClick={() => onChange(v)}
+                    className={cn(
+                        "rounded-md px-3 py-1.5 text-sm font-medium transition",
+                        value === v ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-50"
+                    )}
+                >
+                    {v === "today" ? "Today" : "Business"}
+                </button>
+            ))}
+        </div>
+    );
+}
+
 function weekLabel(iso: string) {
     return new Date(iso).toLocaleDateString("en-ZA", { day: "2-digit", month: "short" });
 }
@@ -57,25 +84,50 @@ export default function DashboardPage() {
     const usesRevenueDashboard =
         !!user && ["ADMIN", "OFFICE", "ACCOUNTANT"].includes(user.role);
 
+    // Owners and office staff open on the day's work (like Jobber/ServiceM8);
+    // the accountant opens on the numbers. The last choice is remembered.
+    const [homeView, setHomeView] = useState<HomeView>("today");
+    useEffect(() => {
+        if (!user) return;
+        let saved: string | null = null;
+        try {
+            saved = window.localStorage.getItem(HOME_VIEW_KEY);
+        } catch {
+            /* storage blocked: fall back to the role default */
+        }
+        setHomeView(saved === "today" || saved === "business" ? saved : user.role === "ACCOUNTANT" ? "business" : "today");
+    }, [user]);
+    const changeHomeView = (v: HomeView) => {
+        setHomeView(v);
+        try {
+            window.localStorage.setItem(HOME_VIEW_KEY, v);
+        } catch {
+            /* ignore */
+        }
+    };
+    const showBusiness = usesRevenueDashboard && homeView === "business";
+
     const { data: stats, error } = useQuery<DashboardStats>({
         queryKey: ["dashboard-stats"],
         queryFn: () => api.get("/analytics/dashboard").then((res) => {
             if (!res.data?.data?.stats) throw new Error("Invalid data format received from server");
             return res.data.data.stats;
         }),
-        enabled: usesRevenueDashboard,
+        enabled: showBusiness,
     });
 
     const { data: series } = useQuery({
         queryKey: ["dashboard-timeseries"],
         queryFn: () => api.get("/analytics/timeseries?days=90").then((res) => res.data.data.report),
-        enabled: usesRevenueDashboard,
+        enabled: showBusiness,
     });
 
     if (!user) return <SkeletonShell />;
     if (user.role === "TECHNICIAN") return <TechnicianView user={user} stats={stats ?? null} />;
     if (user.role === "SALES") return <SalesView user={user} />;
     if (!usesRevenueDashboard) return <DispatchView user={user} />;
+    const toggle = <HomeViewToggle value={homeView} onChange={changeHomeView} />;
+    if (homeView === "today") return <DispatchView user={user} canInvoice viewToggle={toggle} />;
     if (error) {
         return (
             <div className="surface-card flex items-center gap-3 p-6 text-rose-700">
@@ -99,7 +151,8 @@ export default function DashboardPage() {
                         Here&apos;s what&apos;s happening with your business today.
                     </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    {toggle}
                     <Link
                         href="/jobs"
                         className="inline-flex items-center gap-2 rounded-lg border border-border bg-white px-4 py-2 text-sm font-medium transition hover:bg-slate-50"

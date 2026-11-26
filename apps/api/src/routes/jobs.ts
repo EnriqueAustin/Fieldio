@@ -15,6 +15,7 @@ jobRouter.get('/assigned/me', catchAsync(jobsController.getAssignedToMe));
 // The company-wide job list (with line-item prices) is an office view; technicians
 // use /assigned/me.
 jobRouter.get('/', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES', 'ACCOUNTANT'), catchAsync(jobsController.getAll));
+jobRouter.get('/counts', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES', 'ACCOUNTANT'), catchAsync(jobsController.getListCounts));
 jobRouter.post('/', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(jobsController.create));
 jobRouter.post('/quick', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(jobsController.quickCreate));
 jobRouter.get('/:id', catchAsync(jobsController.getOne));

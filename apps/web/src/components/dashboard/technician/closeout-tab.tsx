@@ -1,9 +1,9 @@
 "use client";
 
-import type { Dispatch, SetStateAction } from "react";
+import { useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { format } from "date-fns";
-import { CheckCircle2, Clock, CreditCard, FileText, PenTool, Send } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "../../ui/card";
+import { Check, Clock, CreditCard, Send } from "lucide-react";
+import { Card, CardContent } from "../../ui/card";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { LiveTimer } from "./live-timer";
@@ -30,6 +30,44 @@ interface CloseoutTabProps {
     isSendingInvoice: boolean;
 }
 
+/** One numbered closeout step: a round marker (number or tick), title, one
+ *  line of state, and the step's own controls underneath. */
+function Step({
+    n,
+    done,
+    title,
+    status,
+    children,
+    last = false,
+}: {
+    n: number;
+    done: boolean;
+    title: string;
+    status: ReactNode;
+    children?: ReactNode;
+    last?: boolean;
+}) {
+    return (
+        <li className="relative flex gap-3">
+            {!last && <span className="absolute left-[15px] top-9 bottom-0 w-px bg-slate-200" aria-hidden="true" />}
+            <span
+                className={`relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
+                    done ? "bg-emerald-500 text-white" : "border-2 border-slate-300 bg-white text-slate-500"
+                }`}
+            >
+                {done ? <Check className="h-4 w-4" strokeWidth={3} /> : n}
+            </span>
+            <div className={`min-w-0 flex-1 space-y-3 ${last ? "" : "pb-6"}`}>
+                <div>
+                    <div className="font-semibold leading-8">{title}</div>
+                    <div className="text-sm text-muted-foreground">{status}</div>
+                </div>
+                {children}
+            </div>
+        </li>
+    );
+}
+
 export function CloseoutTab({
     job,
     checklistCompleted,
@@ -47,160 +85,165 @@ export function CloseoutTab({
     onSendInvoice,
     isSendingInvoice,
 }: CloseoutTabProps) {
+    const checklistDone = checklistCompleted === checklistRequired;
+    const signed = job.signatures.length > 0;
+    // Once signed, the pad folds away behind "Capture another signature".
+    const [resign, setResign] = useState(false);
+    const showPad = !signed || resign;
+
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle>Completion and handoff</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-6">
-                <div className="grid gap-4 md:grid-cols-3">
-                    <div className="rounded-xl border p-4">
-                        <div className="flex items-center gap-2 font-medium">
-                            <Clock className="h-4 w-4" />
-                            Labor timer
-                        </div>
-                        {job.actualStart ? (
-                            <>
-                                <p className="mt-2 text-2xl font-semibold text-slate-900">
-                                    <LiveTimer start={job.actualStart} end={job.actualEnd} />
-                                </p>
-                                <p className="mt-1 text-xs text-muted-foreground">
-                                    {job.actualEnd ? "Total on-site time" : "Running"} · started{" "}
-                                    {format(new Date(job.actualStart), "p")}
-                                </p>
-                            </>
-                        ) : (
-                            <p className="mt-2 text-sm text-muted-foreground">
-                                Timer begins automatically when you start travel or arrive on site.
-                            </p>
-                        )}
-                    </div>
-                    <div className="rounded-xl border p-4">
-                        <div className="flex items-center gap-2 font-medium">
-                            <CheckCircle2 className="h-4 w-4" />
-                            Checklist
-                        </div>
-                        <p className="mt-2 text-sm text-muted-foreground">
-                            {checklistCompleted} of {checklistRequired} service steps complete.
-                        </p>
-                    </div>
-                    <div className="rounded-xl border p-4">
-                        <div className="flex items-center gap-2 font-medium">
-                            <PenTool className="h-4 w-4" />
-                            Signature
-                        </div>
-                        <p className="mt-2 text-sm text-muted-foreground">
-                            {job.signatures.length > 0
-                                ? `Latest signoff by ${job.signatures[0].signerName}`
-                                : "Customer signoff still required."}
-                        </p>
-                    </div>
-                </div>
-
-                <div className="flex flex-col gap-3 rounded-2xl border p-5 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                        <div className="flex items-center gap-2 font-medium">
-                            <FileText className="h-4 w-4" />
-                            Customer job summary
-                        </div>
-                        <p className="mt-1 text-sm text-muted-foreground">
-                            {job.summaryEmailedAt
-                                ? `Sent ${format(new Date(job.summaryEmailedAt), "MMM d, p")}. Re-send if the customer needs another copy.`
-                                : "Send the customer a summary of the work done, checklist and sign-off — no pricing shown to you."}
-                        </p>
-                    </div>
-                    <Button
-                        variant="outline"
-                        className="h-11 shrink-0"
-                        onClick={onSendSummary}
-                        disabled={isSendingSummary}
-                    >
-                        <Send className="mr-2 h-4 w-4" />
-                        {isSendingSummary
-                            ? "Sending…"
-                            : job.summaryEmailedAt
-                            ? "Re-send summary"
-                            : "Send job summary"}
-                    </Button>
-                </div>
-
-                {/* Field closeout money step: invoice the job + send a pay link in one tap.
-                    No amounts are shown to the tech — only who it was sent to. */}
-                <div className="flex flex-col gap-3 rounded-2xl border p-5 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                        <div className="flex items-center gap-2 font-medium">
-                            <CreditCard className="h-4 w-4" />
-                            Invoice and payment link
-                        </div>
-                        <p className="mt-1 text-sm text-muted-foreground">
-                            {invoicedAt
-                                ? "Invoice sent to customer with a link to pay online. Tap again to re-send the link."
-                                : canInvoice
-                                ? "Send the customer their invoice and an online payment link. The office sets the pricing — you just close the loop."
-                                : "Available once the job is complete. Finish the checklist and sign-off first."}
-                        </p>
-                    </div>
-                    <Button
-                        className="h-11 shrink-0"
-                        onClick={onSendInvoice}
-                        disabled={!canInvoice || isSendingInvoice}
-                    >
-                        <CreditCard className="mr-2 h-4 w-4" />
-                        {isSendingInvoice
-                            ? "Sending…"
-                            : invoicedAt
-                            ? "Re-send payment link"
-                            : "Request invoice & send payment link"}
-                    </Button>
-                </div>
-
-                <div className="space-y-4 rounded-2xl border p-5">
-                    <div className="space-y-2">
-                        <label htmlFor="signer-name" className="text-sm font-medium">
-                            Customer name
-                        </label>
-                        <Input
-                            id="signer-name"
-                            className="h-11"
-                            value={signerName}
-                            onChange={(event) => setSignerName(event.target.value)}
-                            placeholder="Name of person approving the completed work"
-                        />
-                    </div>
-                    <SignaturePad onChange={setSignatureDataUrl} disabled={isSaving} />
-                    <div className="flex justify-end">
-                        <Button
-                            className="h-11"
-                            onClick={onSaveSignature}
-                            disabled={!signerName.trim() || !signatureDataUrl}
-                        >
-                            Save signature
-                        </Button>
-                    </div>
-                </div>
-
-                {job.signatures.length > 0 && (
-                    <div className="space-y-3">
-                        {job.signatures.map((signature) => (
-                            <div key={signature.id} className="rounded-xl border p-4">
-                                <div className="mb-3 flex items-center justify-between gap-3">
-                                    <div>
-                                        <div className="font-medium">{signature.signerName}</div>
-                                        <div className="text-xs text-muted-foreground">
-                                            Signed {format(new Date(signature.signedAt), "MMM d, p")}
-                                        </div>
-                                    </div>
-                                </div>
-                                <img
-                                    src={signature.signatureDataUrl}
-                                    alt={`Signature from ${signature.signerName}`}
-                                    className="h-24 rounded-lg border bg-white p-2"
-                                />
+        <div className="space-y-4">
+            {/* Time on job: status-driven, never typed in by the tech. */}
+            <Card>
+                <CardContent className="flex items-center gap-3 p-4">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100">
+                        <Clock className="h-5 w-5 text-slate-600" />
+                    </span>
+                    {job.actualStart ? (
+                        <div className="min-w-0">
+                            <div className="text-xl font-semibold tabular-nums text-slate-900">
+                                <LiveTimer start={job.actualStart} end={job.actualEnd} />
                             </div>
-                        ))}
-                    </div>
-                )}
-            </CardContent>
-        </Card>
+                            <div className="text-xs text-muted-foreground">
+                                {job.actualEnd ? "Total time on job" : "Clock running"} · started{" "}
+                                {format(new Date(job.actualStart), "HH:mm")}
+                            </div>
+                        </div>
+                    ) : (
+                        <p className="text-sm text-muted-foreground">
+                            The clock starts by itself when you start the route or arrive on site.
+                        </p>
+                    )}
+                </CardContent>
+            </Card>
+
+            <Card>
+                <CardContent className="p-4 md:p-6">
+                    <ol>
+                        <Step
+                            n={1}
+                            done={checklistDone}
+                            title="Checklist"
+                            status={
+                                checklistRequired === 0
+                                    ? "No checklist on this job."
+                                    : checklistDone
+                                    ? `All ${checklistRequired} steps done.`
+                                    : `${checklistCompleted} of ${checklistRequired} done. Finish the rest on the Work tab.`
+                            }
+                        />
+
+                        <Step
+                            n={2}
+                            done={signed}
+                            title="Customer sign-off"
+                            status={
+                                signed
+                                    ? `Signed by ${job.signatures[0].signerName}, ${format(
+                                          new Date(job.signatures[0].signedAt),
+                                          "d MMM HH:mm"
+                                      )}`
+                                    : "Hand the phone to the customer to sign for the work."
+                            }
+                        >
+                            {signed && (
+                                <div className="flex flex-wrap items-end gap-3">
+                                    <img
+                                        src={job.signatures[0].signatureDataUrl}
+                                        alt={`Signature from ${job.signatures[0].signerName}`}
+                                        className="h-20 rounded-lg border bg-white p-2"
+                                    />
+                                    {!resign && (
+                                        <Button variant="outline" className="h-10" onClick={() => setResign(true)}>
+                                            Capture another signature
+                                        </Button>
+                                    )}
+                                </div>
+                            )}
+                            {showPad && (
+                                <div className="space-y-3 rounded-xl border p-3">
+                                    <div className="space-y-1.5">
+                                        <label htmlFor="signer-name" className="text-sm font-medium">
+                                            Customer name
+                                        </label>
+                                        <Input
+                                            id="signer-name"
+                                            className="h-11"
+                                            value={signerName}
+                                            onChange={(event) => setSignerName(event.target.value)}
+                                            placeholder="Who is signing for the work?"
+                                        />
+                                    </div>
+                                    <SignaturePad onChange={setSignatureDataUrl} disabled={isSaving} />
+                                    <Button
+                                        className="h-12 w-full"
+                                        onClick={() => {
+                                            onSaveSignature();
+                                            setResign(false);
+                                        }}
+                                        disabled={!signerName.trim() || !signatureDataUrl}
+                                    >
+                                        Save signature
+                                    </Button>
+                                </div>
+                            )}
+                        </Step>
+
+                        <Step
+                            n={3}
+                            done={Boolean(job.summaryEmailedAt)}
+                            title="Job summary to customer"
+                            status={
+                                job.summaryEmailedAt
+                                    ? `Sent ${format(new Date(job.summaryEmailedAt), "d MMM HH:mm")}. Completing sends it too.`
+                                    : "Work done, checklist and sign-off. Sent by itself when you complete; no prices shown."
+                            }
+                        >
+                            <Button
+                                variant="outline"
+                                className="h-11 w-full sm:w-auto"
+                                onClick={onSendSummary}
+                                disabled={isSendingSummary}
+                            >
+                                <Send className="mr-2 h-4 w-4" />
+                                {isSendingSummary
+                                    ? "Sending…"
+                                    : job.summaryEmailedAt
+                                    ? "Re-send summary"
+                                    : "Send summary now"}
+                            </Button>
+                        </Step>
+
+                        {/* Money step: invoice + pay link in one tap. No amounts shown to the tech. */}
+                        <Step
+                            n={4}
+                            last
+                            done={Boolean(invoicedAt)}
+                            title="Invoice and payment link"
+                            status={
+                                invoicedAt
+                                    ? "Invoice sent with a link to pay online. Tap to re-send the link."
+                                    : canInvoice
+                                    ? "The office sets the pricing; this sends the invoice and a pay link."
+                                    : "Available once the checklist and sign-off are done."
+                            }
+                        >
+                            <Button
+                                className="h-11 w-full sm:w-auto"
+                                onClick={onSendInvoice}
+                                disabled={!canInvoice || isSendingInvoice}
+                            >
+                                <CreditCard className="mr-2 h-4 w-4" />
+                                {isSendingInvoice
+                                    ? "Sending…"
+                                    : invoicedAt
+                                    ? "Re-send payment link"
+                                    : "Send invoice & pay link"}
+                            </Button>
+                        </Step>
+                    </ol>
+                </CardContent>
+            </Card>
+        </div>
     );
 }

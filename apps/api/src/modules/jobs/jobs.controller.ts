@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
-import { jobsService } from './jobs.service';
+import { jobsService, type JobListFilters } from './jobs.service';
 import { z } from 'zod';
 import { locationFixSchema } from '../tracking/location-ping';
 
@@ -15,6 +15,26 @@ const updateStatusSchema = z.object({
     // carry an ETA. Only used for EN_ROUTE by the assigned tech/crew.
     location: locationFixSchema.optional(),
 });
+
+/** Office jobs-list filters from the query string. Bad dates or oversized text
+ *  are dropped rather than turned into 500s. */
+function parseListFilters(query: Request['query']): JobListFilters {
+    const str = (v: unknown, max = 100) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
+    const toDate = (v: unknown) => {
+        const s = str(v, 40);
+        if (!s) return undefined;
+        const d = new Date(s);
+        return Number.isNaN(d.getTime()) ? undefined : d;
+    };
+    return {
+        from: toDate(query.from),
+        to: toDate(query.to),
+        uninvoiced: query.uninvoiced === '1' || query.uninvoiced === 'true',
+        q: str(query.q),
+        techId: str(query.techId, 64),
+        sort: query.sort === 'scheduled' ? 'scheduled' : 'recent',
+    };
+}
 
 const toggleChecklistSchema = z.object({
     isCompleted: z.boolean(),
@@ -52,9 +72,23 @@ export const jobsController = {
         const page = Number(req.query.page) || 1;
         const limit = Number(req.query.limit) || 20;
         const status = req.query.status as string;
-        const branchId = req.query.branchId as string | undefined;
-        const result = await jobsService.getAll(req.user!.companyId, page, limit, status, branchId);
+        const branchId = (req.query.branchId as string | undefined) || undefined;
+        const result = await jobsService.getAll(
+            req.user!.companyId,
+            page,
+            Math.min(Math.max(limit, 1), 200),
+            status,
+            branchId,
+            parseListFilters(req.query),
+        );
         res.status(StatusCodes.OK).json({ status: 'success', data: result });
+    },
+
+    // Tab badge counts for the jobs list, under the same filters minus status.
+    getListCounts: async (req: Request, res: Response) => {
+        const branchId = (req.query.branchId as string | undefined) || undefined;
+        const counts = await jobsService.getListCounts(req.user!.companyId, branchId, parseListFilters(req.query));
+        res.status(StatusCodes.OK).json({ status: 'success', data: { counts } });
     },
 
     updateStatus: async (req: Request, res: Response) => {

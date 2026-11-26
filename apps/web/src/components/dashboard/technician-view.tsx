@@ -28,7 +28,7 @@ import { useJobSummary } from "./technician/use-job-summary";
 import { useJobProgress } from "./technician/use-job-progress";
 import { OverviewCards } from "./technician/overview-cards";
 import { JobList } from "./technician/job-list";
-import { JobDetail } from "./technician/job-detail";
+import { JobDetail, type JobDetailTab } from "./technician/job-detail";
 import { TechnicianHome } from "./technician/technician-home";
 import { PullToRefresh } from "./technician/pull-to-refresh";
 import { useFieldLiveUpdates } from "./technician/use-live-updates";
@@ -47,6 +47,8 @@ export function TechnicianView({ user }: TechnicianViewProps) {
     const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
     // null = mobile home list; an id = focused mobile job screen.
     const [mobileJobId, setMobileJobId] = useState<string | null>(null);
+    // Which tab the mobile job screen opens on ("Finish closeout" → closeout).
+    const [mobileTab, setMobileTab] = useState<JobDetailTab>("work");
 
     const priceBookItems = usePriceBook();
     const quote = useFieldQuote();
@@ -142,9 +144,10 @@ export function TechnicianView({ user }: TechnicianViewProps) {
         return () => window.removeEventListener("popstate", onPop);
     }, []);
 
-    const openMobileJob = useCallback((jobId: string) => {
+    const openMobileJob = useCallback((jobId: string, tab: JobDetailTab = "work") => {
         setSelectedJobId(jobId);
         setMobileJobId(jobId);
+        setMobileTab(tab);
         window.history.pushState({ techJob: jobId }, "");
     }, []);
 
@@ -255,6 +258,8 @@ export function TechnicianView({ user }: TechnicianViewProps) {
             <div className="md:hidden">
                 {mobileJob ? (
                     <JobDetail
+                        key={`${mobileJob.id}:${mobileTab}`}
+                        initialTab={mobileTab}
                         job={mobileJob}
                         {...detailFor(mobileJob)}
                         priceBookItems={priceBookItems}

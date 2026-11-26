@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import {
@@ -9,6 +10,7 @@ import {
     Inbox,
     MapPin,
     Radio,
+    Receipt,
     TriangleAlert,
 } from "lucide-react";
 import api from "../../lib/api";
@@ -45,10 +47,45 @@ const timeOf = (value?: string | null) =>
  * restricted to ADMIN/OFFICE/ACCOUNTANT, so this view is built only from
  * endpoints these roles can actually call.
  */
-export function DispatchView({ user }: { user: User }) {
+export function DispatchView({
+    user,
+    canInvoice = false,
+    viewToggle,
+}: {
+    user: User;
+    // Owner/office see the "Ready to invoice" queue; dispatchers don't bill.
+    canInvoice?: boolean;
+    // Today / Business switch for roles that also get the analytics dashboard.
+    viewToggle?: ReactNode;
+}) {
+    // Today's local window, so the board shows today's work, not just the 100
+    // most recently touched jobs.
+    const dayStart = new Date();
+    dayStart.setHours(0, 0, 0, 0);
+    const dayEnd = new Date(dayStart);
+    dayEnd.setDate(dayEnd.getDate() + 1);
+    const dayKey = dayStart.toISOString();
+
+    const { data: todayData } = useQuery({
+        queryKey: ["dispatch-home-today", dayKey],
+        queryFn: () =>
+            api
+                .get("/jobs", { params: { limit: 200, from: dayKey, to: dayEnd.toISOString() } })
+                .then((r) => r.data.data),
+        refetchInterval: 60_000,
+    });
     const { data: jobsData } = useQuery({
         queryKey: ["dispatch-home-jobs"],
         queryFn: () => api.get("/jobs?limit=100").then((r) => r.data.data),
+        refetchInterval: 60_000,
+    });
+    const { data: toInvoiceData } = useQuery({
+        queryKey: ["dispatch-home-uninvoiced"],
+        queryFn: () =>
+            api
+                .get("/jobs", { params: { status: "COMPLETED", uninvoiced: 1, limit: 50 } })
+                .then((r) => r.data.data),
+        enabled: canInvoice,
         refetchInterval: 60_000,
     });
     const { data: unscheduled } = useQuery({
@@ -68,7 +105,12 @@ export function DispatchView({ user }: { user: User }) {
     });
 
     const jobs: any[] = jobsData?.items ?? [];
-    const todaysJobs = jobs.filter((j) => isToday(j.scheduledStart));
+    const todaysJobs: any[] = (todayData?.items ?? jobs.filter((j) => isToday(j.scheduledStart))).filter(
+        (j: any) => j.status !== "CANCELED"
+    );
+    const doneToday = todaysJobs.filter((j) => j.status === "COMPLETED").length;
+    const toInvoice: any[] = toInvoiceData?.items ?? [];
+    const toInvoiceTotal: number = toInvoiceData?.total ?? toInvoice.length;
     const inFlight = jobs.filter((j) => j.status === "EN_ROUTE" || j.status === "ON_SITE");
     const newBookings = (bookings ?? []).filter((b: any) => b.status === "NEW");
     const emergencies = jobs.filter(
@@ -84,7 +126,8 @@ export function DispatchView({ user }: { user: User }) {
                         Today&apos;s board — who is out, what is waiting.
                     </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    {viewToggle}
                     <Link
                         href="/jobs/quick"
                         className="inline-flex items-center gap-2 rounded-lg border border-border bg-white px-4 py-2 text-sm font-medium transition hover:bg-slate-50"
@@ -105,7 +148,7 @@ export function DispatchView({ user }: { user: User }) {
                     <StatCard
                         label="Scheduled today"
                         value={String(todaysJobs.length)}
-                        sub={`${inFlight.length} en route or on site`}
+                        sub={`${doneToday} done · ${inFlight.length} out on jobs now`}
                         icon={CalendarClock}
                         accent="bg-blue-50 text-blue-600"
                     />
@@ -119,13 +162,25 @@ export function DispatchView({ user }: { user: User }) {
                         accent="bg-amber-50 text-amber-600"
                     />
                 </Link>
-                <StatCard
-                    label="Technicians out"
-                    value={String(activeTechs?.length ?? 0)}
-                    sub="Currently on the road"
-                    icon={Radio}
-                    accent="bg-violet-50 text-violet-600"
-                />
+                {canInvoice ? (
+                    <a href="#ready-to-invoice">
+                        <StatCard
+                            label="Ready to invoice"
+                            value={String(toInvoiceTotal)}
+                            sub="Completed, not billed yet"
+                            icon={Receipt}
+                            accent={toInvoiceTotal ? "bg-rose-50 text-rose-600" : "bg-slate-50 text-slate-500"}
+                        />
+                    </a>
+                ) : (
+                    <StatCard
+                        label="Technicians out"
+                        value={String(activeTechs?.length ?? 0)}
+                        sub="Currently on the road"
+                        icon={Radio}
+                        accent="bg-violet-50 text-violet-600"
+                    />
+                )}
                 <Link href="/bookings">
                     <StatCard
                         label="New bookings"
@@ -168,8 +223,18 @@ export function DispatchView({ user }: { user: User }) {
                         <div>
                             <h3 className="font-semibold">Today&apos;s run</h3>
                             <p className="mt-0.5 text-xs text-muted-foreground">
-                                Jobs scheduled for today, earliest first
+                                {todaysJobs.length
+                                    ? `${doneToday} of ${todaysJobs.length} done, earliest first`
+                                    : "Jobs scheduled for today, earliest first"}
                             </p>
+                            {todaysJobs.length > 0 && (
+                                <div className="mt-2 h-1.5 w-40 overflow-hidden rounded-full bg-slate-100">
+                                    <div
+                                        className="h-full rounded-full bg-emerald-500"
+                                        style={{ width: `${Math.round((doneToday / todaysJobs.length) * 100)}%` }}
+                                    />
+                                </div>
+                            )}
                         </div>
                         <Link
                             href="/schedule"
@@ -178,7 +243,7 @@ export function DispatchView({ user }: { user: User }) {
                             Schedule <ArrowUpRight className="h-3 w-3" />
                         </Link>
                     </div>
-                    <div className="divide-y divide-border/60">
+                    <div className="max-h-[480px] divide-y divide-border/60 overflow-y-auto">
                         {todaysJobs.length === 0 ? (
                             <EmptyState
                                 icon={CalendarClock}
@@ -191,7 +256,6 @@ export function DispatchView({ user }: { user: User }) {
                                 .sort((a, b) =>
                                     String(a.scheduledStart).localeCompare(String(b.scheduledStart))
                                 )
-                                .slice(0, 8)
                                 .map((job) => (
                                     <Link
                                         key={job.id}
@@ -265,6 +329,64 @@ export function DispatchView({ user }: { user: User }) {
                     </div>
                 </div>
             </div>
+
+            {canInvoice && (
+                <div id="ready-to-invoice" className="surface-card scroll-mt-24 overflow-hidden">
+                    <div className="flex items-center justify-between border-b border-border/60 px-6 py-4">
+                        <div>
+                            <h3 className="font-semibold">Ready to invoice</h3>
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                                Completed jobs with no invoice yet, most recent first
+                            </p>
+                        </div>
+                        <Link
+                            href="/invoices"
+                            className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"
+                        >
+                            Invoices <ArrowUpRight className="h-3 w-3" />
+                        </Link>
+                    </div>
+                    {toInvoice.length === 0 ? (
+                        <EmptyState icon={Receipt} title="All billed" hint="Every completed job has an invoice." />
+                    ) : (
+                        <div className="grid divide-y divide-border/60 md:grid-cols-2 md:divide-x md:divide-y-0">
+                            {[0, 1].map((col) => (
+                                <div key={col} className="divide-y divide-border/60">
+                                    {toInvoice
+                                        .slice(0, 10)
+                                        .filter((_, i) => i % 2 === col)
+                                        .map((job) => (
+                                            <Link
+                                                key={job.id}
+                                                href={`/jobs/${job.id}`}
+                                                className="flex items-center gap-3 px-6 py-3 transition hover:bg-slate-50/70"
+                                            >
+                                                <div className="min-w-0 flex-1">
+                                                    <p className="truncate text-sm font-medium">{job.title}</p>
+                                                    <p className="truncate text-xs text-muted-foreground">
+                                                        {job.customer?.name ?? "—"} ·{" "}
+                                                        {job.tech ? displayName(job.tech) : "No tech"}
+                                                        {job.actualEnd
+                                                            ? ` · done ${new Date(job.actualEnd).toLocaleDateString("en-ZA", { day: "numeric", month: "short" })}`
+                                                            : ""}
+                                                    </p>
+                                                </div>
+                                                <span className="shrink-0 text-xs font-semibold text-blue-600">
+                                                    Invoice →
+                                                </span>
+                                            </Link>
+                                        ))}
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                    {toInvoiceTotal > 10 && (
+                        <div className="border-t border-border/60 px-6 py-3 text-xs text-muted-foreground">
+                            Showing 10 of {toInvoiceTotal}.
+                        </div>
+                    )}
+                </div>
+            )}
         </div>
     );
 }
