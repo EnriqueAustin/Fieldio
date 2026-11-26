@@ -148,6 +148,9 @@ export interface QueuedPhoto {
     blob: Blob;
     fileName: string;
     createdAt: number;
+    // Set once the server refused the upload for good (job reassigned, deleted,
+    // bad file). The bytes stay so the tech can see it, but it is never retried.
+    rejected?: string;
 }
 
 /** Persist a photo's bytes so a queued upload survives reload and replays later. */
@@ -234,4 +237,26 @@ export async function getFormPhotoBlob(id: string): Promise<QueuedFormPhoto | un
 export async function delFormPhotoBlob(id: string): Promise<void> {
     if (!formPhotoStore) return;
     await del(id, formPhotoStore);
+}
+
+/** Photos (not receipts) still waiting to upload and not refused by the server. */
+export async function countPendingPhotos(): Promise<number> {
+    return (await listQueuedPhotos()).filter(({ photo }) => !photo.rejected).length;
+}
+
+/**
+ * Wipe this tech's on-device copy of company data at logout (POPIA): the saved
+ * job/customer cache and any queued photo, receipt and form-photo bytes. Only
+ * called after the tech has confirmed that nothing unsynced should be kept.
+ */
+export async function clearDeviceDataForUser(cacheKey: string, userId: string): Promise<void> {
+    const stores = [photoStore, receiptStore, formPhotoStore].filter(Boolean) as UseStore[];
+    await Promise.all([
+        persisterStore ? del(`${cacheKey}:${userId}`, persisterStore).catch(() => undefined) : undefined,
+        persisterStore ? del(cacheKey, persisterStore).catch(() => undefined) : undefined,
+        ...stores.map(async (store) => {
+            const all = await keys(store).catch(() => [] as IDBValidKey[]);
+            await Promise.all(all.map((k) => del(k, store).catch(() => undefined)));
+        }),
+    ]);
 }

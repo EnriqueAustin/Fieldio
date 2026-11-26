@@ -9,7 +9,7 @@ import { toast } from "../../ui/use-toast";
 import { useAuthStore } from "../../../store/auth";
 import { viewCertificatePdf } from "../../forms/certificate-actions";
 import { FormFillSheet } from "./form-fill-sheet";
-import { getFields, getSchema, useJobForms, type FormTemplate } from "./use-forms";
+import { getFields, getSchema, isRequiredForThisJob, useJobForms, type FormTemplate } from "./use-forms";
 
 interface FormsCardProps {
     jobId: string;
@@ -74,7 +74,7 @@ export function FormsCard({ jobId }: FormsCardProps) {
                         // A queued (offline) submission exists but hasn't synced — block
                         // re-submit so a second tap can't create a duplicate CoC.
                         const queued = Boolean(submission?.pending);
-                        const requiredForCompletion = Boolean(schema.requiredForCompletion);
+                        const requiredForCompletion = isRequiredForThisJob(t);
                         const isCoc = Boolean(schema.requiresCoc);
                         const locked = isCoc && !forms.canIssueCoC;
                         const gatingPending = requiredForCompletion && !submitted;

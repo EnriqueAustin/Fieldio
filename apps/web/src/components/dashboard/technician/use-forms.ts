@@ -17,6 +17,15 @@ export interface FormTemplate {
     schema: FormSchema | Record<string, unknown>;
     active: boolean;
     createdAt: string;
+    // Server-computed: does this form block completing THIS job? (Required forms
+    // can be scoped to job types.) Absent on responses cached before it existed.
+    requiredForJob?: boolean;
+}
+
+/** Whether a form blocks completing the job it was fetched for. */
+export function isRequiredForThisJob(template: FormTemplate): boolean {
+    if (typeof template.requiredForJob === "boolean") return template.requiredForJob;
+    return Boolean(getSchema(template).requiredForCompletion);
 }
 
 export interface FormSubmissionLite {
@@ -78,7 +87,7 @@ export function getFields(template: FormTemplate): FormField[] {
 /** Sort key: required-before-completion first, then CoC, then the rest. */
 function templateRank(template: FormTemplate): number {
     const schema = getSchema(template);
-    if (schema.requiredForCompletion) return 0;
+    if (isRequiredForThisJob(template)) return 0;
     if (schema.requiresCoc) return 1;
     return 2;
 }
@@ -132,7 +141,7 @@ export function useJobForms(jobId: string | null | undefined) {
     const requiredPending = useMemo(
         () =>
             templates.some(
-                (t) => getSchema(t).requiredForCompletion && !submissionByTemplate.has(t.id)
+                (t) => isRequiredForThisJob(t) && !submissionByTemplate.has(t.id)
             ),
         [templates, submissionByTemplate]
     );

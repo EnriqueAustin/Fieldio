@@ -20,10 +20,12 @@
 export function isRetryableError(error: unknown): boolean {
     // Read the HTTP status defensively: `error` may be an AxiosError, a plain
     // Error (timeout), null, or anything a mutationFn threw.
-    const status =
-        typeof error === 'object' && error !== null
-            ? (error as { response?: { status?: number } }).response?.status
-            : undefined;
+    // A live AxiosError carries response.status; one restored from the offline
+    // cache went through JSON (AxiosError.toJSON) and only keeps a top-level status.
+    const e = typeof error === 'object' && error !== null
+        ? (error as { response?: { status?: number }; status?: number | null })
+        : undefined;
+    const status = e?.response?.status ?? (typeof e?.status === 'number' ? e.status : undefined);
 
     // No numeric status means we never reached the server (network/timeout).
     if (typeof status !== 'number') return true;

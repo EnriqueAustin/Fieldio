@@ -17,6 +17,9 @@ import { filterNavGroups, getNavGroupsForRole } from "../../lib/nav-config";
 import { useCompanySettings } from "../dashboard/technician/use-company-settings";
 import { OfflineBanner } from "../offline/offline-banner";
 import { InstallPrompt } from "../offline/install-prompt";
+import { useQueryClient } from "@tanstack/react-query";
+import { PERSIST_KEY, unsyncedFieldActions } from "../../app/providers";
+import { clearDeviceDataForUser, countPendingPhotos } from "../../lib/offline-db";
 
 interface SearchResults {
     customers: Array<{ id: string; name: string; email: string | null; phone: string | null }>;
@@ -144,6 +147,7 @@ function GlobalSearch({ isTechnician = false }: { isTechnician?: boolean }) {
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
     const pathname = usePathname();
     const { user, logout } = useAuthStore();
+    const queryClient = useQueryClient();
     const [accountOpen, setAccountOpen] = useState(false);
     // Hide optional-module nav items the company hasn't switched on. While the
     // settings load, `modules` is undefined and only core items render, so the
@@ -152,6 +156,20 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const navGroups = filterNavGroups(getNavGroupsForRole(user?.role), settings?.modules);
 
     const handleLogout = async () => {
+        // Technicians keep work on the phone. Never throw away unsynced actions or
+        // photos without asking, and wipe the cached customer data when they go.
+        const isTech = user?.role === "TECHNICIAN";
+        if (isTech) {
+            const pending = unsyncedFieldActions(queryClient) + (await countPendingPhotos().catch(() => 0));
+            if (pending > 0) {
+                const what = pending === 1 ? "1 change on this phone hasn't" : `${pending} changes on this phone haven't`;
+                const ok = window.confirm(
+                    `${what} synced yet. Logging out now deletes ${pending === 1 ? "it" : "them"}.\n\n` +
+                        "Get signal and wait for everything to sync first, or tap OK to log out anyway."
+                );
+                if (!ok) return;
+            }
+        }
         try {
             // Stop job alerts on this phone while we're still signed in (the
             // DELETE needs the token). Capped so a dead signal never stalls logout.
@@ -164,7 +182,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 credentials: "include",
             });
         } finally {
+            const userId = user?.id;
+            // Sign out of the store first: from here the persister writes nowhere,
+            // so clearing the client can't re-save the cache after we delete it.
             logout();
+            if (isTech && userId) {
+                queryClient.getMutationCache().clear();
+                queryClient.clear();
+                await clearDeviceDataForUser(PERSIST_KEY, userId).catch(() => undefined);
+            }
             window.location.href = "/login";
         }
     };

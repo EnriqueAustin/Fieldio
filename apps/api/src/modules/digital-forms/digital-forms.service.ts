@@ -7,6 +7,7 @@ import {
     normalizeTemplateSchema,
     readTemplateSchema,
     validateSubmissionData,
+    isRequiredForJob,
     type PhotoResolver,
 } from './form-schema';
 import { COC_LIBRARY, findLibraryTemplate } from './coc-library';
@@ -199,7 +200,12 @@ export const digitalFormsService = {
 
         const canIssueCoC = Boolean((submitter?.permissions as Record<string, unknown> | null)?.canIssueCoC);
 
-        return { templates, submissions, canIssueCoC };
+        // Whether each form blocks completing THIS job (scoped by job type), so
+        // the phone gates exactly like the server does, offline included.
+        const job = await prisma.job.findFirst({ where: { id: jobId, companyId }, select: { templateId: true } });
+        const withGate = templates.map((t) => ({ ...t, requiredForJob: isRequiredForJob(t.schema, job?.templateId) }));
+
+        return { templates: withGate, submissions, canIssueCoC };
     },
 
     submitForm: async (companyId: string, userId: string, input: z.infer<typeof submitFormSchema>, userRole?: string) => {
@@ -363,12 +369,11 @@ export const digitalFormsService = {
  * completion gate, so it is deliberately not considered here.)
  */
 export async function getMissingRequiredForm(companyId: string, jobId: string): Promise<string | null> {
-    const templates = await prisma.digitalFormTemplate.findMany({
-        where: { companyId, active: true },
-    });
-    const required = templates.filter((t) =>
-        Boolean((t.schema as Record<string, unknown> | null)?.requiredForCompletion),
-    );
+    const [templates, job] = await Promise.all([
+        prisma.digitalFormTemplate.findMany({ where: { companyId, active: true } }),
+        prisma.job.findFirst({ where: { id: jobId, companyId }, select: { templateId: true } }),
+    ]);
+    const required = templates.filter((t) => isRequiredForJob(t.schema, job?.templateId));
     if (required.length === 0) return null;
 
     const submissions = await prisma.digitalFormSubmission.findMany({

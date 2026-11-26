@@ -22,6 +22,20 @@ export interface QueuedUpload {
     caption: string;
     createdAt: number;
     objectUrl: string;
+    // Why the server refused it; a rejected photo is never retried.
+    rejected?: string;
+}
+
+/** A 4xx that retrying can't fix: wrong job/permissions, gone, or a bad file. */
+function finalUploadError(err: unknown): string | null {
+    const res = (err as { response?: { status?: number; data?: { message?: string } } } | null)?.response;
+    const status = res?.status;
+    if (status === 403) return "This job is no longer assigned to you.";
+    if (status === 404) return "This job no longer exists.";
+    if (status === 400 || status === 409 || status === 413 || status === 415 || status === 422) {
+        return res?.data?.message ?? "The server couldn't accept this photo.";
+    }
+    return null;
 }
 
 const ASSIGNED_JOBS_KEY = ["technician-assigned-jobs"];
@@ -79,6 +93,7 @@ export function useJobPhotos() {
             caption: photo.caption ?? "",
             createdAt: photo.createdAt,
             objectUrl: URL.createObjectURL(photo.blob),
+            rejected: photo.rejected,
         }));
         urlsRef.current = next.map((u) => u.objectUrl);
         setQueuedUploads(next);
@@ -106,19 +121,35 @@ export function useJobPhotos() {
         if (typeof navigator !== "undefined" && navigator.onLine === false) return;
         sweepingRef.current = true;
         let uploaded = 0;
+        let rejected = 0;
         try {
             const queued = await listQueuedPhotos();
             for (const { id, photo } of queued) {
+                if (photo.rejected) continue;
                 if (typeof navigator !== "undefined" && navigator.onLine === false) break;
                 try {
                     await uploadQueued(id, photo);
                     uploaded += 1;
-                } catch {
-                    // Leave it in the queue; the next boot/reconnect retries it.
+                } catch (err) {
+                    // A final refusal stops retrying (it used to loop on every boot
+                    // and reconnect); anything transient stays queued for next time.
+                    const reason = finalUploadError(err);
+                    if (reason) {
+                        await putPhotoBlob(id, { ...photo, rejected: reason }).catch(() => undefined);
+                        rejected += 1;
+                    }
                 }
             }
         } finally {
             sweepingRef.current = false;
+            if (rejected > 0) {
+                toast({
+                    title: rejected === 1 ? "A photo couldn't be uploaded" : `${rejected} photos couldn't be uploaded`,
+                    description: "They're marked “Not uploaded” on the job. Discard them or ask the office for help.",
+                    variant: "destructive",
+                });
+                await loadQueued();
+            }
             if (uploaded > 0) {
                 await loadQueued();
                 void queryClient.invalidateQueries({ queryKey: ASSIGNED_JOBS_KEY });
@@ -213,6 +244,15 @@ export function useJobPhotos() {
         setPhotoFile(null);
     };
 
+    /** Drop a queued photo for good (used for ones the server refused). */
+    const discardQueued = useCallback(
+        async (id: string) => {
+            await delPhotoBlob(id).catch(() => undefined);
+            await loadQueued();
+        },
+        [loadQueued]
+    );
+
     return {
         photoFile,
         setPhotoFile,
@@ -220,6 +260,7 @@ export function useJobPhotos() {
         setPhotoCaption,
         queuePhotoUpload,
         queuedUploads,
+        discardQueued,
         reset,
     };
 }

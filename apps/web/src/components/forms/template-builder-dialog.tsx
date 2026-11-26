@@ -100,6 +100,8 @@ export function TemplateBuilderDialog({
     const [fields, setFields] = useState<DraftField[]>([]);
     const [requiresCoc, setRequiresCoc] = useState(false);
     const [requiredForCompletion, setRequiredForCompletion] = useState(false);
+    // Job types the requirement applies to; empty = every job.
+    const [requiredJobTypes, setRequiredJobTypes] = useState<string[]>([]);
     const [autoSend, setAutoSend] = useState(false);
     // undefined = follow the default (CoC / record templates go to the customer).
     const [customerFacing, setCustomerFacing] = useState<boolean | undefined>(undefined);
@@ -116,10 +118,18 @@ export function TemplateBuilderDialog({
         setFields(schemaFields(template?.schema).map(toDraft));
         setRequiresCoc(Boolean(schema.requiresCoc));
         setRequiredForCompletion(Boolean(schema.requiredForCompletion));
+        setRequiredJobTypes(Array.isArray(schema.requiredForJobTemplateIds) ? schema.requiredForJobTemplateIds : []);
         setAutoSend(Boolean(schema.autoSendToCustomer));
         setCustomerFacing(schema.customerFacing);
         setExtra({ kind: schema.kind, libraryKey: schema.libraryKey });
     }, [open, template]);
+
+    const jobTypesQuery = useQuery<{ id: string; name: string; active?: boolean }[]>({
+        queryKey: ["job-templates"],
+        queryFn: () => api.get("/job-templates").then((r) => r.data.data.templates),
+        enabled: open,
+    });
+    const jobTypes = (jobTypesQuery.data ?? []).filter((t) => t.active !== false);
 
     const libraryQuery = useQuery({
         queryKey: ["form-library"],
@@ -203,6 +213,7 @@ export function TemplateBuilderDialog({
             out.push(field);
         }
         const schema: FormSchema = { fields: out, requiresCoc, requiredForCompletion, autoSendToCustomer: autoSend };
+        if (requiredForCompletion && requiredJobTypes.length > 0) schema.requiredForJobTemplateIds = requiredJobTypes;
         if (customerFacing !== undefined) schema.customerFacing = customerFacing;
         if (certificateTitle.trim()) schema.certificateTitle = certificateTitle.trim();
         if (extra.kind) schema.kind = extra.kind;
@@ -348,6 +359,47 @@ export function TemplateBuilderDialog({
                             title="Send to customer automatically"
                             body="Email/WhatsApp the PDF to the customer as soon as it’s submitted."
                         />
+                        {requiredForCompletion && (
+                            <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3 sm:col-span-2">
+                                <div className="text-sm font-medium">Required on which jobs?</div>
+                                <p className="mt-0.5 text-xs text-muted-foreground">
+                                    {requiredJobTypes.length === 0
+                                        ? "Every job. Pick job types to limit it, e.g. only “Geyser replacement” needs the PIRB CoC."
+                                        : `Only jobs created as: ${requiredJobTypes.length} job type${requiredJobTypes.length === 1 ? "" : "s"}. Other jobs can still use the form.`}
+                                </p>
+                                {jobTypes.length === 0 ? (
+                                    <p className="mt-2 text-xs text-muted-foreground">
+                                        No job types yet. Add them under Job templates to scope this form.
+                                    </p>
+                                ) : (
+                                    <div className="mt-2 flex flex-wrap gap-1.5">
+                                        {jobTypes.map((jt) => {
+                                            const on = requiredJobTypes.includes(jt.id);
+                                            return (
+                                                <button
+                                                    key={jt.id}
+                                                    type="button"
+                                                    aria-pressed={on}
+                                                    onClick={() =>
+                                                        setRequiredJobTypes((prev) =>
+                                                            on ? prev.filter((id) => id !== jt.id) : [...prev, jt.id]
+                                                        )
+                                                    }
+                                                    className={
+                                                        "rounded-full border px-2.5 py-1 text-xs font-medium transition " +
+                                                        (on
+                                                            ? "border-blue-600 bg-blue-600 text-white"
+                                                            : "border-border bg-white text-slate-700 hover:bg-slate-50")
+                                                    }
+                                                >
+                                                    {jt.name}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                        )}
                         <FlagToggle
                             checked={customerFacing ?? (requiresCoc || extra.kind === "record")}
                             onChange={setCustomerFacing}

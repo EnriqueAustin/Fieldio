@@ -33,14 +33,36 @@ const noopStorage = {
  *  the persister decision reactive: if the user logs in as a technician after
  *  the provider mounted, the next setItem lands in IndexedDB; office users
  *  always hit the no-op store, so their data is never cached on-device. */
+/** The cache is stored per user, so a second tech signing in on a shared phone
+ *  never restores (or replays) someone else's jobs and queued actions. */
+export const userCacheKey = (key: string, userId: string) => `${key}:${userId}`;
+
 const reactivePersisterStorage = {
-    getItem: (key: string) =>
-        (currentUserIsTechnician() ? idbPersisterStorage : noopStorage).getItem(key),
-    setItem: (key: string, value: string) =>
-        (currentUserIsTechnician() ? idbPersisterStorage : noopStorage).setItem(key, value),
-    removeItem: (key: string) =>
-        (currentUserIsTechnician() ? idbPersisterStorage : noopStorage).removeItem(key),
+    getItem: async (key: string) => {
+        const user = useAuthStore.getState().user;
+        if (!user || user.role !== 'TECHNICIAN') return null;
+        const own = await idbPersisterStorage.getItem(userCacheKey(key, user.id));
+        if (own !== null) return own;
+        // One-time move of the pre-namespacing cache. It can only be trusted to
+        // be this tech's when it holds their own assigned-jobs query.
+        const legacy = await idbPersisterStorage.getItem(key);
+        if (legacy === null) return null;
+        await idbPersisterStorage.removeItem(key);
+        return legacy.includes(`"technician-assigned-jobs","${user.id}"`) ? legacy : null;
+    },
+    setItem: (key: string, value: string) => {
+        const user = useAuthStore.getState().user;
+        if (!user || user.role !== 'TECHNICIAN') return noopStorage.setItem();
+        return idbPersisterStorage.setItem(userCacheKey(key, user.id), value);
+    },
+    removeItem: (key: string) => {
+        const user = useAuthStore.getState().user;
+        if (!user || user.role !== 'TECHNICIAN') return noopStorage.removeItem();
+        return idbPersisterStorage.removeItem(userCacheKey(key, user.id));
+    },
 };
+
+export const PERSIST_KEY = 'fieldio-rq-cache';
 
 /** Decide which queued mutations survive a reload. We keep the mutationKey
  *  allow-list (only actions with a registered replayable default + serialisable
@@ -48,17 +70,26 @@ const reactivePersisterStorage = {
  *  broaden WHICH states persist: not just paused (offline), but also pending
  *  (mid-retry) and errored-with-a-retryable-error. Without that, a reload during
  *  a flaky reconnect would silently drop an in-flight field action. */
-function isReplayableMutation(mutation: Mutation) {
+export function isReplayableMutation(mutation: Mutation) {
     const key = mutation.options?.mutationKey;
     if (!Array.isArray(key) || !OFFLINE_KEY_HEADS.has(key.join('|'))) return false;
 
-    const { isPaused, status, failureReason } = mutation.state;
+    const { isPaused, status } = mutation.state;
     if (isPaused) return true; // queued offline, waiting for signal
     if (status === 'pending') return true; // in flight / mid-retry when we reloaded
-    // Errored but only because of a transient failure: it will keep retrying, so
-    // don't lose it across a reload. A 4xx rejection is final — let it drop.
-    if (status === 'error' && isRetryableError(failureReason)) return true;
+    // Errored: a transient failure keeps retrying; a 4xx rejection is final but
+    // is kept too, so it stays in the outbox as "failed" until the tech
+    // discards it instead of vanishing silently on the next reload.
+    if (status === 'error') return true;
     return false;
+}
+
+/** Field actions not yet on the server (queued, syncing or failed). */
+export function unsyncedFieldActions(client: QueryClient): number {
+    return client
+        .getMutationCache()
+        .getAll()
+        .filter((m) => isReplayableMutation(m)).length;
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -101,7 +132,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
             // Reactive storage: picks IndexedDB for technicians / no-op for office
             // on every call, so the choice follows the logged-in user's role.
             storage: reactivePersisterStorage,
-            key: 'fieldio-rq-cache',
+            key: PERSIST_KEY,
             throttleTime: 1000,
         })
     );
@@ -160,6 +191,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
                     // stable Idempotency-Key makes a re-run safe.
                     queryClient.getMutationCache().getAll().forEach((m) => {
                         if (!isReplayableMutation(m)) return;
+                        // A restored final rejection stays failed in the outbox;
+                        // re-sending it would only be refused again.
+                        if (m.state.status === 'error' && !isRetryableError(m.state.failureReason)) return;
                         if (!m.state.isPaused && m.state.status !== 'success') {
                             void (m as unknown as { continue?: () => Promise<unknown> })
                                 .continue?.()

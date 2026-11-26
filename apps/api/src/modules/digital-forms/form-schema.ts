@@ -81,6 +81,11 @@ export const templateSchemaSchema = z
         fields: z.array(fieldSchema).max(200).default([]),
         requiresCoc: z.boolean().optional(),
         requiredForCompletion: z.boolean().optional(),
+        /**
+         * Job types (job template ids) this form is required on. Empty or unset
+         * = every job, which is how the flag behaved before it was scoped.
+         */
+        requiredForJobTemplateIds: z.array(z.string().min(1).max(64)).max(100).optional(),
         /** Email the certificate PDF to the customer as soon as it's submitted. */
         autoSendToCustomer: z.boolean().optional(),
         /**
@@ -168,7 +173,21 @@ export function readTemplateSchema(raw: unknown): TemplateSchema {
         fields: [],
         requiresCoc: Boolean(obj.requiresCoc),
         requiredForCompletion: Boolean(obj.requiredForCompletion),
+        requiredForJobTemplateIds: Array.isArray(obj.requiredForJobTemplateIds)
+            ? (obj.requiredForJobTemplateIds as unknown[]).filter((v): v is string => typeof v === 'string')
+            : undefined,
     };
+}
+
+/** Does this form block completing a job of the given type? Required forms with
+ *  no job types listed apply to every job (the original behaviour); with types
+ *  listed they only apply to jobs created from one of those job templates. */
+export function isRequiredForJob(rawSchema: unknown, jobTemplateId: string | null | undefined): boolean {
+    const schema = readTemplateSchema(rawSchema);
+    if (!schema.requiredForCompletion) return false;
+    const scoped = schema.requiredForJobTemplateIds ?? [];
+    if (scoped.length === 0) return true;
+    return Boolean(jobTemplateId && scoped.includes(jobTemplateId));
 }
 
 // ---------------------------------------------------------------------------

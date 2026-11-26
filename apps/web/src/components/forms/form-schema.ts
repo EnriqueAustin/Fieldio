@@ -57,6 +57,8 @@ export interface FormSchema {
     requiresCoc?: boolean;
     /** Opt-in: block job completion until a submission exists for this template. */
     requiredForCompletion?: boolean;
+    /** Job types (job template ids) it is required on; empty = every job. */
+    requiredForJobTemplateIds?: string[];
     /** Email the certificate to the customer as soon as it's submitted. */
     autoSendToCustomer?: boolean;
     /** Sent with the job summary. Unset = only CoC / record templates. */
