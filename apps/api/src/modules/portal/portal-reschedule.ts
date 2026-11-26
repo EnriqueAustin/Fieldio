@@ -26,7 +26,7 @@ interface JobWindow {
 }
 
 /** Minutes the zone is ahead of UTC at `date` (e.g. +120 for Africa/Johannesburg). */
-function tzOffsetMinutes(date: Date, timeZone: string): number {
+export function tzOffsetMinutes(date: Date, timeZone: string): number {
     const parts = new Intl.DateTimeFormat('en-US', {
         timeZone,
         hourCycle: 'h23',
@@ -43,12 +43,12 @@ function tzOffsetMinutes(date: Date, timeZone: string): number {
 }
 
 /** The UTC instant of local wall-clock time y-m-d h:00 in `timeZone`. */
-function zonedInstant(y: number, m: number, d: number, h: number, timeZone: string): Date {
+export function zonedInstant(y: number, m: number, d: number, h: number, timeZone: string): Date {
     const guess = new Date(Date.UTC(y, m, d, h));
     return new Date(guess.getTime() - tzOffsetMinutes(guess, timeZone) * 60000);
 }
 
-function localYmd(date: Date, timeZone: string) {
+export function localYmd(date: Date, timeZone: string) {
     const parts = new Intl.DateTimeFormat('en-US', {
         timeZone,
         year: 'numeric',

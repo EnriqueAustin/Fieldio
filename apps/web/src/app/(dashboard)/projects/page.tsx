@@ -19,6 +19,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import api from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { CustomerSitePicker, type CustomerSiteValue } from '@/components/pickers/customer-site-picker';
 
 type Project = {
     id: string;
@@ -51,7 +52,8 @@ export default function ProjectsPage() {
     const qc = useQueryClient();
     const [search, setSearch] = useState('');
     const [open, setOpen] = useState(false);
-    const [form, setForm] = useState({ name: '', description: '', budget: '', customerId: '', propertyId: '' });
+    const [form, setForm] = useState({ name: '', description: '', budget: '' });
+    const [site, setSite] = useState<CustomerSiteValue | null>(null);
 
     const { data, isLoading } = useQuery({
         queryKey: ['projects'],
@@ -61,13 +63,17 @@ export default function ProjectsPage() {
     const createProject = useMutation({
         mutationFn: (payload: typeof form) =>
             api.post('/projects', {
-                ...payload,
+                name: payload.name.trim(),
+                description: payload.description.trim() || undefined,
                 budget: payload.budget ? Number(payload.budget) : undefined,
+                customerId: site?.customerId,
+                propertyId: site?.propertyId,
             }),
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ['projects'] });
             setOpen(false);
-            setForm({ name: '', description: '', budget: '', customerId: '', propertyId: '' });
+            setForm({ name: '', description: '', budget: '' });
+            setSite(null);
         },
     });
 
@@ -132,14 +138,20 @@ export default function ProjectsPage() {
                                     onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
                                 />
                             </div>
-                            <p className="text-xs text-muted-foreground">
-                                Note: Customer and property can be linked after creation from the job screen.
-                            </p>
+                            <div className="space-y-1">
+                                <Label>Customer and site *</Label>
+                                <CustomerSitePicker value={site} onChange={setSite} />
+                            </div>
+                            {createProject.isError && (
+                                <p className="text-xs text-rose-600">
+                                    {(createProject.error as any)?.response?.data?.message ?? 'Could not create the project.'}
+                                </p>
+                            )}
                         </div>
                         <div className="flex justify-end gap-2">
                             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
                             <Button
-                                disabled={!form.name || createProject.isPending}
+                                disabled={!form.name.trim() || !site?.propertyId || createProject.isPending}
                                 onClick={() => createProject.mutate(form)}
                             >
                                 {createProject.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

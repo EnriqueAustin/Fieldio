@@ -4,6 +4,48 @@ import { z } from 'zod';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { socketService } from '../../services/socket.service';
+import { normalizeCompanySettings } from '../company/company-settings';
+import { computeBookingWindows, isOfferedWindowStart, type BusinessHours } from './booking-slots';
+
+const WINDOW_MINUTES = 120;
+const BUSY_JOB_STATUSES = ['REQUESTED', 'ASSIGNED', 'EN_ROUTE', 'ON_SITE', 'PAUSED'] as const;
+
+/** Open arrival windows for a company's public booking page. */
+async function openWindows(company: { id: string; settings: unknown }, now = new Date()) {
+    const settings = normalizeCompanySettings(company.settings as any);
+    const timeZone = settings.regional?.timezone || 'Africa/Johannesburg';
+    const horizonDays = 14;
+    const horizonEnd = new Date(now.getTime() + (horizonDays + 1) * 86_400_000);
+    const [techCount, jobs] = await Promise.all([
+        prisma.user.count({ where: { companyId: company.id, role: 'TECHNICIAN', status: 'ACTIVE' } }),
+        prisma.job.findMany({
+            where: {
+                companyId: company.id,
+                deletedAt: null,
+                status: { in: [...BUSY_JOB_STATUSES] },
+                scheduledStart: { lt: horizonEnd },
+                OR: [{ scheduledEnd: { gt: now } }, { scheduledEnd: null, scheduledStart: { gt: new Date(now.getTime() - 86_400_000) } }],
+            },
+            select: { scheduledStart: true, scheduledEnd: true },
+        }),
+    ]);
+    const busy = jobs
+        .filter((j) => j.scheduledStart)
+        .map((j) => ({
+            start: j.scheduledStart as Date,
+            end: j.scheduledEnd ?? new Date((j.scheduledStart as Date).getTime() + 3600_000),
+        }));
+    const windows = computeBookingWindows({
+        businessHours: settings.businessHours as BusinessHours,
+        timeZone,
+        now,
+        techCount,
+        busy,
+        horizonDays,
+        windowMinutes: WINDOW_MINUTES,
+    });
+    return { timeZone, windows };
+}
 
 const publicSubmitSchema = z.object({
     name: z.string().min(2),
@@ -18,6 +60,8 @@ const publicSubmitSchema = z.object({
     preferredDate: z.string().datetime().optional(),
 });
 
+// Provisional job length on convert; it starts at the requested window's start,
+// which is enough to hold that window against other bookings.
 const BOOKING_SLOT_MS = 60 * 60 * 1000;
 
 export const bookingsController = {
@@ -30,6 +74,14 @@ export const bookingsController = {
         if (!company) throw new AppError('Company not found', StatusCodes.NOT_FOUND);
 
         const body = publicSubmitSchema.parse(req.body);
+        // A requested time must be one of the windows we actually offer, so a
+        // hand-made request can't book 02:00 on a Sunday or a full window.
+        if (body.preferredDate) {
+            const { windows } = await openWindows(company);
+            if (!isOfferedWindowStart(windows, new Date(body.preferredDate))) {
+                throw new AppError('That time is no longer available. Please pick another window.', StatusCodes.CONFLICT);
+            }
+        }
         const booking = await prisma.bookingRequest.create({
             data: {
                 companyId,
@@ -40,6 +92,20 @@ export const bookingsController = {
 
         socketService.emitToCompany(companyId, 'booking:received', booking);
         res.status(StatusCodes.CREATED).json({ status: 'success', data: { booking } });
+    },
+
+    /** Public: company name and the arrival windows customers can pick from. */
+    windows: async (req: Request, res: Response) => {
+        const company = await prisma.company.findUnique({
+            where: { id: req.params.companyId },
+            select: { id: true, name: true, settings: true },
+        });
+        if (!company) throw new AppError('Company not found', StatusCodes.NOT_FOUND);
+        const { timeZone, windows } = await openWindows(company);
+        res.status(StatusCodes.OK).json({
+            status: 'success',
+            data: { companyName: company.name, timeZone, windowMinutes: WINDOW_MINUTES, windows },
+        });
     },
 
     list: async (req: Request, res: Response) => {

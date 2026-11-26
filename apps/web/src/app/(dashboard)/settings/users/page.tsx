@@ -24,7 +24,8 @@ import { Label } from "../../../../components/ui/label";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Plus, X, Wrench } from "lucide-react";
+import { Plus, X, Wrench, CalendarOff } from "lucide-react";
+import { TimeOffDialog } from "../../../../components/team/time-off-dialog";
 
 interface Branch { id: string; name: string }
 
@@ -38,6 +39,40 @@ interface User {
     branchId?: string | null;
     skills?: string[];
     permissions?: { canIssueCoC?: boolean } | null;
+    // Only sent to admins/accountants.
+    hourlyCost?: number | null;
+}
+
+/** Inline "cost per hour" editor: saves on blur/Enter, empty clears it. */
+function HourlyCostInput({ user, onSaved }: { user: User; onSaved: () => void }) {
+    const [value, setValue] = useState(user.hourlyCost == null ? "" : String(user.hourlyCost));
+    useEffect(() => setValue(user.hourlyCost == null ? "" : String(user.hourlyCost)), [user.hourlyCost]);
+    const save = async () => {
+        const trimmed = value.trim();
+        const next = trimmed === "" ? null : Number(trimmed.replace(",", "."));
+        if (next !== null && (!Number.isFinite(next) || next < 0)) {
+            setValue(user.hourlyCost == null ? "" : String(user.hourlyCost));
+            return;
+        }
+        if (next === (user.hourlyCost ?? null)) return;
+        await api.patch(`/users/${user.id}`, { hourlyCost: next });
+        onSaved();
+    };
+    return (
+        <div className="flex items-center gap-1">
+            <span className="text-xs text-muted-foreground">R</span>
+            <input
+                inputMode="decimal"
+                aria-label={`Hourly cost for ${user.email}`}
+                value={value}
+                placeholder="—"
+                onChange={(e) => setValue(e.target.value)}
+                onBlur={save}
+                onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                className="h-8 w-20 rounded border border-input bg-background px-2 text-xs tabular-nums"
+            />
+        </div>
+    );
 }
 
 const inviteSchema = z.object({
@@ -124,8 +159,13 @@ export default function UsersPage() {
         fetchAll();
     };
 
+    // The API only includes hourlyCost for roles allowed to see pay rates.
+    const showCost = users.some((u) => "hourlyCost" in u);
+    const [leaveFor, setLeaveFor] = useState<{ id: string; name: string } | null>(null);
+
     return (
         <div className="space-y-6">
+            <TimeOffDialog person={leaveFor} open={!!leaveFor} onOpenChange={(o) => !o && setLeaveFor(null)} />
             <div className="flex items-center justify-between">
                 <div>
                     <h3 className="text-lg font-medium">Team Members</h3>
@@ -204,6 +244,9 @@ export default function UsersPage() {
                             <TableHead>Branch</TableHead>
                             <TableHead>Skills</TableHead>
                             <TableHead>Issue CoC</TableHead>
+                            {showCost && (
+                                <TableHead title="Wage plus overheads per hour. Used for job costing.">Cost / hour</TableHead>
+                            )}
                             <TableHead>Status</TableHead>
                             <TableHead className="text-right">Actions</TableHead>
                         </TableRow>
@@ -252,8 +295,25 @@ export default function UsersPage() {
                                         </span>
                                     </label>
                                 </TableCell>
+                                {showCost && (
+                                    <TableCell>
+                                        <HourlyCostInput user={user} onSaved={fetchAll} />
+                                    </TableCell>
+                                )}
                                 <TableCell>{user.status}</TableCell>
                                 <TableCell className="text-right">
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() =>
+                                            setLeaveFor({
+                                                id: user.id,
+                                                name: [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email,
+                                            })
+                                        }
+                                    >
+                                        <CalendarOff className="mr-1 h-3 w-3" /> Leave
+                                    </Button>
                                     <Button variant="ghost" size="sm" onClick={() => openSkills(user)}>
                                         <Wrench className="mr-1 h-3 w-3" /> Skills
                                     </Button>

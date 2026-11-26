@@ -111,6 +111,22 @@ export async function assertNoScheduleConflict(
     const { techId, vanId } = assignees;
     if (!techId && !vanId) return;
 
+    // Someone on leave can't be given work in that window. (A van job is not
+    // blocked by one crew member's leave; the rest of the crew can still go.)
+    if (techId) {
+        const leave = await prisma.timeOff.findFirst({
+            where: { companyId, userId: techId, start: { lt: w.end }, end: { gt: w.start } },
+            select: { start: true, end: true, reason: true },
+        });
+        if (leave) {
+            const until = leave.end.toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', timeZone: 'Africa/Johannesburg' });
+            throw new AppError(
+                `Tech is on leave${leave.reason ? ` (${leave.reason})` : ''} until ${until}`,
+                StatusCodes.CONFLICT,
+            );
+        }
+    }
+
     const [techVans, vanCrew] = await Promise.all([
         techId
             ? prisma.vanMember.findMany({
@@ -562,6 +578,7 @@ export const schedulingService = {
         // tech), tallied in memory. A tech is also busy when a van they actively
         // crew is booked in the window, so van bookings count too.
         let overlappingJobs: Array<{ techId: string | null; vanId: string | null }> = [];
+        const onLeave = new Set<string>();
         const vansByTech = new Map<string, Set<string>>();
         if (job.scheduledStart && techIds.length > 0) {
             const slot = { start: job.scheduledStart, end: effectiveEnd(job.scheduledStart, job.scheduledEnd) };
@@ -576,6 +593,11 @@ export const schedulingService = {
                 select: { techId: true, vanId: true, scheduledStart: true, scheduledEnd: true },
             });
             overlappingJobs = inWindow.filter((o) => overlapsWindow(o, slot));
+            const leave = await prisma.timeOff.findMany({
+                where: { companyId, userId: { in: techIds }, start: { lt: slot.end }, end: { gt: slot.start } },
+                select: { userId: true },
+            });
+            leave.forEach((l) => onLeave.add(l.userId));
             const vanMembers = await prisma.vanMember.findMany({
                 where: { userId: { in: techIds }, van: { companyId, active: true } },
                 select: { userId: true, vanId: true },
@@ -594,7 +616,9 @@ export const schedulingService = {
             const conflicts = overlappingJobs.filter(
                 (o) => o.techId === t.id || (o.vanId && techVans?.has(o.vanId)),
             ).length;
-            const score = skillCoverage * 100 - conflicts * 50;
+            const away = onLeave.has(t.id);
+            // On leave sorts last: assigning them would be refused anyway.
+            const score = skillCoverage * 100 - conflicts * 50 - (away ? 1000 : 0);
             return {
                 techId: t.id,
                 name: [t.firstName, t.lastName].filter(Boolean).join(' ') || t.email,
@@ -602,6 +626,7 @@ export const schedulingService = {
                 skills: t.skills,
                 skillCoverage,
                 conflicts,
+                onLeave: away,
                 score,
             };
         });

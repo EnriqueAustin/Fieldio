@@ -100,13 +100,13 @@ describe('POST /finance/estimates — tenancy', () => {
 
 describe('POST /finance/estimates/:id/convert', () => {
     it.each(['sent', 'approved'])('converts a %s quote into a job with a readable title and its lines', async (s) => {
-        const res = await request(app).post(`/finance/estimates/est_${s}/convert`).set('Authorization', office).send({});
+        const res = await request(app).post(`/finance/estimates/est_${s}/convert`).set('Authorization', office).send({ propertyId: 'prop_1' });
         expect(res.status).toBe(200);
 
         const job = res.body.data.job;
         expect(job.title).toBe('Replace geyser element (+1 more)');
         expect(job.title).not.toMatch(/Job from Estimate/);
-        // No property chosen: the customer's first property is used.
+        // The office picked the site (this customer has two).
         expect(job.propertyId).toBe('prop_1');
 
         const created = fakePrisma.jobLineItem.rows.filter((r: any) => r.jobId === job.id);
@@ -123,7 +123,7 @@ describe('POST /finance/estimates/:id/convert', () => {
 
     it('is 409 when the quote was already converted', async () => {
         fakePrisma.estimate.rows.find((r: any) => r.id === 'est_approved').jobId = 'job_existing';
-        const res = await request(app).post('/finance/estimates/est_approved/convert').set('Authorization', office).send({});
+        const res = await request(app).post('/finance/estimates/est_approved/convert').set('Authorization', office).send({ propertyId: 'prop_1' });
         expect(res.status).toBe(409);
         expect(fakePrisma.job.rows).toHaveLength(0);
     });
@@ -137,7 +137,7 @@ describe('POST /finance/estimates/:id/convert', () => {
             return original(args);
         };
         try {
-            const res = await request(app).post('/finance/estimates/est_sent/convert').set('Authorization', office).send({});
+            const res = await request(app).post('/finance/estimates/est_sent/convert').set('Authorization', office).send({ propertyId: 'prop_1' });
             expect(res.status).toBe(409);
             // The winner's link is untouched by the loser.
             expect(fakePrisma.estimate.rows.find((r: any) => r.id === 'est_sent').jobId).toBe('job_winner');
@@ -147,13 +147,13 @@ describe('POST /finance/estimates/:id/convert', () => {
     });
 
     it('links the quote to the new job and approves it (so a second convert is 409)', async () => {
-        const first = await request(app).post('/finance/estimates/est_sent/convert').set('Authorization', office).send({});
+        const first = await request(app).post('/finance/estimates/est_sent/convert').set('Authorization', office).send({ propertyId: 'prop_1' });
         expect(first.status).toBe(200);
         const est = fakePrisma.estimate.rows.find((r: any) => r.id === 'est_sent');
         expect(est.jobId).toBe(first.body.data.job.id);
         expect(est.status).toBe('APPROVED');
 
-        const second = await request(app).post('/finance/estimates/est_sent/convert').set('Authorization', office).send({});
+        const second = await request(app).post('/finance/estimates/est_sent/convert').set('Authorization', office).send({ propertyId: 'prop_1' });
         expect(second.status).toBe(409);
         expect(fakePrisma.job.rows).toHaveLength(1);
     });
@@ -189,5 +189,21 @@ describe('POST /finance/estimates/:id/convert', () => {
             .set('Authorization', authHeader({ role: 'OFFICE', companyId: 'company_2', userId: 'o2' }))
             .send({});
         expect(res.status).toBe(404);
+    });
+});
+
+describe('POST /finance/estimates/:id/convert: choosing the site', () => {
+    it('409s instead of guessing when the customer has more than one site', async () => {
+        const res = await request(app).post('/finance/estimates/est_sent/convert').set('Authorization', office).send({});
+        expect(res.status).toBe(409);
+        expect(res.body.message).toMatch(/more than one site/);
+        expect(fakePrisma.job.rows).toHaveLength(0);
+    });
+
+    it('uses the only site without asking for a single-site customer', async () => {
+        fakePrisma.property.rows = fakePrisma.property.rows.filter((p: any) => p.id !== 'prop_2');
+        const res = await request(app).post('/finance/estimates/est_sent/convert').set('Authorization', office).send({});
+        expect(res.status).toBe(200);
+        expect(res.body.data.job.propertyId).toBe('prop_1');
     });
 });

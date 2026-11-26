@@ -4,7 +4,9 @@ import { userService } from './users.service';
 
 export const userController = {
     getAll: async (req: Request, res: Response) => {
-        const users = await userService.findAll(req.user!.companyId);
+        // Pay rates are finance data: only the owner/admin and accountant see them.
+        const includeCost = req.user!.role === 'ADMIN' || req.user!.role === 'ACCOUNTANT';
+        const users = await userService.findAll(req.user!.companyId, includeCost);
         res.status(StatusCodes.OK).json({ status: 'success', data: { users } });
     },
 

@@ -5,6 +5,7 @@ import { emailService } from '../../services/notifications/email.service';
 import { whatsappService } from '../../services/notifications/whatsapp.service';
 import { logger } from '../../utils/logger';
 import { normalizeCompanySettings } from '../company/company-settings';
+import { drawLogo, logoBuffer } from '../../utils/pdf-logo';
 import { PUBLIC_USER_SELECT } from '../../utils/publicSelects';
 import { formatDateTimeInTimeZone, resolveTimeZone } from '../../utils/timezone';
 import {
@@ -39,8 +40,10 @@ const generateBuffer = async (
         // Customer document: render times in the company's zone, not the server's.
         const tz = resolveTimeZone(settings.regional?.timezone);
 
-        // Header
-        doc.fontSize(20).fillColor('#0f172a').text(company.name, { align: 'left' });
+        // Header: logo (when set), then the company name.
+        const logoH = drawLogo(doc, logoBuffer(settings), 50, 45);
+        if (logoH) doc.y = 45 + logoH + 6;
+        doc.fontSize(20).fillColor('#0f172a').text(company.name, 50, doc.y, { align: 'left' });
         doc.moveDown(0.2);
         doc.fontSize(10).fillColor('#64748b').text('Job Completion Summary', { align: 'left' });
         doc.moveDown(0.6);

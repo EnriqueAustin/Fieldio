@@ -156,7 +156,7 @@ export const jobsController = {
         // The service prices the line from the price book; a technician must not
         // get that price back.
         if (req.user!.role === 'TECHNICIAN') {
-            const { unitPrice: _unitPrice, total: _total, ...priceFree } = item as typeof item & Record<string, unknown>;
+            const { unitPrice: _unitPrice, total: _total, unitCost: _unitCost, ...priceFree } = item as typeof item & Record<string, unknown>;
             res.status(StatusCodes.CREATED).json({ status: 'success', data: { item: priceFree } });
             return;
         }

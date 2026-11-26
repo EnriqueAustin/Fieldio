@@ -103,21 +103,29 @@ export const defaultDropStart = (date: Date, bh: BusinessHours | undefined): Dat
     return result;
 };
 
-export type Availability = "FREE" | "EN_ROUTE" | "ON_SITE" | "BUSY" | "OFFLINE";
+export type Availability = "FREE" | "EN_ROUTE" | "ON_SITE" | "BUSY" | "OFFLINE" | "LEAVE";
 
 export const computeAvailability = (args: {
     techId: string;
     ping?: { isStale: boolean; activeJob?: { status: string; customerName?: string } | null } | null;
     todayEvents: { extendedProps: { techId?: string | null; vanId?: string | null } }[];
     vanIds?: Set<string>;
+    // Set when the tech has leave covering now: the reason, or "" if none given.
+    leaveReason?: string | null;
 }): { availability: Availability; current?: string; todayCount: number } => {
-    const { techId, ping, todayEvents, vanIds } = args;
+    const { techId, ping, todayEvents, vanIds, leaveReason } = args;
     // A van-assigned job counts toward every crew member's load.
     const todayCount = todayEvents.filter((e) => {
         if (e.extendedProps.techId === techId) return true;
         return Boolean(e.extendedProps.vanId && vanIds?.has(e.extendedProps.vanId));
     }).length;
     const todayLabel = `${todayCount} job${todayCount !== 1 ? "s" : ""} today`;
+
+    // Leave wins unless they're actually out on a job right now.
+    const live = ping && !ping.isStale ? ping.activeJob?.status : undefined;
+    if (leaveReason != null && live !== "EN_ROUTE" && live !== "ON_SITE") {
+        return { availability: "LEAVE", current: leaveReason || undefined, todayCount };
+    }
 
     if (ping && !ping.isStale) {
         const status = ping.activeJob?.status;

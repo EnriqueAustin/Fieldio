@@ -125,6 +125,8 @@ export const publicEndpointLimiter = rateLimit({
 export const bookingLimiter = rateLimit({
     windowMs: 60 * 60 * 1000,
     max: 10,
+    // Only submissions count; loading the open windows is covered by apiLimiter.
+    skip: (req) => req.method === 'GET',
     message: {
         status: 'error',
         message: 'Too many booking requests, please try again later',

@@ -5,6 +5,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useEffect, useState } from "react";
 import api from "../../../../lib/api";
+import { CompanyLogoCard } from "../../../../components/settings/company-logo-card";
 import { Button } from "../../../../components/ui/button";
 import { Input } from "../../../../components/ui/input";
 import { Label } from "../../../../components/ui/label";
@@ -177,7 +178,9 @@ export default function CompanySettingsPage() {
         try {
             setSuccess(null);
             setError(null);
-            await api.patch("/company/me", data);
+            // The logo saves on its own card; never send a stale copy from here.
+            const { branding: _branding, ...settings } = (data.settings ?? {}) as Record<string, unknown>;
+            await api.patch("/company/me", { ...data, settings });
             setSuccess("Company settings updated successfully.");
         } catch (err: any) {
             console.error(err);
@@ -193,6 +196,7 @@ export default function CompanySettingsPage() {
                     Configure branding, regional billing defaults, and South Africa / international payment behavior.
                 </p>
             </div>
+            <CompanyLogoCard />
             <Card className="surface-card">
                 <CardHeader>
                     <CardTitle>Organization Details</CardTitle>

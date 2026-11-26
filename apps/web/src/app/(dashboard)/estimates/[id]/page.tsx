@@ -111,8 +111,31 @@ export default function EstimateDetailPage() {
             toast({ title: "Could not approve", description: e?.response?.data?.message ?? "", variant: "destructive" }),
     });
 
+    // Customers with several sites must pick where the job is.
+    const [sitePicker, setSitePicker] = useState<{ id: string; label: string }[] | null>(null);
+    const [siteId, setSiteId] = useState("");
+    const startConvert = async () => {
+        try {
+            const customer = await api
+                .get(`/customers/${data!.customer.id}`)
+                .then((r) => r.data.data.customer as { properties?: { id: string; addressLine1: string; city: string; name?: string | null }[] });
+            const sites = customer.properties ?? [];
+            if (sites.length > 1) {
+                setSitePicker(sites.map((p) => ({ id: p.id, label: [p.name, p.addressLine1, p.city].filter(Boolean).join(", ") })));
+                setSiteId("");
+                return;
+            }
+            convert.mutate(sites[0]?.id);
+        } catch {
+            convert.mutate(undefined);
+        }
+    };
+
     const convert = useMutation({
-        mutationFn: () => api.post(`/finance/estimates/${id}/convert`).then((r) => r.data.data.job),
+        mutationFn: (propertyId?: string) =>
+            api
+                .post(`/finance/estimates/${id}/convert`, propertyId ? { propertyId } : {})
+                .then((r) => r.data.data.job),
         onSuccess: (job: { id: string }) => {
             invalidate();
             toast({ title: "Converted to job" });
@@ -188,10 +211,41 @@ export default function EstimateDetailPage() {
                         </Button>
                     )}
                     {data.status === "APPROVED" && !data.jobId && (
-                        <Button onClick={() => convert.mutate()} disabled={convert.isPending} className="gap-1.5">
+                        <Button onClick={startConvert} disabled={convert.isPending} className="gap-1.5">
                             {convert.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Briefcase className="h-4 w-4" />}
                             Convert to job
                         </Button>
+                    )}
+                    {sitePicker && (
+                        <div className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50/60 p-2 sm:w-auto">
+                            <span className="text-sm font-medium">Which site?</span>
+                            <select
+                                aria-label="Job site"
+                                value={siteId}
+                                onChange={(e) => setSiteId(e.target.value)}
+                                className="h-9 max-w-[280px] rounded-md border border-input bg-background px-2 text-sm"
+                            >
+                                <option value="">Choose a site…</option>
+                                {sitePicker.map((s) => (
+                                    <option key={s.id} value={s.id}>
+                                        {s.label}
+                                    </option>
+                                ))}
+                            </select>
+                            <Button
+                                size="sm"
+                                disabled={!siteId || convert.isPending}
+                                onClick={() => {
+                                    convert.mutate(siteId);
+                                    setSitePicker(null);
+                                }}
+                            >
+                                Create job
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => setSitePicker(null)}>
+                                Cancel
+                            </Button>
+                        </div>
                     )}
                     {data.jobId && (
                         <Button asChild variant="outline" className="gap-1.5">

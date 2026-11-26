@@ -82,12 +82,20 @@ interface VanMember {
 }
 
 interface CostSummary {
-    materialsCost: number;
+    totalRevenue: number;
+    materialsRevenue?: number;
     laborRevenue: number;
     serviceRevenue: number;
-    totalRevenue: number;
+    materialsCost: number;
+    labourHours?: number;
+    labourCost?: number;
     totalExpenses: number;
+    totalCost?: number;
     margin: number;
+    marginPct?: number | null;
+    materialsMissingCost?: number;
+    labourMissingRate?: boolean;
+    complete?: boolean;
 }
 
 interface JobNote {
@@ -1319,44 +1327,86 @@ export default function JobDetailPage() {
                         </div>
                     </div>
 
-                    {job.costSummary && (job.costSummary.totalRevenue > 0 || job.costSummary.totalExpenses > 0) && (
-                        <div className="surface-card p-5">
-                            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                                Job Costing
-                            </h3>
-                            <div className="mt-3 space-y-2 text-sm">
-                                <div className="flex justify-between">
-                                    <span className="text-muted-foreground">Materials</span>
-                                    <span>R{job.costSummary.materialsCost.toFixed(2)}</span>
-                                </div>
-                                <div className="flex justify-between">
-                                    <span className="text-muted-foreground">Labour</span>
-                                    <span>R{job.costSummary.laborRevenue.toFixed(2)}</span>
-                                </div>
-                                <div className="flex justify-between">
-                                    <span className="text-muted-foreground">Services</span>
-                                    <span>R{job.costSummary.serviceRevenue.toFixed(2)}</span>
-                                </div>
-                                <div className="flex justify-between border-t pt-2">
-                                    <span className="font-medium">Revenue</span>
-                                    <span className="font-medium">R{job.costSummary.totalRevenue.toFixed(2)}</span>
-                                </div>
-                                {job.costSummary.totalExpenses > 0 && (
-                                    <div className="flex justify-between text-rose-600">
-                                        <span>Expenses</span>
-                                        <span>-R{job.costSummary.totalExpenses.toFixed(2)}</span>
-                                    </div>
-                                )}
-                                <div className="flex justify-between border-t pt-2">
-                                    <span className="font-semibold">Margin</span>
-                                    <span className={cn("font-semibold", job.costSummary.margin >= 0 ? "text-emerald-600" : "text-rose-600")}>
-                                        R{job.costSummary.margin.toFixed(2)}
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-                    )}
+                    {job.costSummary && <JobCostingCard cost={job.costSummary} />}
                 </div>
+            </div>
+        </div>
+    );
+}
+
+
+const zar = (v: number) => `R${v.toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/** Office job costing: billed vs what the job cost (materials at cost, clocked
+ *  labour at each person's hourly cost, receipts). Unknown costs are called out
+ *  so a margin is never shown as more certain than the data behind it. */
+function JobCostingCard({ cost }: { cost: CostSummary }) {
+    if (cost.totalRevenue <= 0 && cost.totalExpenses <= 0 && !(cost.labourHours ?? 0)) return null;
+    const pct = cost.marginPct;
+    const Row = ({ label, value, sub, neg }: { label: string; value: number; sub?: string; neg?: boolean }) => (
+        <div className="flex items-baseline justify-between gap-3">
+            <span className="text-muted-foreground">
+                {label}
+                {sub && <span className="ml-1 text-xs">{sub}</span>}
+            </span>
+            <span className="tabular-nums">{neg ? `-${zar(value)}` : zar(value)}</span>
+        </div>
+    );
+    return (
+        <div className="surface-card p-5">
+            <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Job costing</h3>
+                {pct != null && (
+                    <span
+                        className={cn(
+                            "rounded-full px-2 py-0.5 text-xs font-semibold",
+                            cost.complete === false
+                                ? "bg-amber-50 text-amber-700"
+                                : pct >= 30
+                                ? "bg-emerald-50 text-emerald-700"
+                                : pct >= 0
+                                ? "bg-amber-50 text-amber-700"
+                                : "bg-rose-50 text-rose-700"
+                        )}
+                    >
+                        {pct}% margin{cost.complete === false ? "*" : ""}
+                    </span>
+                )}
+            </div>
+            <div className="mt-3 space-y-2 text-sm">
+                <Row label="Billed" value={cost.totalRevenue} />
+                <div className="space-y-1.5 border-t pt-2">
+                    <Row label="Materials" sub="at cost" value={cost.materialsCost} neg />
+                    {cost.labourCost !== undefined && (
+                        <Row
+                            label="Labour"
+                            sub={cost.labourHours ? `${cost.labourHours} h` : undefined}
+                            value={cost.labourCost}
+                            neg
+                        />
+                    )}
+                    {cost.totalExpenses > 0 && <Row label="Receipts" value={cost.totalExpenses} neg />}
+                </div>
+                <div className="flex justify-between border-t pt-2">
+                    <span className="font-semibold">Gross profit</span>
+                    <span className={cn("font-semibold tabular-nums", cost.margin >= 0 ? "text-emerald-600" : "text-rose-600")}>
+                        {zar(cost.margin)}
+                    </span>
+                </div>
+                {cost.complete === false && (
+                    <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                        *Incomplete:{" "}
+                        {[
+                            cost.materialsMissingCost
+                                ? `${cost.materialsMissingCost} material${cost.materialsMissingCost === 1 ? " has" : "s have"} no cost price in the price book`
+                                : null,
+                            cost.labourMissingRate ? "someone who clocked time has no hourly cost (set it under Team)" : null,
+                        ]
+                            .filter(Boolean)
+                            .join("; ")}
+                        . Profit is overstated until these are filled in.
+                    </p>
+                )}
             </div>
         </div>
     );

@@ -4,6 +4,7 @@ import { StatusCodes } from 'http-status-codes';
 import { AppError } from '../../middleware/error';
 import { logger } from '../../utils/logger';
 import { normalizeCompanySettings } from '../company/company-settings';
+import { drawLogo, logoBuffer } from '../../utils/pdf-logo';
 import { formatDateInTimeZone, formatDateTimeInTimeZone, resolveTimeZone } from '../../utils/timezone';
 import { answerForRole, fieldKey, readTemplateSchema, type StoredPhoto, type TemplateSchema } from './form-schema';
 import { readAnswers, readMeta } from './submission-meta';
@@ -36,7 +37,7 @@ export interface CertificateModel {
     title: string;
     isRecord: boolean;
     certificateNumber: string | null;
-    company: { name: string; lines: string[] };
+    company: { name: string; lines: string[]; logo?: Buffer | null };
     details: Array<{ label: string; value: string }>;
     sections: CertificateSection[];
     issuedBy: { name: string; registrationNumber: string | null; registrationCategory: string | null };
@@ -184,7 +185,7 @@ export function buildCertificateModel(src: CertificateSource, images: ImageMap):
         title: schema.certificateTitle || templateName,
         isRecord: schema.kind === 'record' || Boolean(schema.requiresCoc),
         certificateNumber: answerForRole(schema, answers, 'certificateNumber'),
-        company: { name: src.company.name, lines: companyLines },
+        company: { name: src.company.name, lines: companyLines, logo: logoBuffer(settings) },
         details,
         sections,
         issuedBy: {
@@ -327,7 +328,8 @@ export function renderCertificatePdf(model: CertificateModel): Promise<Buffer> {
         };
 
         // --- Header: company (left), certificate number (right) ---
-        doc.font('Helvetica-Bold').fontSize(18).fillColor(INK).text(pdfText(model.company.name), LEFT, 50, { width: 300 });
+        const logoH = drawLogo(doc, model.company.logo ?? null, LEFT, 40);
+        doc.font('Helvetica-Bold').fontSize(18).fillColor(INK).text(pdfText(model.company.name), LEFT, logoH ? 40 + logoH + 6 : 50, { width: 300 });
         doc.font('Helvetica').fontSize(9).fillColor(MUTED);
         for (const line of model.company.lines) doc.text(pdfText(line), { width: 300 });
         const leftBottom = doc.y;

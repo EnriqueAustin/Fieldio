@@ -48,6 +48,7 @@ const AVAILABILITY_DOT: Record<Availability, string> = {
     ON_SITE: "bg-amber-500",
     BUSY: "bg-blue-500",
     OFFLINE: "bg-slate-300",
+    LEAVE: "bg-rose-400",
 };
 const AVAILABILITY_LABEL: Record<Availability, string> = {
     FREE: "Available",
@@ -55,6 +56,7 @@ const AVAILABILITY_LABEL: Record<Availability, string> = {
     ON_SITE: "On site",
     BUSY: "Scheduled",
     OFFLINE: "Offline",
+    LEAVE: "On leave",
 };
 const JOB_STATUS_DOT: Record<string, string> = {
     REQUESTED: "bg-slate-400",

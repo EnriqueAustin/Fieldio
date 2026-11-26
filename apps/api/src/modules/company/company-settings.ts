@@ -194,6 +194,13 @@ export const companySettingsSchema = z.object({
         statements: z.boolean().default(true),
         reviews: z.boolean().default(false),
     }).default({}),
+    // Company logo for PDFs (certificates, invoices, job summaries) and the
+    // customer-facing pages. A small PNG/JPEG data URL, checked strictly on
+    // save (company.service); kept lenient here so one bad value can never
+    // reset the rest of the settings.
+    branding: z.object({
+        logoDataUrl: z.string().max(400_000).nullable().optional(),
+    }).default({}),
 });
 
 export type CompanySettings = z.infer<typeof companySettingsSchema>;
@@ -316,6 +323,7 @@ export const defaultCompanySettings: CompanySettings = {
             maxPerJob: 2,
         },
     },
+    branding: { logoDataUrl: null },
     modules: {
         leads: false,
         campaigns: false,

@@ -129,6 +129,7 @@ const AVAILABILITY_LABEL: Record<Availability, string> = {
     ON_SITE: "On site",
     BUSY: "Scheduled",
     OFFLINE: "Offline",
+    LEAVE: "On leave",
 };
 
 const AVAILABILITY_DOT: Record<Availability, string> = {
@@ -137,6 +138,7 @@ const AVAILABILITY_DOT: Record<Availability, string> = {
     ON_SITE: "bg-amber-500",
     BUSY: "bg-blue-500",
     OFFLINE: "bg-muted-foreground/40",
+    LEAVE: "bg-rose-400",
 };
 
 const errorMessage = (err: unknown, fallback: string): string => {
@@ -226,6 +228,18 @@ export default function SchedulePage() {
         queryKey: ["unscheduled-jobs"],
         queryFn: () => api.get("/schedule/unscheduled").then((r) => r.data.data.jobs),
         refetchInterval: 30_000,
+    });
+
+    // Who is on leave right now (for the roster's "On leave" status).
+    const { data: leaveNow = [] } = useQuery<{ userId: string; reason: string | null }[]>({
+        queryKey: ["time-off", "now"],
+        queryFn: () => {
+            const now = new Date();
+            return api
+                .get("/time-off", { params: { from: now.toISOString(), to: new Date(now.getTime() + 60_000).toISOString() } })
+                .then((r) => r.data.data.items);
+        },
+        refetchInterval: 5 * 60_000,
     });
 
     const refreshCalendar = useCallback(async (start: Date, end: Date) => {
@@ -450,9 +464,13 @@ export default function SchedulePage() {
                     ping: pings.find((p) => p.userId === tech.id),
                     todayEvents,
                     vanIds: vanIdsByTech.get(tech.id),
+                    leaveReason: (() => {
+                        const leave = leaveNow.find((l) => l.userId === tech.id);
+                        return leave ? leave.reason ?? "" : null;
+                    })(),
                 }),
             })),
-        [techs, pings, todayEvents, vanIdsByTech]
+        [techs, pings, todayEvents, vanIdsByTech, leaveNow]
     );
 
     // A selected tech who disappears from the roster (deactivated) clears the selection.

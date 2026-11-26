@@ -370,6 +370,91 @@ async function getJobNotes(companyId: string, jobIds: string[]) {
     }));
 }
 
+/**
+ * Snapshot what each new line item costs the company: from its price-book item
+ * when one is linked, else from a price-book item with the same name. Lines
+ * with no priced match keep a null cost, which job costing reports as unknown.
+ */
+export async function withUnitCosts<T extends { name: string; priceBookItemId?: string | null }>(
+    db: { priceBookItem: typeof prisma.priceBookItem },
+    companyId: string,
+    lines: T[],
+): Promise<Array<T & { unitCost: number | null; priceBookItemId: string | null }>> {
+    if (lines.length === 0) return [];
+    const ids = lines.map((l) => l.priceBookItemId).filter((v): v is string => Boolean(v));
+    const names = lines.map((l) => l.name).filter(Boolean);
+    const book = await db.priceBookItem.findMany({
+        where: {
+            companyId,
+            OR: [
+                ...(ids.length ? [{ id: { in: ids } }] : []),
+                { name: { in: names, mode: 'insensitive' as const } },
+            ],
+        },
+        select: { id: true, name: true, costPrice: true },
+    });
+    const byId = new Map(book.map((b) => [b.id, b]));
+    const byName = new Map(book.map((b) => [b.name.toLowerCase(), b]));
+    return lines.map((l) => {
+        const hit = (l.priceBookItemId && byId.get(l.priceBookItemId)) || byName.get(l.name.toLowerCase());
+        return {
+            ...l,
+            unitCost: hit?.costPrice != null ? Number(hit.costPrice) : null,
+            priceBookItemId: hit?.id ?? l.priceBookItemId ?? null,
+        };
+    });
+}
+
+/**
+ * Office job costing. Revenue is what the job is billed at; costs are material
+ * cost snapshots, labour (clocked time x each person's hourly cost) and receipt
+ * expenses. Missing cost data is counted, never guessed, so the office can see
+ * when the margin is incomplete.
+ */
+export function computeJobCosting(input: {
+    lineItems: Array<{ type: string; quantity: number; total: unknown; unitCost?: unknown }>;
+    expenses: Array<{ amount: unknown }>;
+    timeEntries: Array<{ seconds: number; hourlyCost: unknown }>;
+}) {
+    const n = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
+    const sumBy = (type: string) =>
+        input.lineItems.filter((li) => li.type === type).reduce((acc, li) => acc + n(li.total), 0);
+    const totalRevenue = input.lineItems.reduce((acc, li) => acc + n(li.total), 0);
+    const materials = input.lineItems.filter((li) => li.type === 'MATERIAL');
+    const materialsCost = materials.reduce(
+        (acc, li) => acc + (li.unitCost == null ? 0 : n(li.unitCost) * li.quantity),
+        0,
+    );
+    const materialsMissingCost = materials.filter((li) => li.unitCost == null).length;
+    const labourSeconds = input.timeEntries.reduce((acc, t) => acc + Math.max(0, t.seconds), 0);
+    const labourCost = input.timeEntries.reduce(
+        (acc, t) => acc + (t.hourlyCost == null ? 0 : (Math.max(0, t.seconds) / 3600) * n(t.hourlyCost)),
+        0,
+    );
+    const labourMissingRate = input.timeEntries.some((t) => t.hourlyCost == null && t.seconds > 0);
+    const totalExpenses = input.expenses.reduce((acc, e) => acc + n(e.amount), 0);
+    const totalCost = materialsCost + labourCost + totalExpenses;
+    const margin = totalRevenue - totalCost;
+    const r2 = (v: number) => Math.round(v * 100) / 100;
+    return {
+        totalRevenue: r2(totalRevenue),
+        materialsRevenue: r2(sumBy('MATERIAL')),
+        laborRevenue: r2(sumBy('LABOR')),
+        serviceRevenue: r2(sumBy('SERVICE')),
+        materialsCost: r2(materialsCost),
+        labourHours: r2(labourSeconds / 3600),
+        labourCost: r2(labourCost),
+        totalExpenses: r2(totalExpenses),
+        totalCost: r2(totalCost),
+        margin: r2(margin),
+        marginPct: totalRevenue > 0 ? Math.round((margin / totalRevenue) * 1000) / 10 : null,
+        // The margin is only trustworthy when nothing is unknown.
+        materialsMissingCost,
+        labourMissingRate,
+        complete: materialsMissingCost === 0 && !labourMissingRate,
+    };
+}
+
 export interface JobListFilters {
     // Scheduled window, e.g. today or this week.
     from?: Date;
@@ -496,8 +581,9 @@ export const jobsService = {
             });
 
             if (parsed.lineItems?.length) {
+                const costed = await withUnitCosts(tx, companyId, parsed.lineItems);
                 await tx.jobLineItem.createMany({
-                    data: parsed.lineItems.map((item) => ({
+                    data: costed.map((item) => ({
                         jobId: created.id,
                         name: item.name,
                         description: item.description,
@@ -505,6 +591,8 @@ export const jobsService = {
                         unitPrice: item.unitPrice,
                         total: item.quantity * item.unitPrice,
                         type: item.type,
+                        unitCost: item.unitCost,
+                        priceBookItemId: item.priceBookItemId,
                     })),
                 });
             }
@@ -664,6 +752,7 @@ export const jobsService = {
 
         await assertLineItemsEditable(jobId, companyId);
 
+        let pbCost: { unitCost: number | null; priceBookItemId: string | null } | null = null;
         if (parsed.priceBookItemId) {
             const pbItem = await prisma.priceBookItem.findFirst({
                 where: { id: parsed.priceBookItemId, companyId, active: true },
@@ -671,11 +760,13 @@ export const jobsService = {
             if (pbItem) {
                 parsed.name = pbItem.name;
                 parsed.unitPrice = Number(pbItem.unitPrice);
+                pbCost = { unitCost: pbItem.costPrice != null ? Number(pbItem.costPrice) : null, priceBookItemId: pbItem.id };
                 parsed.type = pbItem.type as any;
                 if (pbItem.description) parsed.description = pbItem.description;
             }
         }
 
+        const cost = pbCost ?? (await withUnitCosts(prisma, companyId, [{ name: parsed.name }]))[0];
         const item = await prisma.jobLineItem.create({
             data: {
                 jobId,
@@ -685,6 +776,8 @@ export const jobsService = {
                 unitPrice: parsed.unitPrice,
                 total: parsed.quantity * parsed.unitPrice,
                 type: parsed.type,
+                unitCost: cost.unitCost,
+                priceBookItemId: cost.priceBookItemId,
             },
         });
 
@@ -855,26 +948,32 @@ export const jobsService = {
 
         const notes = await getJobNotes(companyId, [job.id]);
 
-        const materialsCost = job.lineItems
-            .filter(li => li.type === 'MATERIAL')
-            .reduce((s, li) => s + Number(li.total), 0);
-        const laborRevenue = job.lineItems
-            .filter(li => li.type === 'LABOR')
-            .reduce((s, li) => s + Number(li.total), 0);
-        const serviceRevenue = job.lineItems
-            .filter(li => li.type === 'SERVICE')
-            .reduce((s, li) => s + Number(li.total), 0);
-        const totalRevenue = job.lineItems.reduce((s, li) => s + Number(li.total), 0);
-        const totalExpenses = job.expenses.reduce((s, e) => s + Number(e.amount), 0);
-
-        const costSummary = {
-            materialsCost,
-            laborRevenue,
-            serviceRevenue,
-            totalRevenue,
-            totalExpenses,
-            margin: totalRevenue - materialsCost - totalExpenses,
-        };
+        // Costing is office-only; techs never get it (stripped below), so skip the
+        // extra time-entry read for them.
+        let costSummary: ReturnType<typeof computeJobCosting> | null = null;
+        if (userRole !== 'TECHNICIAN') {
+            const entries = await prisma.timeEntry.findMany({
+                where: { companyId, jobId: job.id },
+                select: { startTime: true, endTime: true, duration: true, user: { select: { hourlyCost: true } } },
+            });
+            const now = Date.now();
+            costSummary = computeJobCosting({
+                lineItems: job.lineItems.map((li) => ({
+                    type: li.type,
+                    quantity: li.quantity,
+                    total: li.total,
+                    unitCost: li.unitCost,
+                })),
+                expenses: job.expenses,
+                timeEntries: entries.map((t) => ({
+                    // A running clock counts up to now.
+                    seconds:
+                        t.duration ??
+                        Math.round(((t.endTime ? t.endTime.getTime() : now) - t.startTime.getTime()) / 1000),
+                    hourlyCost: t.user?.hourlyCost ?? null,
+                })),
+            });
+        }
 
         // Techs record what they used but must never see what the company
         // charges, so drop every priced field before the job leaves the server.
@@ -882,7 +981,7 @@ export const jobsService = {
             const { invoice, estimate, expenses, purchaseOrders, summaryPdfUrl: _pdf, ...rest } = job;
             return {
                 ...rest,
-                lineItems: job.lineItems.map(({ unitPrice, total, ...item }) => item),
+                lineItems: job.lineItems.map(({ unitPrice, total, unitCost, ...item }) => item),
                 // Supplier orders carry buy prices — the tech sees what was
                 // ordered and whether it landed, never what it cost.
                 purchaseOrders: purchaseOrders.map((po) => ({
@@ -992,7 +1091,7 @@ export const jobsService = {
             };
             return {
                 ...rest,
-                lineItems: job.lineItems.map(({ unitPrice, total, ...item }) => item),
+                lineItems: job.lineItems.map(({ unitPrice, total, unitCost, ...item }) => item),
                 signatures: (signatures ?? []).map((s) => ({
                     id: s.id,
                     signerName: s.signerName,
@@ -1518,8 +1617,9 @@ export const jobsService = {
             if (template) {
                 const tplLineItems = (template.defaultLineItems as any[]) ?? [];
                 if (tplLineItems.length) {
+                    const costed = await withUnitCosts(tx, companyId, tplLineItems.filter((li) => li?.name));
                     await tx.jobLineItem.createMany({
-                        data: tplLineItems.map((li) => ({
+                        data: costed.map((li: any) => ({
                             jobId: job.id,
                             name: li.name,
                             description: li.description,
@@ -1527,6 +1627,8 @@ export const jobsService = {
                             unitPrice: li.unitPrice,
                             total: li.quantity * li.unitPrice,
                             type: (li.type ?? 'SERVICE') as any,
+                            unitCost: li.unitCost,
+                            priceBookItemId: li.priceBookItemId,
                         })),
                     });
                 }

@@ -4,6 +4,7 @@ import { requireUser, restrictTo } from '../middleware/auth';
 import { catchAsync } from '../utils/catchAsync';
 
 export const publicBookingsRouter = Router();
+publicBookingsRouter.get('/:companyId/windows', catchAsync(bookingsController.windows));
 publicBookingsRouter.post('/:companyId', catchAsync(bookingsController.submit));
 
 // Inbound bookings carry prospective-customer contact details and convert creates

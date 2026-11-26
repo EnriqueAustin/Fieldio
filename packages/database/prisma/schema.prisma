@@ -46,6 +46,7 @@ model Company {
   DigitalFormSubmission DigitalFormSubmission[]
   Project               Project[]
   TimeEntry             TimeEntry[]
+  TimeOff               TimeOff[]
   InventoryTransfer     InventoryTransfer[]
   MembershipTier        MembershipTier[]
   Membership            Membership[]
@@ -125,6 +126,8 @@ model User {
   locationPings         UserLocationPing[]
   DigitalFormSubmission DigitalFormSubmission[]
   TimeEntry             TimeEntry[]
+  timeOff               TimeOff[]           @relation("TimeOffUser")
+  timeOffCreated        TimeOff[]           @relation("TimeOffCreatedBy")
   InventoryTransfer     InventoryTransfer[]
   TechCertification     TechCertification[]
   CustomerNote          CustomerNote[]
@@ -440,6 +443,10 @@ model JobLineItem {
   unitPrice   Decimal
   total       Decimal
   type        LineItemType @default(SERVICE)
+  // What the item cost the company, snapshotted from the price book when it was
+  // added (null = unknown). Never sent to technicians.
+  unitCost        Decimal?
+  priceBookItemId String?
 
   job Job @relation(fields: [jobId], references: [id])
 
@@ -2112,4 +2119,24 @@ model PushSubscription {
 
   @@index([companyId])
   @@index([userId])
+}
+
+// Leave / unavailability for a person (annual leave, sick, training). Blocks
+// assigning them work in the window and shows them as "On leave" to dispatch.
+model TimeOff {
+  id          String   @id @default(uuid())
+  companyId   String
+  userId      String
+  start       DateTime
+  end         DateTime
+  reason      String?
+  createdById String?
+  createdAt   DateTime @default(now())
+
+  company   Company @relation(fields: [companyId], references: [id])
+  user      User    @relation("TimeOffUser", fields: [userId], references: [id])
+  createdBy User?   @relation("TimeOffCreatedBy", fields: [createdById], references: [id])
+
+  @@index([companyId, start])
+  @@index([userId, start])
 }

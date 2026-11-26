@@ -13,6 +13,7 @@ interface Candidate {
     skills: string[];
     skillCoverage: number;
     conflicts: number;
+    onLeave?: boolean;
     score: number;
 }
 
@@ -70,7 +71,7 @@ export function TechSuggestModal({
 
                 <div className="space-y-2">
                     {data?.candidates.map((c, idx) => {
-                        const great = c.skillCoverage === 1 && c.conflicts === 0;
+                        const great = c.skillCoverage === 1 && c.conflicts === 0 && !c.onLeave;
                         return (
                             <div key={c.techId} className={`rounded-lg border p-3 flex items-center justify-between gap-3 ${great ? "border-emerald-300 bg-emerald-50" : "border-border"}`}>
                                 <div className="flex-1 min-w-0">
@@ -80,7 +81,12 @@ export function TechSuggestModal({
                                     </div>
                                     <div className="text-xs text-muted-foreground mt-0.5 flex flex-wrap gap-x-3">
                                         <span>Skill match: <b>{Math.round(c.skillCoverage * 100)}%</b></span>
-                                        {c.conflicts > 0 ? (
+                                        {c.onLeave ? (
+                                            <span className="inline-flex items-center gap-1 font-medium text-rose-600">
+                                                <AlertTriangle className="h-3 w-3" />
+                                                On leave
+                                            </span>
+                                        ) : c.conflicts > 0 ? (
                                             <span className="text-rose-600 inline-flex items-center gap-1">
                                                 <AlertTriangle className="h-3 w-3" />
                                                 {c.conflicts} time conflict{c.conflicts > 1 ? "s" : ""}
@@ -98,7 +104,7 @@ export function TechSuggestModal({
                                     )}
                                 </div>
                                 <button
-                                    disabled={assign.isPending}
+                                    disabled={assign.isPending || c.onLeave}
                                     onClick={() => assign.mutate(c.techId)}
                                     className="bg-primary text-primary-foreground rounded-lg px-3 py-2 text-sm hover:opacity-90 disabled:opacity-50 inline-flex items-center gap-1"
                                 >

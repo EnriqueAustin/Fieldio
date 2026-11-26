@@ -265,6 +265,7 @@ export function createFakePrisma() {
         financingOption: table('financingOption'),
         financingApplication: table('financingApplication'),
         userLocationPing: table('userLocationPing'),
+        timeOff: table('timeOff'),
         // Registered for the RBAC sweep (rbac.sweep.test.ts): empty tables let a
         // guarded office-role read return 200 instead of 500 on a missing model.
         project: table('project'),

@@ -3,6 +3,7 @@ import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { normalizeCompanySettings } from '../company/company-settings';
+import { drawLogo, logoBuffer } from '../../utils/pdf-logo';
 import { resolveInvoiceHeading, round2, supplierChargesVat } from './invoices.service';
 import { formatDateInTimeZone, resolveTimeZone } from '../../utils/timezone';
 
@@ -43,7 +44,8 @@ const buildInvoicePdf = (invoice: any, settings: any): Promise<Buffer> => {
         const contact = settings.contact ?? {};
 
         // --- Header: supplier (left) + heading / meta (right) ---
-        doc.fontSize(20).fillColor('#0f172a').text(supplierName, PAGE_LEFT, 50, { width: 300 });
+        const logoH = drawLogo(doc, logoBuffer(settings), PAGE_LEFT, 40);
+        doc.fontSize(20).fillColor('#0f172a').text(supplierName, PAGE_LEFT, logoH ? 40 + logoH + 6 : 50, { width: 300 });
         doc.moveDown(0.2);
         doc.fontSize(9).fillColor('#64748b');
         if (supplierReg) doc.text(`Reg no: ${supplierReg}`);

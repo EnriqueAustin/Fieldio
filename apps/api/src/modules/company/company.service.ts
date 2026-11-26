@@ -1,11 +1,24 @@
 import { prisma } from '@fieldio/database';
 import { z } from 'zod';
 import { companySettingsSchema, mergeCompanySettings, normalizeCompanySettings } from './company-settings';
+import { StatusCodes } from 'http-status-codes';
+import { AppError } from '../../middleware/error';
 
 const updateCompanySchema = z.object({
     name: z.string().min(2).optional(),
     settings: companySettingsSchema.partial().optional(),
 });
+
+const LOGO_MAX_BYTES = 250 * 1024;
+
+/** A logo must be a small base64 PNG or JPEG (PDFKit renders both). */
+function assertValidLogo(value: string | null | undefined) {
+    if (value == null || value === '') return;
+    const m = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+    if (!m) throw new AppError('Logo must be a PNG or JPEG image', StatusCodes.BAD_REQUEST);
+    const bytes = Math.floor((m[2].length * 3) / 4);
+    if (bytes > LOGO_MAX_BYTES) throw new AppError('Logo is too large (max 250 KB)', StatusCodes.BAD_REQUEST);
+}
 
 type CompanyView = NonNullable<Awaited<ReturnType<typeof companyService.getOne>>>;
 
@@ -56,6 +69,7 @@ export const companyService = {
 
     update: async (companyId: string, input: z.infer<typeof updateCompanySchema>) => {
         const parsed = updateCompanySchema.parse(input);
+        assertValidLogo(parsed.settings?.branding?.logoDataUrl);
         const current = await prisma.company.findUnique({
             where: { id: companyId },
             select: { settings: true },

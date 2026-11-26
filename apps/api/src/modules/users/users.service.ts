@@ -24,6 +24,9 @@ const updateUserSchema = z.object({
     skills: z.array(z.string()).optional(),
     // Capability flag stored inside the user's `permissions` JSON, not a column.
     canIssueCoC: z.boolean().optional(),
+    // What an hour of this person costs the company (wage + overheads), used
+    // for job costing. Admin-only to set; never shown to non-finance roles.
+    hourlyCost: z.number().min(0).max(100000).nullable().optional(),
 });
 
 const userListSelect = {
@@ -52,11 +55,15 @@ const userSummarySelect = {
 };
 
 export const userService = {
-    findAll: async (companyId: string) => {
-        return prisma.user.findMany({
+    findAll: async (companyId: string, includeCost = false) => {
+        const users = await prisma.user.findMany({
             where: { companyId },
-            select: userListSelect,
+            select: { ...userListSelect, hourlyCost: includeCost },
         });
+        return users.map((u) => ({
+            ...u,
+            ...(includeCost ? { hourlyCost: u.hourlyCost == null ? null : Number(u.hourlyCost) } : {}),
+        }));
     },
 
     create: async (companyId: string, raw: unknown) => {

@@ -1,23 +1,106 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
+const PROVINCES = [
+    'Eastern Cape',
+    'Free State',
+    'Gauteng',
+    'KwaZulu-Natal',
+    'Limpopo',
+    'Mpumalanga',
+    'North West',
+    'Northern Cape',
+    'Western Cape',
+];
+
+interface Window {
+    start: string;
+    end: string;
+}
+
+interface WindowsResponse {
+    companyName: string;
+    timeZone: string;
+    windowMinutes: number;
+    windows: Window[];
+}
+
 export default function BookPage() {
     const { companyId } = useParams<{ companyId: string }>();
     const [submitting, setSubmitting] = useState(false);
-    const [done, setDone] = useState(false);
+    const [done, setDone] = useState<{ when: string | null } | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [info, setInfo] = useState<WindowsResponse | null>(null);
+    const [loadFailed, setLoadFailed] = useState(false);
+    const [day, setDay] = useState<string | null>(null);
+    const [slot, setSlot] = useState<string | null>(null);
+
+    const loadWindows = () =>
+        fetch(`${API}/public/bookings/${companyId}/windows`)
+            .then((r) => r.json())
+            .then((d) => {
+                if (d.status !== 'success') throw new Error();
+                setInfo(d.data);
+                setLoadFailed(false);
+            })
+            .catch(() => setLoadFailed(true));
+
+    useEffect(() => {
+        void loadWindows();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [companyId]);
+
+    const tz = info?.timeZone ?? 'Africa/Johannesburg';
+    const fmt = useMemo(
+        () => ({
+            dayKey: new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }),
+            dayName: new Intl.DateTimeFormat('en-ZA', { timeZone: tz, weekday: 'short' }),
+            dayNum: new Intl.DateTimeFormat('en-ZA', { timeZone: tz, day: 'numeric', month: 'short' }),
+            time: new Intl.DateTimeFormat('en-ZA', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }),
+            long: new Intl.DateTimeFormat('en-ZA', {
+                timeZone: tz,
+                weekday: 'long',
+                day: 'numeric',
+                month: 'long',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false,
+            }),
+        }),
+        [tz]
+    );
+
+    // Windows grouped by the company's local date.
+    const days = useMemo(() => {
+        const map = new Map<string, Window[]>();
+        for (const w of info?.windows ?? []) {
+            const key = fmt.dayKey.format(new Date(w.start));
+            map.set(key, [...(map.get(key) ?? []), w]);
+        }
+        return [...map.entries()].map(([key, windows]) => ({ key, windows }));
+    }, [info, fmt]);
+
+    useEffect(() => {
+        if (!day && days.length) setDay(days[0].key);
+    }, [days, day]);
+
+    const chosen = info?.windows.find((w) => w.start === slot) ?? null;
 
     const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         setSubmitting(true);
         setError(null);
         const fd = new FormData(e.currentTarget);
-        const body: Record<string, any> = Object.fromEntries(fd.entries());
-        if (body.preferredDate) body.preferredDate = new Date(body.preferredDate).toISOString();
+        const body: Record<string, unknown> = {};
+        for (const [k, v] of fd.entries()) {
+            const s = String(v).trim();
+            if (s) body[k] = s;
+        }
+        if (slot) body.preferredDate = slot;
         try {
             const res = await fetch(`${API}/public/bookings/${companyId}`, {
                 method: 'POST',
@@ -25,10 +108,14 @@ export default function BookPage() {
                 body: JSON.stringify(body),
             });
             const data = await res.json();
-            if (data.status !== 'success') throw new Error(data.message ?? 'Submission failed');
-            setDone(true);
-        } catch (e: any) {
-            setError(e.message);
+            if (res.status === 409) {
+                setSlot(null);
+                void loadWindows();
+            }
+            if (data.status !== 'success') throw new Error(data.message ?? 'Something went wrong. Please try again.');
+            setDone({ when: chosen ? fmt.long.format(new Date(chosen.start)) : null });
+        } catch (err: any) {
+            setError(err.message);
         } finally {
             setSubmitting(false);
         }
@@ -36,59 +123,165 @@ export default function BookPage() {
 
     if (done) {
         return (
-            <div className="min-h-screen bg-slate-50 flex items-center justify-center px-4">
-                <div className="max-w-md w-full bg-white rounded-2xl shadow-sm border border-slate-200 p-8 text-center">
-                    <h1 className="text-xl font-semibold">Request received</h1>
-                    <p className="text-slate-600 mt-2">
-                        We'll be in touch shortly to confirm your appointment.
+            <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+                <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-2xl text-emerald-700">
+                        ✓
+                    </div>
+                    <h1 className="mt-4 text-xl font-semibold">Request received</h1>
+                    <p className="mt-2 text-slate-600">
+                        {done.when
+                            ? `You asked for ${done.when}. ${info?.companyName ?? 'We'} will confirm the time with you shortly.`
+                            : `${info?.companyName ?? 'We'} will be in touch shortly to book a time.`}
                     </p>
                 </div>
             </div>
         );
     }
 
+    const activeDay = days.find((d) => d.key === day);
+
     return (
-        <div className="min-h-screen bg-slate-50 py-12 px-4">
-            <div className="max-w-xl mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 p-8">
-                <h1 className="text-2xl font-semibold">Request service</h1>
-                <p className="text-slate-600 text-sm mt-1">
-                    Tell us what you need — we'll get back to you within one business day.
+        <div className="min-h-screen bg-slate-50 px-4 py-10">
+            <div className="mx-auto max-w-xl rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+                {info?.companyName && (
+                    <div className="text-sm font-semibold uppercase tracking-wide text-slate-500">{info.companyName}</div>
+                )}
+                <h1 className="mt-1 text-2xl font-semibold">Book a visit</h1>
+                <p className="mt-1 text-sm text-slate-600">
+                    Pick a time that suits you and tell us what you need. We&apos;ll confirm by phone or WhatsApp.
                 </p>
 
-                <form onSubmit={onSubmit} className="mt-6 grid gap-4">
-                    <Field label="Your name" name="name" required />
-                    <div className="grid grid-cols-2 gap-4">
-                        <Field label="Email" name="email" type="email" />
-                        <Field label="Phone" name="phone" type="tel" />
-                    </div>
-                    <Field label="Service address" name="addressLine1" />
-                    <div className="grid grid-cols-3 gap-4">
-                        <Field label="City" name="city" />
-                        <Field label="State" name="state" />
-                        <Field label="ZIP" name="zip" />
-                    </div>
-                    <Field label="Type of service" name="serviceType" placeholder="e.g. plumbing, HVAC" />
-                    <Field label="Preferred date" name="preferredDate" type="datetime-local" />
-                    <div>
-                        <label className="block text-sm font-medium text-slate-700 mb-1">
-                            What's going on?
-                        </label>
-                        <textarea
-                            name="description"
-                            required
-                            rows={4}
-                            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
-                        />
-                    </div>
+                <form onSubmit={onSubmit} className="mt-6 grid grid-cols-1 gap-5">
+                    {/* When */}
+                    <section className="min-w-0 space-y-3">
+                        <div className="text-sm font-medium text-slate-700">When suits you?</div>
+                        {loadFailed ? (
+                            <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                                We couldn&apos;t load available times. Send your request anyway and we&apos;ll call you to book.
+                            </p>
+                        ) : !info ? (
+                            <div className="h-16 animate-pulse rounded-lg bg-slate-100" />
+                        ) : days.length === 0 ? (
+                            <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
+                                No online times are open in the next two weeks. Send your request and we&apos;ll call you.
+                            </p>
+                        ) : (
+                            <>
+                                <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="listbox" aria-label="Day">
+                                    {days.map((d) => {
+                                        const date = new Date(d.windows[0].start);
+                                        const active = d.key === day;
+                                        return (
+                                            <button
+                                                key={d.key}
+                                                type="button"
+                                                role="option"
+                                                aria-selected={active}
+                                                onClick={() => {
+                                                    setDay(d.key);
+                                                    setSlot(null);
+                                                }}
+                                                className={`flex min-w-[64px] shrink-0 flex-col items-center rounded-xl border px-3 py-2 text-sm transition ${
+                                                    active
+                                                        ? 'border-slate-900 bg-slate-900 text-white'
+                                                        : 'border-slate-200 bg-white hover:border-slate-400'
+                                                }`}
+                                            >
+                                                <span className="text-xs opacity-80">{fmt.dayName.format(date)}</span>
+                                                <span className="font-semibold">{fmt.dayNum.format(date)}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                {activeDay && (
+                                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="listbox" aria-label="Arrival window">
+                                        {activeDay.windows.map((w) => {
+                                            const active = w.start === slot;
+                                            return (
+                                                <button
+                                                    key={w.start}
+                                                    type="button"
+                                                    role="option"
+                                                    aria-selected={active}
+                                                    onClick={() => setSlot(active ? null : w.start)}
+                                                    className={`rounded-xl border px-3 py-2.5 text-sm font-medium tabular-nums transition ${
+                                                        active
+                                                            ? 'border-blue-600 bg-blue-600 text-white'
+                                                            : 'border-slate-200 hover:border-slate-400'
+                                                    }`}
+                                                >
+                                                    {fmt.time.format(new Date(w.start))}–{fmt.time.format(new Date(w.end))}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                                <p className="text-xs text-slate-500">
+                                    {chosen
+                                        ? `Arrival between ${fmt.time.format(new Date(chosen.start))} and ${fmt.time.format(new Date(chosen.end))}.`
+                                        : 'Optional: skip this and we’ll call you to book a time.'}
+                                </p>
+                            </>
+                        )}
+                    </section>
 
-                    {error && <div className="text-sm text-rose-700 bg-rose-50 p-3 rounded-lg">{error}</div>}
+                    {/* Who and where */}
+                    <section className="grid min-w-0 gap-4">
+                        <Field label="Your name" name="name" required autoComplete="name" />
+                        <div className="grid gap-4 sm:grid-cols-2">
+                            <Field label="Mobile number" name="phone" type="tel" required autoComplete="tel" />
+                            <Field label="Email (optional)" name="email" type="email" autoComplete="email" />
+                        </div>
+                        <Field label="Street address" name="addressLine1" required autoComplete="street-address" />
+                        <div className="grid gap-4 sm:grid-cols-3">
+                            <Field label="Suburb / town" name="city" required autoComplete="address-level2" />
+                            <div>
+                                <label htmlFor="state" className="mb-1 block text-sm font-medium text-slate-700">
+                                    Province
+                                </label>
+                                <select
+                                    id="state"
+                                    name="state"
+                                    defaultValue=""
+                                    className="h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                                >
+                                    <option value="">Choose…</option>
+                                    {PROVINCES.map((p) => (
+                                        <option key={p}>{p}</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <Field label="Postal code" name="zip" inputMode="numeric" autoComplete="postal-code" />
+                        </div>
+                    </section>
+
+                    {/* What */}
+                    <section className="grid min-w-0 gap-4">
+                        <Field label="Type of work" name="serviceType" placeholder="e.g. burst geyser, DB board, leak" />
+                        <div>
+                            <label htmlFor="description" className="mb-1 block text-sm font-medium text-slate-700">
+                                What&apos;s going on?
+                            </label>
+                            <textarea
+                                id="description"
+                                name="description"
+                                required
+                                minLength={5}
+                                rows={4}
+                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                            />
+                        </div>
+                    </section>
+
+                    {error && <div className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{error}</div>}
 
                     <button
                         type="submit"
                         disabled={submitting}
-                        className="bg-slate-900 hover:bg-slate-800 text-white font-medium py-3 rounded-xl transition disabled:opacity-60"
+                        className="rounded-xl bg-slate-900 py-3 font-medium text-white transition hover:bg-slate-800 disabled:opacity-60"
                     >
-                        {submitting ? 'Sending…' : 'Request service'}
+                        {submitting ? 'Sending…' : chosen ? 'Request this time' : 'Send request'}
                     </button>
                 </form>
             </div>
@@ -102,23 +295,30 @@ function Field({
     type = 'text',
     required,
     placeholder,
+    autoComplete,
+    inputMode,
 }: {
     label: string;
     name: string;
     type?: string;
     required?: boolean;
     placeholder?: string;
+    autoComplete?: string;
+    inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode'];
 }) {
     return (
         <div>
-            <label className="block text-sm font-medium text-slate-700 mb-1">
-                {label} {required && <span className="text-rose-600">*</span>}
+            <label htmlFor={name} className="mb-1 block text-sm font-medium text-slate-700">
+                {label}
             </label>
             <input
+                id={name}
                 name={name}
                 type={type}
                 required={required}
                 placeholder={placeholder}
+                autoComplete={autoComplete}
+                inputMode={inputMode}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
             />
         </div>

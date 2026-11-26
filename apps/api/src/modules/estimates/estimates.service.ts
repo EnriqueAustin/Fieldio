@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { portalService } from '../portal/portal.service';
 import { notificationService } from '../../services/notifications/notification.service';
 import { normalizeCompanySettings } from '../company/company-settings';
+import { withUnitCosts } from '../jobs/jobs.service';
 
 type NormalizedSettings = ReturnType<typeof normalizeCompanySettings>;
 
@@ -382,8 +383,15 @@ export const estimateService = {
             // Validate the line types up front so a bad quote is a 400, not a DB error.
             const lineItems = toJobLineItems(estimate.items, '');
 
-            // The office-chosen property if given (must be this customer's),
-            // otherwise the customer's first property on file.
+            // The office-chosen property if given (must be this customer's). With
+            // no choice, only a single-site customer is unambiguous: guessing the
+            // "first" site sent crews to the wrong address.
+            if (!propertyId) {
+                const siteCount = await tx.property.count({ where: { customerId: estimate.customerId, companyId } });
+                if (siteCount > 1) {
+                    throw new AppError('This customer has more than one site. Choose which site the job is at.', StatusCodes.CONFLICT);
+                }
+            }
             const property = await tx.property.findFirst({
                 where: {
                     customerId: estimate.customerId,
@@ -419,8 +427,9 @@ export const estimateService = {
 
             // Copy Line Items (Assuming items is array of objects)
             if (lineItems.length > 0) {
+                const costed = await withUnitCosts(tx, companyId, lineItems);
                 await tx.jobLineItem.createMany({
-                    data: lineItems.map((line) => ({ ...line, jobId: job.id })),
+                    data: costed.map((line) => ({ ...line, jobId: job.id })),
                 });
             }
 
