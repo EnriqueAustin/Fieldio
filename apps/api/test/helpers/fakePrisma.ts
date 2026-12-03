@@ -41,6 +41,13 @@ const matchScalar = (rowVal: any, cond: any): boolean => {
             });
         }
     }
+    if (cond && typeof cond === 'object' && ('equals' in cond || 'contains' in cond)) {
+        if (rowVal === null || rowVal === undefined) return false;
+        const fold = (v: any) => (cond.mode === 'insensitive' ? String(v).toLowerCase() : String(v));
+        if ('equals' in cond && fold(rowVal) !== fold(cond.equals)) return false;
+        if ('contains' in cond && !fold(rowVal).includes(fold(cond.contains))) return false;
+        return true;
+    }
     // Nested relation filters (e.g. `job: { customerId }`) are not modelled;
     // treat them as satisfied so they don't exclude seeded rows.
     if (cond && typeof cond === 'object') return true;

@@ -1,6 +1,6 @@
 "use client";
 
-import "leaflet/dist/leaflet.css";
+import "../../styles/leaflet.css";
 import { useEffect, useMemo } from "react";
 import { latLngBounds, type LatLngTuple } from "leaflet";
 import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";

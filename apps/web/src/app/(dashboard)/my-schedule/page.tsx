@@ -25,6 +25,8 @@ import {
     PauseCircle,
     AlertTriangle,
     ChevronDown,
+    ChevronLeft,
+    ChevronRight,
     Layers,
 } from "lucide-react";
 import api from "../../../lib/api";
@@ -161,7 +163,7 @@ export default function MySchedulePage() {
         },
     });
     const events = eventsQuery.data ?? [];
-    const rangeLabel = `${format(new Date(range.start), "d MMM")} – ${format(new Date(range.end), "d MMM yyyy")}`;
+    const rangeLabel = `${format(new Date(range.start), "d MMM")} – ${format(new Date(new Date(range.end).getTime() - 1), "d MMM yyyy")}`;
 
     // All open jobs (any date) — the source of the backlog / overdue counts so
     // "Jobs this week = 0" isn't misleading when older jobs are still open.
@@ -266,6 +268,19 @@ export default function MySchedulePage() {
                 return at - bt;
             });
     }, [events, range.start, range.end]);
+
+    const [selectedDay, setSelectedDay] = useState<string | null>(null);
+    const [showOverdue, setShowOverdue] = useState(false);
+    const weekDays = useMemo(() => {
+        const start = startOfDay(new Date(range.start));
+        return Array.from({ length: 7 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
+    }, [range.start]);
+    // Today when it's in the shown week, else the week's first day.
+    const activeDayKey =
+        selectedDay ??
+        format(weekDays.find((d) => isToday(d)) ?? weekDays[0], "yyyy-MM-dd");
+    const activeDay = weekDays.find((d) => format(d, "yyyy-MM-dd") === activeDayKey) ?? null;
+    const activeJobs = dayGroups.find((g) => format(g.date, "yyyy-MM-dd") === activeDayKey)?.jobs ?? [];
 
     const openCount = openJobs.filter(
         (j) => j.status !== "COMPLETED" && j.status !== "CANCELED"
@@ -392,7 +407,9 @@ export default function MySchedulePage() {
                         <p className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
                             <span className="inline-flex items-center gap-1">
                                 <Clock className="h-3 w-3" />
-                                {job.start ? format(new Date(job.start), "p") : "No time set"}
+                                {job.start
+                                    ? format(new Date(job.start), isOverdue ? "EEE d MMM, HH:mm" : "HH:mm")
+                                    : "No time set"}
                             </span>
                             {suburb && (
                                 <span className="inline-flex min-w-0 items-center gap-1">
@@ -463,7 +480,7 @@ export default function MySchedulePage() {
                 </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
+            <div className="hidden gap-4 md:grid md:grid-cols-4">
                 <div className="surface-card p-4 md:p-5">
                     <div className="flex items-center justify-between">
                         <div className="icon-tile bg-blue-50 text-blue-600">
@@ -508,49 +525,119 @@ export default function MySchedulePage() {
                 </div>
             </div>
 
-            {/* Mobile: agenda / day list (default below md) */}
-            <div className="space-y-5 md:hidden">
+            <div className="space-y-4 md:hidden">
+                <div className="flex items-center justify-between gap-2">
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        aria-label="Previous week"
+                        onClick={() => {
+                            calendarRef.current?.getApi().prev();
+                            setSelectedDay(null);
+                        }}
+                    >
+                        <ChevronLeft className="h-4 w-4" />
+                    </Button>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            calendarRef.current?.getApi().today();
+                            setSelectedDay(null);
+                        }}
+                        className="text-sm font-semibold"
+                    >
+                        {rangeLabel}
+                    </button>
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        aria-label="Next week"
+                        onClick={() => {
+                            calendarRef.current?.getApi().next();
+                            setSelectedDay(null);
+                        }}
+                    >
+                        <ChevronRight className="h-4 w-4" />
+                    </Button>
+                </div>
+
+                <div className="grid grid-cols-7 gap-1" role="tablist" aria-label="Day">
+                    {weekDays.map((d) => {
+                        const key = format(d, "yyyy-MM-dd");
+                        const count = dayGroups.find((g) => format(g.date, "yyyy-MM-dd") === key)?.jobs.length ?? 0;
+                        const active = key === activeDayKey;
+                        return (
+                            <button
+                                key={key}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                onClick={() => setSelectedDay(key)}
+                                className={`flex min-h-[56px] flex-col items-center justify-center rounded-xl border text-xs transition ${
+                                    active
+                                        ? "border-slate-900 bg-slate-900 text-white"
+                                        : isToday(d)
+                                        ? "border-blue-300 bg-blue-50"
+                                        : "border-border bg-white"
+                                }`}
+                            >
+                                <span className="opacity-80">{format(d, "EEEEE")}</span>
+                                <span className="text-sm font-semibold">{format(d, "d")}</span>
+                                <span
+                                    className={`mt-0.5 h-1.5 w-1.5 rounded-full ${
+                                        count ? (active ? "bg-white" : "bg-blue-500") : "bg-transparent"
+                                    }`}
+                                />
+                            </button>
+                        );
+                    })}
+                </div>
+
                 {overdue.length > 0 && (
                     <section className="space-y-2">
-                        <h2 className="flex items-center gap-2 text-sm font-semibold text-rose-700">
+                        <button
+                            type="button"
+                            onClick={() => setShowOverdue((v) => !v)}
+                            aria-expanded={showOverdue}
+                            className="flex w-full min-h-[48px] items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 text-left text-sm font-semibold text-rose-700"
+                        >
                             <AlertTriangle className="h-4 w-4" />
                             Overdue ({overdue.length})
-                        </h2>
-                        <div className="space-y-2">
-                            {overdue.map((job) => (
-                                <AgendaCard key={job.id} job={job} overdue />
-                            ))}
-                        </div>
+                            <span className="ml-auto text-xs font-normal">{showOverdue ? "Hide" : "Show"}</span>
+                        </button>
+                        {showOverdue && (
+                            <div className="space-y-2">
+                                {overdue.map((job) => (
+                                    <AgendaCard key={job.id} job={job} overdue />
+                                ))}
+                            </div>
+                        )}
                     </section>
                 )}
 
-                {dayGroups.length === 0 && overdue.length === 0 ? (
-                    <Card>
-                        <CardContent className="flex flex-col items-center justify-center py-12 text-center">
-                            <Calendar className="h-8 w-8 text-slate-300" />
-                            <p className="mt-3 text-sm font-medium">Nothing scheduled</p>
-                            <p className="text-xs text-muted-foreground">
-                                No jobs for this week yet.
-                            </p>
-                        </CardContent>
-                    </Card>
-                ) : (
-                    dayGroups.map((group) => (
-                        <section key={group.date.toISOString()} className="space-y-2">
-                            <h2 className="flex items-center justify-between text-sm font-semibold">
-                                <span>{dayHeading(group.date)}</span>
-                                <span className="text-xs font-normal text-muted-foreground">
-                                    {group.jobs.length} job{group.jobs.length !== 1 ? "s" : ""}
-                                </span>
-                            </h2>
-                            <div className="space-y-2">
-                                {group.jobs.map((job) => (
-                                    <AgendaCard key={job.id} job={job} />
-                                ))}
-                            </div>
-                        </section>
-                    ))
-                )}
+                <section className="space-y-2">
+                    <h2 className="flex items-center justify-between text-sm font-semibold">
+                        <span>{activeDay ? dayHeading(activeDay) : ""}</span>
+                        <span className="text-xs font-normal text-muted-foreground">
+                            {activeJobs.length} job{activeJobs.length !== 1 ? "s" : ""}
+                        </span>
+                    </h2>
+                    {activeJobs.length === 0 ? (
+                        <Card>
+                            <CardContent className="flex flex-col items-center justify-center py-10 text-center">
+                                <Calendar className="h-8 w-8 text-slate-300" />
+                                <p className="mt-3 text-sm font-medium">Nothing booked</p>
+                                <p className="text-xs text-muted-foreground">No jobs on this day.</p>
+                            </CardContent>
+                        </Card>
+                    ) : (
+                        <div className="space-y-2">
+                            {activeJobs.map((job) => (
+                                <AgendaCard key={job.id} job={job} />
+                            ))}
+                        </div>
+                    )}
+                </section>
             </div>
 
             {/* Desktop: FullCalendar week grid + details side panel (md and up) */}

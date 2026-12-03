@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import api from "../../../lib/api";
 import {
+    AlertTriangle,
     Inbox,
     Mail,
     Phone,
@@ -16,6 +17,8 @@ import {
 import { format, formatDistanceToNow } from "date-fns";
 import { useAuthStore } from "../../../store/auth";
 import { cn } from "../../../lib/utils";
+import { useRouter } from "next/navigation";
+import { toast } from "../../../components/ui/use-toast";
 
 type Booking = {
     id: string;
@@ -30,8 +33,20 @@ type Booking = {
     description: string;
     preferredDate: string | null;
     status: "NEW" | "CONTACTED" | "CONVERTED" | "REJECTED";
+    urgent?: boolean;
     createdAt: string;
 };
+
+const HOUR = 3_600_000;
+
+/** How long a NEW request has waited for a reply, and how worried to be. */
+function waitTone(b: Booking): "late" | "slow" | null {
+    if (b.status !== "NEW") return null;
+    const waited = Date.now() - new Date(b.createdAt).getTime();
+    if (waited > 24 * HOUR || (b.urgent && waited > 0.5 * HOUR)) return "late";
+    if (waited > HOUR) return "slow";
+    return null;
+}
 
 const STATUS_TONE: Record<string, string> = {
     NEW: "bg-blue-50 text-blue-700 ring-blue-200",
@@ -42,6 +57,7 @@ const STATUS_TONE: Record<string, string> = {
 
 export default function BookingsPage() {
     const { user } = useAuthStore();
+    const router = useRouter();
     const [bookings, setBookings] = useState<Booking[]>([]);
     const [filter, setFilter] = useState<string>("ALL");
     const [loading, setLoading] = useState(true);
@@ -63,13 +79,32 @@ export default function BookingsPage() {
         load();
     }, []);
 
-    const convert = async (id: string) => {
-        await api.post(`/bookings/${id}/convert`);
-        await load();
-        setSelected(null);
+    const [converting, setConverting] = useState<null | "job" | "quote">(null);
+    const convert = async (id: string, to: "job" | "quote") => {
+        setConverting(to);
+        try {
+            const res = await api.post(`/bookings/${id}/${to === "job" ? "convert" : "convert-quote"}`);
+            if (to === "quote") {
+                router.push(`/estimates/${res.data.data.estimate.id}`);
+                return;
+            }
+            await load();
+            setSelected(null);
+        } catch (e: any) {
+            toast({ title: e?.response?.data?.message ?? "Could not convert the booking", variant: "destructive" });
+        } finally {
+            setConverting(null);
+        }
     };
 
-    const filtered = bookings.filter((b) => filter === "ALL" || b.status === filter);
+    // Urgent new requests first, then everything newest first.
+    const filtered = bookings
+        .filter((b) => filter === "ALL" || b.status === filter)
+        .sort((a, b) => {
+            const ua = a.urgent && a.status === "NEW" ? 1 : 0;
+            const ub = b.urgent && b.status === "NEW" ? 1 : 0;
+            return ub - ua || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+        });
 
     const publicLink =
         typeof window !== "undefined" && user
@@ -185,7 +220,12 @@ export default function BookingsPage() {
                                             {b.serviceType ? `${b.serviceType} · ` : ""}
                                             {b.description}
                                         </p>
-                                        <div className="mt-2 flex items-center gap-2">
+                                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                                            {b.urgent && b.status !== "CONVERTED" && b.status !== "REJECTED" && (
+                                                <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white">
+                                                    <AlertTriangle className="h-3 w-3" /> Emergency
+                                                </span>
+                                            )}
                                             <span
                                                 className={cn(
                                                     "status-pill",
@@ -194,6 +234,16 @@ export default function BookingsPage() {
                                             >
                                                 {b.status}
                                             </span>
+                                            {waitTone(b) && (
+                                                <span
+                                                    className={cn(
+                                                        "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                                                        waitTone(b) === "late" ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"
+                                                    )}
+                                                >
+                                                    No reply for {formatDistanceToNow(new Date(b.createdAt))}
+                                                </span>
+                                            )}
                                             {b.preferredDate && (
                                                 <span className="text-[11px] text-muted-foreground inline-flex items-center gap-1">
                                                     <Calendar className="h-3 w-3" />
@@ -282,13 +332,23 @@ export default function BookingsPage() {
                             </div>
 
                             {selected.status !== "CONVERTED" && (
-                                <button
-                                    onClick={() => convert(selected.id)}
-                                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-800 transition"
-                                >
-                                    Convert to job
-                                    <ArrowRight className="h-4 w-4" />
-                                </button>
+                                <div className="grid gap-2 sm:grid-cols-2">
+                                    <button
+                                        onClick={() => convert(selected.id, "job")}
+                                        disabled={converting !== null}
+                                        className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-slate-800 disabled:opacity-60"
+                                    >
+                                        {converting === "job" ? "Creating…" : "Convert to job"}
+                                        <ArrowRight className="h-4 w-4" />
+                                    </button>
+                                    <button
+                                        onClick={() => convert(selected.id, "quote")}
+                                        disabled={converting !== null}
+                                        className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-4 py-2.5 text-sm font-medium transition hover:bg-slate-50 disabled:opacity-60"
+                                    >
+                                        {converting === "quote" ? "Creating…" : "Convert to quote"}
+                                    </button>
+                                </div>
                             )}
                         </div>
                     )}

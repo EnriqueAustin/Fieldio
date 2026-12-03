@@ -6,6 +6,7 @@ import { AppError } from '../../middleware/error';
 import { socketService } from '../../services/socket.service';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { computeBookingWindows, isOfferedWindowStart, type BusinessHours } from './booking-slots';
+import { acknowledgeBooking, isUrgentRequest, resolveBookingCustomer, resolveBookingProperty } from './booking-intake';
 
 const WINDOW_MINUTES = 120;
 const BUSY_JOB_STATUSES = ['REQUESTED', 'ASSIGNED', 'EN_ROUTE', 'ON_SITE', 'PAUSED'] as const;
@@ -58,7 +59,17 @@ const publicSubmitSchema = z.object({
     serviceType: z.string().optional(),
     description: z.string().min(5),
     preferredDate: z.string().datetime().optional(),
+    urgent: z.boolean().optional(),
 });
+
+/** Atomically mark a booking converted; a second click or dispatcher gets a 409. */
+async function claimBooking(tx: any, id: string, companyId: string) {
+    const claimed = await tx.bookingRequest.updateMany({
+        where: { id, companyId, status: { not: 'CONVERTED' } },
+        data: { status: 'CONVERTED' },
+    });
+    if (claimed.count === 0) throw new AppError('Booking has already been converted', StatusCodes.CONFLICT);
+}
 
 // Provisional job length on convert; it starts at the requested window's start,
 // which is enough to hold that window against other bookings.
@@ -86,11 +97,13 @@ export const bookingsController = {
             data: {
                 companyId,
                 ...body,
+                urgent: isUrgentRequest(body),
                 preferredDate: body.preferredDate ? new Date(body.preferredDate) : undefined,
             },
         });
 
         socketService.emitToCompany(companyId, 'booking:received', booking);
+        void acknowledgeBooking(company, booking, WINDOW_MINUTES);
         res.status(StatusCodes.CREATED).json({ status: 'success', data: { booking } });
     },
 
@@ -113,7 +126,11 @@ export const bookingsController = {
             where: { companyId: req.user!.companyId },
             orderBy: { createdAt: 'desc' },
         });
-        res.json({ status: 'success', data: { bookings } });
+        // Requests saved before the urgent flag existed are judged on their wording.
+        res.json({
+            status: 'success',
+            data: { bookings: bookings.map((b) => ({ ...b, urgent: b.urgent || isUrgentRequest(b) })) },
+        });
     },
 
     /**
@@ -130,40 +147,9 @@ export const bookingsController = {
         }
 
         const result = await prisma.$transaction(async (tx) => {
-            // Claim the booking first: a double-click or a second dispatcher
-            // racing this one finds nothing to claim and gets a 409, instead of
-            // creating a duplicate customer + property + job.
-            const claimed = await tx.bookingRequest.updateMany({
-                where: { id: booking.id, companyId, status: { not: 'CONVERTED' } },
-                data: { status: 'CONVERTED' },
-            });
-            if (claimed.count === 0) {
-                throw new AppError('Booking has already been converted', StatusCodes.CONFLICT);
-            }
-
-            const customer =
-                booking.customerId
-                    ? await tx.customer.findFirst({ where: { id: booking.customerId, companyId } })
-                    : await tx.customer.create({
-                          data: {
-                              companyId,
-                              name: booking.name,
-                              email: booking.email,
-                              phone: booking.phone,
-                          },
-                      });
-            if (!customer) throw new AppError('Customer creation failed', StatusCodes.INTERNAL_SERVER_ERROR);
-
-            const property = await tx.property.create({
-                data: {
-                    companyId,
-                    customerId: customer.id,
-                    addressLine1: booking.addressLine1 ?? 'Unknown',
-                    city: booking.city ?? '',
-                    state: booking.state ?? '',
-                    zip: booking.zip ?? '',
-                },
-            });
+            await claimBooking(tx, booking.id, companyId);
+            const customer = await resolveBookingCustomer(tx, companyId, booking);
+            const property = await resolveBookingProperty(tx, companyId, customer.id, booking);
 
             const job = await tx.job.create({
                 data: {
@@ -180,6 +166,7 @@ export const bookingsController = {
                         ? new Date(booking.preferredDate.getTime() + BOOKING_SLOT_MS)
                         : null,
                     status: 'REQUESTED',
+                    priority: booking.urgent ? 'EMERGENCY' : 'MEDIUM',
                 },
             });
 
@@ -189,6 +176,36 @@ export const bookingsController = {
             });
 
             return { customer, property, job };
+        });
+
+        res.status(StatusCodes.CREATED).json({ status: 'success', data: result });
+    },
+
+    /** "Can you quote?" requests: customer + site + a draft quote, with the request on the customer's record. */
+    convertToQuote: async (req: Request, res: Response) => {
+        const companyId = req.user!.companyId;
+        const booking = await prisma.bookingRequest.findFirst({ where: { id: req.params.id, companyId } });
+        if (!booking) throw new AppError('Booking not found', StatusCodes.NOT_FOUND);
+        if (booking.status === 'CONVERTED') throw new AppError('Booking has already been converted', StatusCodes.CONFLICT);
+
+        const result = await prisma.$transaction(async (tx) => {
+            await claimBooking(tx, booking.id, companyId);
+            const customer = await resolveBookingCustomer(tx, companyId, booking);
+            await resolveBookingProperty(tx, companyId, customer.id, booking);
+            const estimate = await tx.estimate.create({
+                data: { companyId, customerId: customer.id, status: 'DRAFT', items: [], total: 0 },
+            });
+            await tx.customerNote.create({
+                data: {
+                    companyId,
+                    customerId: customer.id,
+                    userId: req.user!.userId,
+                    subject: `Quote request: ${booking.serviceType ?? 'online booking'}`,
+                    body: booking.description,
+                },
+            });
+            await tx.bookingRequest.update({ where: { id: booking.id }, data: { customerId: customer.id } });
+            return { customer, estimate };
         });
 
         res.status(StatusCodes.CREATED).json({ status: 'success', data: result });

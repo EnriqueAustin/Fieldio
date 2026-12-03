@@ -18,6 +18,8 @@ import {
     Maximize2,
     Minimize2,
     MapPinned,
+    PanelLeft,
+    PanelRight,
     RefreshCcw,
     Satellite,
     TimerReset,
@@ -122,6 +124,14 @@ type CalendarOptions = ComponentProps<typeof FullCalendar>;
 type Arg<K extends keyof CalendarOptions> = NonNullable<CalendarOptions[K]> extends (arg: infer A) => unknown ? A : never;
 
 const HOUR_MS = 60 * 60 * 1000;
+const BOARD_PANELS_KEY = "fieldio.dispatchPanels";
+
+const BOARD_GRID: Record<string, string> = {
+    "11": "xl:grid-cols-[260px_minmax(0,1fr)_320px] 2xl:grid-cols-[280px_minmax(0,1fr)_360px]",
+    "10": "xl:grid-cols-[260px_minmax(0,1fr)] 2xl:grid-cols-[280px_minmax(0,1fr)]",
+    "01": "xl:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_360px]",
+    "00": "xl:grid-cols-1",
+};
 
 const AVAILABILITY_LABEL: Record<Availability, string> = {
     FREE: "Available",
@@ -189,6 +199,31 @@ export default function SchedulePage() {
     const calendarRef = useRef<FullCalendar | null>(null);
     const fullscreenRef = useRef<HTMLDivElement | null>(null);
     const [isFullscreen, setIsFullscreen] = useState(false);
+    // The timeline gets the width by default; side panels are opt-in and remembered.
+    const [showUnscheduled, setShowUnscheduled] = useState(true);
+    const [showSidebar, setShowSidebar] = useState(false);
+    useEffect(() => {
+        try {
+            const saved = JSON.parse(window.localStorage.getItem(BOARD_PANELS_KEY) ?? "null");
+            if (saved && typeof saved === "object") {
+                setShowUnscheduled(saved.unscheduled !== false);
+                setShowSidebar(Boolean(saved.sidebar));
+            } else {
+                setShowSidebar(window.innerWidth >= 1600);
+            }
+        } catch {
+            setShowSidebar(window.innerWidth >= 1600);
+        }
+    }, []);
+    const savePanels = (next: { unscheduled: boolean; sidebar: boolean }) => {
+        setShowUnscheduled(next.unscheduled);
+        setShowSidebar(next.sidebar);
+        try {
+            window.localStorage.setItem(BOARD_PANELS_KEY, JSON.stringify(next));
+        } catch {
+            /* storage blocked */
+        }
+    };
     const [view, setView] = useState<ViewMode>("board");
     const [boardDate, setBoardDate] = useState<Date>(() => startOfDay(new Date()));
     const [selectedTechId, setSelectedTechId] = useState<string | null>(null);
@@ -760,6 +795,24 @@ export default function SchedulePage() {
                 </div>
                 <div className="flex flex-wrap gap-2">
                     <Button
+                        variant={showUnscheduled ? "secondary" : "outline"}
+                        className="gap-2"
+                        aria-pressed={showUnscheduled}
+                        onClick={() => savePanels({ unscheduled: !showUnscheduled, sidebar: showSidebar })}
+                    >
+                        <PanelLeft className="h-4 w-4" />
+                        Unscheduled{unscheduledJobs.length ? ` (${unscheduledJobs.length})` : ""}
+                    </Button>
+                    <Button
+                        variant={showSidebar ? "secondary" : "outline"}
+                        className="gap-2"
+                        aria-pressed={showSidebar}
+                        onClick={() => savePanels({ unscheduled: showUnscheduled, sidebar: !showSidebar })}
+                    >
+                        <PanelRight className="h-4 w-4" />
+                        Map &amp; team
+                    </Button>
+                    <Button
                         variant="outline"
                         className="gap-2"
                         onClick={() => void toggleFullscreen()}
@@ -792,7 +845,7 @@ export default function SchedulePage() {
                 <div className="text-sm text-muted-foreground">Loading dispatch data…</div>
             )}
 
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <OpsCard
                     icon={AlertOctagon}
                     label="Unscheduled"
@@ -820,14 +873,16 @@ export default function SchedulePage() {
                 />
             </div>
 
-            <div className="grid gap-6 xl:grid-cols-[280px_minmax(0,1fr)_300px] 2xl:grid-cols-[280px_minmax(0,1fr)_360px]">
-                <div className={isFullscreen ? "h-[calc(100vh-220px)]" : "h-[480px] xl:h-[820px]"}>
-                    <UnscheduledJobsPanel
-                        dragMode={view === "board" ? "native" : "fullcalendar"}
-                        onJobClick={(id) => router.push(`/jobs/${id}`)}
-                        onSuggestTechClick={(id) => setSuggestJobId(id)}
-                    />
-                </div>
+            <div className={`grid gap-4 ${BOARD_GRID[`${showUnscheduled ? 1 : 0}${showSidebar ? 1 : 0}`]}`}>
+                {showUnscheduled && (
+                    <div className={isFullscreen ? "h-[calc(100vh-220px)]" : "h-[480px] xl:h-[820px]"}>
+                        <UnscheduledJobsPanel
+                            dragMode={view === "board" ? "native" : "fullcalendar"}
+                            onJobClick={(id) => router.push(`/jobs/${id}`)}
+                            onSuggestTechClick={(id) => setSuggestJobId(id)}
+                        />
+                    </div>
+                )}
 
                 <Card className="min-w-0">
                     <CardHeader className="border-b border-border/70">
@@ -975,6 +1030,7 @@ export default function SchedulePage() {
                     </CardContent>
                 </Card>
 
+                {showSidebar && (
                 <div className="min-w-0 space-y-6">
                     <Card>
                         <CardHeader className="border-b border-border/70">
@@ -1095,6 +1151,7 @@ export default function SchedulePage() {
                         </Card>
                     )}
                 </div>
+                )}
             </div>
 
             <JobQuickView
@@ -1174,25 +1231,25 @@ function OpsCard({
 }) {
     const body = (
         <>
-            <div className="flex items-center justify-between">
-                <div className="icon-tile bg-muted text-foreground">
-                    <Icon className="h-5 w-5" />
+            <div className="flex items-center gap-3">
+                <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                <span className="text-lg font-semibold tabular-nums">{value}</span>
+                <div className="min-w-0 leading-tight">
+                    <p className="truncate text-sm font-medium">{label}</p>
+                    <p className="truncate text-xs text-muted-foreground">{hint}</p>
                 </div>
-                <span className="text-2xl font-semibold tracking-tight">{value}</span>
             </div>
-            <p className="mt-4 text-sm font-medium">{label}</p>
-            <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
         </>
     );
     if (href) {
         return (
             <Link
                 href={href}
-                className="surface-card block p-5 transition hover:border-primary/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="surface-card block px-4 py-2.5 transition hover:border-primary/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
                 {body}
             </Link>
         );
     }
-    return <div className="surface-card p-5">{body}</div>;
+    return <div className="surface-card px-4 py-2.5">{body}</div>;
 }

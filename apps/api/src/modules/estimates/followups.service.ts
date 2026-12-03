@@ -2,12 +2,15 @@ import { prisma } from '@fieldio/database';
 import { logger } from '../../utils/logger';
 import { notificationService } from '../../services/notifications/notification.service';
 import { config } from '../../config/env';
+import { expireStaleQuotes } from './quote-expiry';
 
 const FOLLOWUP_INTERVAL_DAYS = [3, 7, 14]; // each followup tier
 
 export const estimateFollowupsService = {
     runSweep: async () => {
         const now = new Date();
+        const expired = await expireStaleQuotes(now);
+        if (expired) logger.info({ expired }, 'Quotes past their validity marked EXPIRED');
         const candidates = await prisma.estimate.findMany({
             where: {
                 status: 'SENT',

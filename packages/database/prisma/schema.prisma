@@ -856,6 +856,8 @@ model BookingRequest {
   serviceType   String?
   description   String
   preferredDate DateTime?
+  // Customer ticked "emergency" or the request reads like one (burst pipe, sparks…).
+  urgent        Boolean       @default(false)
   depositAmount Decimal?
   depositPaid   Boolean       @default(false)
   status        BookingStatus @default(NEW)

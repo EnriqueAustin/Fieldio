@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Plus, Trash2, Loader2, Search, Check } from "lucide-react";
 import {
@@ -16,10 +16,20 @@ import { Label } from "../ui/label";
 import api from "../../lib/api";
 import { computeVat } from "../../lib/vat";
 
+export interface EditableQuote {
+    id: string;
+    customerId: string;
+    customerName: string;
+    items: unknown;
+    validUntil: string | null;
+}
+
 interface Props {
     open: boolean;
     onOpenChange: (v: boolean) => void;
     onCreated: (estimateId: string) => void;
+    // When set, the dialog edits this quote's lines and validity instead of creating one.
+    editQuote?: EditableQuote | null;
 }
 
 interface Customer {
@@ -41,7 +51,7 @@ function formatCurrency(val: number) {
     return new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(val);
 }
 
-export function CreateEstimateDialog({ open, onOpenChange, onCreated }: Props) {
+export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote }: Props) {
     const [customerId, setCustomerId] = useState("");
     const [customerName, setCustomerName] = useState("");
     const [customerSearch, setCustomerSearch] = useState("");
@@ -89,6 +99,26 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated }: Props) {
             ? { taxRate: Number(billing.taxRate ?? 0), taxLabel: billing.taxLabel ?? "VAT", taxNumber: billing.taxNumber }
             : null
     );
+
+    useEffect(() => {
+        if (!open || !editQuote) return;
+        setCustomerId(editQuote.customerId);
+        setCustomerName(editQuote.customerName);
+        setValidUntil(editQuote.validUntil ? editQuote.validUntil.slice(0, 10) : "");
+        const items = Array.isArray(editQuote.items) ? (editQuote.items as any[]) : [];
+        setLines(
+            items.map((i) => ({
+                name: String(i?.name ?? ""),
+                quantity: Number(i?.quantity ?? 1),
+                unitPrice: Number(i?.unitPrice ?? 0),
+                type: String(i?.type ?? "SERVICE"),
+                priceBookItemId: i?.priceBookItemId ?? undefined,
+            }))
+        );
+        setError(null);
+        // Prefill once per opening; re-running on every parent render would wipe edits.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open, editQuote?.id]);
 
     const reset = () => {
         setCustomerId("");
@@ -140,6 +170,14 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated }: Props) {
                 type: l.type,
                 priceBookItemId: l.priceBookItemId ?? null,
             }));
+            if (editQuote) {
+                return api
+                    .patch(`/finance/estimates/${editQuote.id}`, {
+                        items,
+                        validUntil: validUntil ? new Date(`${validUntil}T00:00:00`).toISOString() : null,
+                    })
+                    .then((r) => r.data.data.estimate);
+            }
             return api
                 .post("/finance/estimates", {
                     customerId,
@@ -155,7 +193,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated }: Props) {
             onOpenChange(false);
         },
         onError: (e: any) => {
-            setError(e?.response?.data?.message ?? "Could not create quote");
+            setError(e?.response?.data?.message ?? (editQuote ? "Could not save the quote" : "Could not create quote"));
         },
     });
 
@@ -171,9 +209,11 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated }: Props) {
         >
             <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
-                    <DialogTitle>New quote</DialogTitle>
+                    <DialogTitle>{editQuote ? "Edit quote" : "New quote"}</DialogTitle>
                     <DialogDescription>
-                        Pick a customer and add line items from your price book.
+                        {editQuote
+                            ? "Change the lines and validity. Totals and VAT are recalculated."
+                            : "Pick a customer and add line items from your price book."}
                     </DialogDescription>
                 </DialogHeader>
 
@@ -184,6 +224,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated }: Props) {
                         {customerId ? (
                             <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-sm">
                                 <span className="font-medium">{customerName}</span>
+                                {!editQuote && (
                                 <button
                                     type="button"
                                     className="text-xs text-muted-foreground hover:text-foreground"
@@ -194,6 +235,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated }: Props) {
                                 >
                                     Change
                                 </button>
+                                )}
                             </div>
                         ) : (
                             <div>
@@ -362,7 +404,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated }: Props) {
                         ) : (
                             <Check className="mr-2 h-4 w-4" />
                         )}
-                        Create quote
+                        {editQuote ? "Save quote" : "Create quote"}
                     </Button>
                 </div>
             </DialogContent>

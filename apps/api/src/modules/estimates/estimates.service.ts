@@ -6,6 +6,7 @@ import { portalService } from '../portal/portal.service';
 import { notificationService } from '../../services/notifications/notification.service';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { withUnitCosts } from '../jobs/jobs.service';
+import { expiredMessage, isQuoteExpired, renewedValidUntil } from './quote-expiry';
 
 type NormalizedSettings = ReturnType<typeof normalizeCompanySettings>;
 
@@ -63,6 +64,22 @@ const createEstimateSchema = z.object({
     items: z.array(z.any()), // Simplified for now
     total: z.number(),
     validUntil: z.string().optional(),
+});
+
+const updateEstimateSchema = z.object({
+    items: z
+        .array(
+            z.object({
+                name: z.string().trim().min(1).max(200),
+                quantity: z.number().positive().max(100000),
+                unitPrice: z.number().min(0).max(100_000_000),
+                type: z.enum(['SERVICE', 'MATERIAL', 'LABOR']).default('SERVICE'),
+                priceBookItemId: z.string().nullable().optional(),
+            }),
+        )
+        .min(1)
+        .max(200),
+    validUntil: z.string().datetime().nullable().optional(),
 });
 
 // Field quote: a technician picks price-book items + quantities only. They never
@@ -176,6 +193,37 @@ export const estimateService = {
                 total: vat.total,
                 validUntil: input.validUntil ? new Date(input.validUntil) : null,
                 status: 'DRAFT',
+            },
+        });
+    },
+
+    /**
+     * Edit a quote's lines and validity before it's accepted. Totals and VAT are
+     * recomputed here, never taken from the client. An expired quote stays
+     * expired until it is re-sent, which renews it.
+     */
+    update: async (id: string, companyId: string, rawInput: unknown) => {
+        const input = updateEstimateSchema.parse(rawInput);
+        const estimate = await prisma.estimate.findFirst({ where: { id, companyId } });
+        if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
+        if (estimate.jobId || !['DRAFT', 'SENT', 'EXPIRED'].includes(estimate.status)) {
+            throw new AppError(`A ${estimate.status.toLowerCase()} quote can't be edited`, StatusCodes.CONFLICT);
+        }
+        const settings = await loadCompanySettings(companyId);
+        const items = input.items.map((l) => ({ ...l, total: round2(l.quantity * l.unitPrice) }));
+        const vat = computeVat(sumLineTotals(items), settings);
+        return prisma.estimate.update({
+            where: { id: estimate.id },
+            data: {
+                items,
+                subtotal: vat.subtotal,
+                tax: vat.tax,
+                taxRate: vat.taxRate,
+                taxLabel: vat.taxLabel,
+                total: vat.total,
+                ...(input.validUntil !== undefined
+                    ? { validUntil: input.validUntil ? new Date(input.validUntil) : null }
+                    : {}),
             },
         });
     },
@@ -298,8 +346,10 @@ export const estimateService = {
         const updated = await prisma.estimate.update({
             where: { id: estimate.id },
             data: {
-                status: estimate.status === 'DRAFT' ? 'SENT' : estimate.status,
+                status: estimate.status === 'DRAFT' || isQuoteExpired(estimate) ? 'SENT' : estimate.status,
                 sentAt: estimate.sentAt ?? new Date(),
+                // Re-sending an expired quote renews it for the same span it had.
+                ...(isQuoteExpired(estimate) ? { validUntil: renewedValidUntil(estimate), followupCount: 0, followupLastSentAt: null } : {}),
             },
         });
 
@@ -350,9 +400,10 @@ export const estimateService = {
         const parsed = approveEstimateSchema.parse(input);
         const estimate = await prisma.estimate.findFirst({ where: { id, companyId } });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
-        if (estimate.status === 'DECLINED' || estimate.status === 'EXPIRED') {
+        if (estimate.status === 'DECLINED') {
             throw new AppError('Estimate cannot be approved', StatusCodes.BAD_REQUEST);
         }
+        if (isQuoteExpired(estimate)) throw new AppError(expiredMessage(estimate), StatusCodes.CONFLICT);
 
         return prisma.estimate.update({
             where: { id: estimate.id },
@@ -373,6 +424,7 @@ export const estimateService = {
 
             if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
             if (estimate.jobId) throw new AppError('Estimate already converted', StatusCodes.CONFLICT);
+            if (isQuoteExpired(estimate)) throw new AppError(expiredMessage(estimate), StatusCodes.CONFLICT);
             if (estimate.status !== 'SENT' && estimate.status !== 'APPROVED') {
                 throw new AppError(
                     `A ${estimate.status.toLowerCase()} quote can't be converted to a job — only a sent or approved quote can be converted`,

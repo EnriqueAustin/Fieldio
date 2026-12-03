@@ -20,6 +20,7 @@ financeRouter.post('/estimates', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), ca
 financeRouter.post('/estimates/field', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'TECHNICIAN'), idempotency, catchAsync(estimateController.createFromField));
 financeRouter.get('/estimates', officeRead, catchAsync(estimateController.getAll));
 financeRouter.get('/estimates/:id', officeRead, catchAsync(estimateController.getOne));
+financeRouter.patch('/estimates/:id', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(estimateController.update));
 financeRouter.post('/estimates/:id/send', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(estimateController.send));
 financeRouter.post('/estimates/:id/decline', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(estimateController.decline));
 financeRouter.post('/estimates/:id/approve', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(estimateController.approveWithSignature));

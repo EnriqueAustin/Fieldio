@@ -15,3 +15,4 @@ export const bookingsRouter = Router();
 bookingsRouter.use(requireUser);
 bookingsRouter.get('/', restrictTo(...BOOKING_ROLES), catchAsync(bookingsController.list));
 bookingsRouter.post('/:id/convert', restrictTo(...BOOKING_ROLES), catchAsync(bookingsController.convert));
+bookingsRouter.post('/:id/convert-quote', restrictTo(...BOOKING_ROLES), catchAsync(bookingsController.convertToQuote));

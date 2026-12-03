@@ -12,6 +12,7 @@ import {
     XCircle,
     Loader2,
     PenLine,
+    Pencil,
 } from "lucide-react";
 import api from "../../../../lib/api";
 import { Button } from "../../../../components/ui/button";
@@ -26,6 +27,7 @@ import {
     DialogDescription,
 } from "../../../../components/ui/dialog";
 import { EstimateOptionsPanel } from "../../../../components/estimates/estimate-options-panel";
+import { CreateEstimateDialog } from "../../../../components/estimates/create-estimate-dialog";
 import { useToast } from "../../../../hooks/use-toast";
 
 interface LineItem {
@@ -69,6 +71,7 @@ export default function EstimateDetailPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
     const [approving, setApproving] = useState(false);
+    const [editing, setEditing] = useState(false);
     const [signerName, setSignerName] = useState("");
 
     const { data, isLoading } = useQuery({
@@ -166,6 +169,11 @@ export default function EstimateDetailPage() {
 
     const items = Array.isArray(data.items) ? data.items : [];
     const isTerminal = data.status === "APPROVED" || data.status === "DECLINED";
+    const canEdit = !data.jobId && ["DRAFT", "SENT", "EXPIRED"].includes(data.status);
+    // Mirrors the server rule: the valid-until day itself still counts.
+    const isExpired =
+        data.status === "EXPIRED" ||
+        (data.status === "SENT" && !!data.validUntil && Date.now() > new Date(data.validUntil).getTime() + 86_400_000);
 
     // Legacy quotes (created before VAT was tracked) have no subtotal — show the
     // stored total as-is. Otherwise show the Subtotal / VAT / Total breakdown.
@@ -198,13 +206,18 @@ export default function EstimateDetailPage() {
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    {!isTerminal && (
-                        <Button variant="outline" onClick={() => send.mutate()} disabled={send.isPending} className="gap-1.5">
-                            {send.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                            Send approval link
-                        </Button>
+                    {isExpired && (
+                        <span className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">
+                            Expired {formatDate(data.validUntil)}. Check the prices, then re-send to renew it.
+                        </span>
                     )}
                     {!isTerminal && (
+                        <Button variant={isExpired ? "default" : "outline"} onClick={() => send.mutate()} disabled={send.isPending} className="gap-1.5">
+                            {send.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                            {isExpired ? "Re-send to renew" : "Send approval link"}
+                        </Button>
+                    )}
+                    {!isTerminal && !isExpired && (
                         <Button onClick={() => setApproving(true)} className="gap-1.5">
                             <PenLine className="h-4 w-4" />
                             Approve
@@ -295,13 +308,38 @@ export default function EstimateDetailPage() {
                 </div>
             </div>
 
+            <CreateEstimateDialog
+                open={editing}
+                onOpenChange={setEditing}
+                onCreated={() => invalidate()}
+                editQuote={{
+                    id: data.id,
+                    customerId: data.customer.id,
+                    customerName: data.customer.name,
+                    items: data.items,
+                    validUntil: data.validUntil,
+                }}
+            />
+
             {/* Line items */}
             <div className="surface-card overflow-hidden">
-                <div className="px-5 py-3 border-b border-border/60 bg-slate-50/70 text-sm font-medium">
+                <div className="flex items-center justify-between border-b border-border/60 bg-slate-50/70 px-5 py-2 text-sm font-medium">
                     Line items
+                    {canEdit && (
+                        <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setEditing(true)}>
+                            <Pencil className="h-3.5 w-3.5" /> Edit lines
+                        </Button>
+                    )}
                 </div>
                 {items.length === 0 ? (
-                    <div className="px-5 py-6 text-sm text-muted-foreground">No line items.</div>
+                    <div className="flex items-center justify-between gap-3 px-5 py-6 text-sm text-muted-foreground">
+                        <span>No line items yet.</span>
+                        {canEdit && (
+                            <Button size="sm" onClick={() => setEditing(true)}>
+                                Add lines
+                            </Button>
+                        )}
+                    </div>
                 ) : (
                     <>
                         <div className="divide-y divide-border/60">

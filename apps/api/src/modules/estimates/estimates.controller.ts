@@ -8,6 +8,11 @@ export const estimateController = {
         res.status(StatusCodes.CREATED).json({ status: 'success', data: { estimate } });
     },
 
+    update: async (req: Request, res: Response) => {
+        const estimate = await estimateService.update(req.params.id, req.user!.companyId, req.body);
+        res.status(StatusCodes.OK).json({ status: 'success', data: { estimate } });
+    },
+
     createFromField: async (req: Request, res: Response) => {
         const estimate = await estimateService.createFromField(
             req.user!.companyId,

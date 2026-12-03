@@ -101,6 +101,7 @@ export default function BookPage() {
             if (s) body[k] = s;
         }
         if (slot) body.preferredDate = slot;
+        body.urgent = fd.get("urgent") === "on";
         try {
             const res = await fetch(`${API}/public/bookings/${companyId}`, {
                 method: 'POST',
@@ -256,8 +257,16 @@ export default function BookPage() {
                         </div>
                     </section>
 
-                    {/* What */}
                     <section className="grid min-w-0 gap-4">
+                        <label className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50/60 p-3 text-sm">
+                            <input type="checkbox" name="urgent" className="mt-0.5 h-4 w-4 accent-rose-600" />
+                            <span>
+                                <span className="font-semibold text-rose-800">This is an emergency</span>
+                                <span className="block text-xs text-rose-700">
+                                    Burst pipe, flooding, no water or power, sparks or a gas smell. We&apos;ll phone you first.
+                                </span>
+                            </span>
+                        </label>
                         <Field label="Type of work" name="serviceType" placeholder="e.g. burst geyser, DB board, leak" />
                         <div>
                             <label htmlFor="description" className="mb-1 block text-sm font-medium text-slate-700">

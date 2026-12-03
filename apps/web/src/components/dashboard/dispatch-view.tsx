@@ -113,6 +113,15 @@ export function DispatchView({
     const toInvoiceTotal: number = toInvoiceData?.total ?? toInvoice.length;
     const inFlight = jobs.filter((j) => j.status === "EN_ROUTE" || j.status === "ON_SITE");
     const newBookings = (bookings ?? []).filter((b: any) => b.status === "NEW");
+    const urgentBookings = newBookings.filter((b: any) => b.urgent).length;
+    const waitingHours = newBookings.length
+        ? Math.floor((Date.now() - Math.min(...newBookings.map((b: any) => new Date(b.createdAt).getTime()))) / 3_600_000)
+        : 0;
+    const bookingHint = urgentBookings
+        ? `${urgentBookings} emergency, reply now`
+        : waitingHours >= 1
+        ? `Oldest waiting ${waitingHours >= 48 ? `${Math.floor(waitingHours / 24)} days` : `${waitingHours}h`}`
+        : "Requests to confirm";
     const emergencies = jobs.filter(
         (j) => j.priority === "EMERGENCY" && j.status !== "COMPLETED" && j.status !== "CANCELED"
     );
@@ -185,9 +194,9 @@ export function DispatchView({
                     <StatCard
                         label="New bookings"
                         value={String(newBookings.length)}
-                        sub="Requests to confirm"
+                        sub={bookingHint}
                         icon={Inbox}
-                        accent="bg-emerald-50 text-emerald-600"
+                        accent={urgentBookings || waitingHours >= 1 ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600"}
                     />
                 </Link>
             </div>

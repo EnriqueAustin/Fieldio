@@ -8,6 +8,7 @@ import { jobPushLink } from '../../utils/push-link';
 import { socketService } from '../../services/socket.service';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { computeMonthlyPayment } from '../financing/financing.service';
+import { isQuoteExpired } from '../estimates/quote-expiry';
 import {
     BUSY_STATUSES,
     checkEligibility,
@@ -411,6 +412,9 @@ export const portalService = {
             where: { id: estimateId, customerId, companyId },
         });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
+        if (isQuoteExpired(estimate)) {
+            throw new AppError('This quote has expired. Please contact us for an updated quote.', StatusCodes.CONFLICT);
+        }
         if (estimate.status !== 'SENT') {
             throw new AppError('Estimate cannot be approved', StatusCodes.BAD_REQUEST);
         }

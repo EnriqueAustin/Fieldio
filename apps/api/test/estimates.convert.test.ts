@@ -115,7 +115,7 @@ describe('POST /finance/estimates/:id/convert', () => {
         expect(created[1].total).toBe(600);
     });
 
-    it.each(['draft', 'declined', 'expired'])('refuses a %s quote (400) without creating a job', async (s) => {
+    it.each(['draft', 'declined'])('refuses a %s quote (400) without creating a job', async (s) => {
         const res = await request(app).post(`/finance/estimates/est_${s}/convert`).set('Authorization', office).send({});
         expect(res.status).toBe(400);
         expect(fakePrisma.job.rows).toHaveLength(0);
@@ -205,5 +205,84 @@ describe('POST /finance/estimates/:id/convert: choosing the site', () => {
         const res = await request(app).post('/finance/estimates/est_sent/convert').set('Authorization', office).send({});
         expect(res.status).toBe(200);
         expect(res.body.data.job.propertyId).toBe('prop_1');
+    });
+});
+
+describe('expired quotes', () => {
+    it('409s an EXPIRED quote with a renew hint', async () => {
+        const res = await request(app).post('/finance/estimates/est_expired/convert').set('Authorization', office).send({ propertyId: 'prop_1' });
+        expect(res.status).toBe(409);
+        expect(res.body.message).toMatch(/re-send/);
+        expect(fakePrisma.job.rows).toHaveLength(0);
+    });
+
+    const past = new Date(Date.now() - 3 * 86_400_000);
+    const expire = (id: string) => {
+        const row = fakePrisma.estimate.rows.find((r: any) => r.id === id);
+        row.validUntil = past;
+        return row;
+    };
+
+    it('refuses to convert a sent quote past its validity, so old prices are never accepted', async () => {
+        expire('est_sent');
+        const res = await request(app).post('/finance/estimates/est_sent/convert').set('Authorization', office).send({ propertyId: 'prop_1' });
+        expect(res.status).toBe(409);
+        expect(res.body.message).toMatch(/expired/);
+        expect(fakePrisma.job.rows).toHaveLength(0);
+    });
+
+    it('refuses an office approval of an expired quote', async () => {
+        expire('est_sent');
+        const res = await request(app)
+            .post('/finance/estimates/est_sent/approve')
+            .set('Authorization', office)
+            .send({ signerName: 'Thabo', signatureUrl: 'data:image/png;base64,AAAA' });
+        expect(res.status).toBe(409);
+    });
+
+    it('still converts an approved quote after its validity date (it was accepted in time)', async () => {
+        expire('est_approved');
+        const res = await request(app).post('/finance/estimates/est_approved/convert').set('Authorization', office).send({ propertyId: 'prop_1' });
+        expect(res.status).toBe(200);
+    });
+});
+
+describe('PATCH /finance/estimates/:id', () => {
+    const body = {
+        items: [
+            { name: 'Geyser 150L', quantity: 1, unitPrice: 8000, type: 'MATERIAL' },
+            { name: 'Labour', quantity: 3, unitPrice: 500, type: 'LABOR' },
+        ],
+    };
+
+    it('replaces the lines and recomputes the totals server-side', async () => {
+        const res = await request(app).patch('/finance/estimates/est_draft').set('Authorization', office).send({ ...body, total: 1 });
+        expect(res.status).toBe(200);
+        const row = fakePrisma.estimate.rows.find((r: any) => r.id === 'est_draft');
+        expect(row.items).toHaveLength(2);
+        expect(Number(row.subtotal)).toBe(9500);
+        expect(Number(row.total)).toBeGreaterThanOrEqual(9500);
+    });
+
+    it('lets an expired quote be repriced, but never an approved or converted one', async () => {
+        const ok = await request(app).patch('/finance/estimates/est_expired').set('Authorization', office).send(body);
+        expect(ok.status).toBe(200);
+        const approved = await request(app).patch('/finance/estimates/est_approved').set('Authorization', office).send(body);
+        expect(approved.status).toBe(409);
+    });
+
+    it('rejects empty or negative lines and technicians', async () => {
+        const empty = await request(app).patch('/finance/estimates/est_draft').set('Authorization', office).send({ items: [] });
+        expect(empty.status).toBe(400);
+        const negative = await request(app)
+            .patch('/finance/estimates/est_draft')
+            .set('Authorization', office)
+            .send({ items: [{ name: 'x', quantity: 1, unitPrice: -5 }] });
+        expect(negative.status).toBe(400);
+        const tech = await request(app)
+            .patch('/finance/estimates/est_draft')
+            .set('Authorization', authHeader({ role: 'TECHNICIAN', companyId: COMPANY, userId: 't1' }))
+            .send(body);
+        expect(tech.status).toBe(403);
     });
 });
