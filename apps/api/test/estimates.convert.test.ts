@@ -286,3 +286,72 @@ describe('PATCH /finance/estimates/:id', () => {
         expect(tech.status).toBe(403);
     });
 });
+
+describe('quote lifecycle after review fixes', () => {
+    const DAY = 86_400_000;
+    const row = (id: string) => fakePrisma.estimate.rows.find((r: any) => r.id === id);
+    const lines = { items: [{ name: 'Labour', quantity: 2, unitPrice: 450, type: 'LABOR' }] };
+
+    it('re-sending an expired quote renews it, refreshes sentAt and resets follow-ups', async () => {
+        const sentAt = new Date(Date.now() - 40 * DAY);
+        Object.assign(row('est_expired'), { sentAt, validUntil: new Date(sentAt.getTime() + 14 * DAY), followupCount: 3 });
+        const res = await request(app).post('/finance/estimates/est_expired/send').set('Authorization', office);
+        expect(res.status).toBe(200);
+        const r = row('est_expired');
+        expect(r.status).toBe('SENT');
+        expect(r.followupCount).toBe(0);
+        expect(Date.now() - new Date(r.sentAt).getTime()).toBeLessThan(60_000);
+        const span = new Date(r.validUntil).getTime() - new Date(r.sentAt).getTime();
+        expect(Math.round(span / DAY)).toBe(14);
+    });
+
+    it('keeps a future valid-until the office set on the expired quote', async () => {
+        const chosen = new Date(Date.now() + 45 * DAY);
+        Object.assign(row('est_expired'), { sentAt: new Date(Date.now() - 40 * DAY), validUntil: chosen });
+        await request(app).post('/finance/estimates/est_expired/send').set('Authorization', office);
+        expect(new Date(row('est_expired').validUntil).getTime()).toBe(chosen.getTime());
+    });
+
+    it('editing a sent quote puts it back to draft until it is re-sent', async () => {
+        const res = await request(app).patch('/finance/estimates/est_sent').set('Authorization', office).send(lines);
+        expect(res.status).toBe(200);
+        expect(row('est_sent').status).toBe('DRAFT');
+    });
+
+    it('rejects a past valid-until, a declined quote and another company quote', async () => {
+        const past = await request(app)
+            .patch('/finance/estimates/est_draft')
+            .set('Authorization', office)
+            .send({ ...lines, validUntil: new Date(Date.now() - 5 * DAY).toISOString() });
+        expect(past.status).toBe(400);
+        const declined = await request(app).patch('/finance/estimates/est_declined').set('Authorization', office).send(lines);
+        expect(declined.status).toBe(409);
+        const foreign = await request(app)
+            .patch('/finance/estimates/est_draft')
+            .set('Authorization', authHeader({ role: 'OFFICE', companyId: 'company_2', userId: 'o2' }))
+            .send(lines);
+        expect(foreign.status).toBe(404);
+    });
+
+    it('will not add or accept options on an approved quote', async () => {
+        fakePrisma.estimateOption.seed([{ id: 'opt_1', estimateId: 'est_approved', name: 'Better', items: lines.items, total: 900, accepted: false }]);
+        const add = await request(app)
+            .post('/finance/estimates/est_approved/options')
+            .set('Authorization', office)
+            .send({ name: 'Best', items: lines.items, total: 900 });
+        expect(add.status).toBe(409);
+        const accept = await request(app).post('/finance/estimates/est_approved/options/opt_1/accept').set('Authorization', office);
+        expect(accept.status).toBe(409);
+    });
+
+    it('the sweep expires only sent quotes past their validity', async () => {
+        const { expireStaleQuotes } = await import('../src/modules/estimates/quote-expiry');
+        Object.assign(row('est_sent'), { validUntil: new Date(Date.now() - 3 * DAY) });
+        Object.assign(row('est_approved'), { validUntil: new Date(Date.now() - 3 * DAY) });
+        Object.assign(row('est_draft'), { validUntil: new Date(Date.now() - 3 * DAY) });
+        await expireStaleQuotes();
+        expect(row('est_sent').status).toBe('EXPIRED');
+        expect(row('est_approved').status).toBe('APPROVED');
+        expect(row('est_draft').status).toBe('DRAFT');
+    });
+});

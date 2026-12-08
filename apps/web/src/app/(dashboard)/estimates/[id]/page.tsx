@@ -318,6 +318,7 @@ export default function EstimateDetailPage() {
                     customerName: data.customer.name,
                     items: data.items,
                     validUntil: data.validUntil,
+                    status: data.status,
                 }}
             />
 

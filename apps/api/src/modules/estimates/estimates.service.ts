@@ -66,6 +66,18 @@ const createEstimateSchema = z.object({
     validUntil: z.string().optional(),
 });
 
+const EDITABLE_STATUSES = ['DRAFT', 'SENT', 'EXPIRED'] as const;
+
+/** Lines and prices change only before the customer accepts and before a job exists. */
+function assertQuoteEditable(estimate: { status: string; jobId: string | null }) {
+    if (estimate.jobId || !(EDITABLE_STATUSES as readonly string[]).includes(estimate.status)) {
+        throw new AppError(`A ${estimate.status.toLowerCase()} quote can't be changed`, StatusCodes.CONFLICT);
+    }
+}
+
+/** A re-priced SENT quote goes back to DRAFT so the customer can't sign prices they never saw. */
+const statusAfterEdit = (status: string) => (status === 'SENT' ? 'DRAFT' : status);
+
 const updateEstimateSchema = z.object({
     items: z
         .array(
@@ -206,15 +218,18 @@ export const estimateService = {
         const input = updateEstimateSchema.parse(rawInput);
         const estimate = await prisma.estimate.findFirst({ where: { id, companyId } });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
-        if (estimate.jobId || !['DRAFT', 'SENT', 'EXPIRED'].includes(estimate.status)) {
-            throw new AppError(`A ${estimate.status.toLowerCase()} quote can't be edited`, StatusCodes.CONFLICT);
+        assertQuoteEditable(estimate);
+        if (input.validUntil && new Date(input.validUntil).getTime() < Date.now() - 86_400_000) {
+            throw new AppError('Valid-until date is in the past', StatusCodes.BAD_REQUEST);
         }
         const settings = await loadCompanySettings(companyId);
         const items = input.items.map((l) => ({ ...l, total: round2(l.quantity * l.unitPrice) }));
         const vat = computeVat(sumLineTotals(items), settings);
-        return prisma.estimate.update({
-            where: { id: estimate.id },
+        // Conditional write: a customer approval landing mid-edit must not be re-priced.
+        const written = await prisma.estimate.updateMany({
+            where: { id: estimate.id, companyId, jobId: null, status: estimate.status },
             data: {
+                status: statusAfterEdit(estimate.status) as any,
                 items,
                 subtotal: vat.subtotal,
                 tax: vat.tax,
@@ -226,6 +241,8 @@ export const estimateService = {
                     : {}),
             },
         });
+        if (written.count === 0) throw new AppError('This quote just changed. Reload and try again.', StatusCodes.CONFLICT);
+        return prisma.estimate.findFirst({ where: { id: estimate.id, companyId } });
     },
 
     // Tech-safe creation from the field. Resolves prices server-side, marks the
@@ -343,13 +360,20 @@ export const estimateService = {
             throw new AppError('Estimate can no longer be sent', StatusCodes.BAD_REQUEST);
         }
 
+        const now = new Date();
+        const expired = isQuoteExpired(estimate, now);
+        const goingOut = estimate.status === 'DRAFT' || expired;
+        // Renew only a validity that has lapsed or is missing; a date the office
+        // just set on the expired quote is kept.
+        const validityLapsed = !estimate.validUntil || estimate.validUntil.getTime() + 86_400_000 < now.getTime();
         const updated = await prisma.estimate.update({
             where: { id: estimate.id },
             data: {
-                status: estimate.status === 'DRAFT' || isQuoteExpired(estimate) ? 'SENT' : estimate.status,
-                sentAt: estimate.sentAt ?? new Date(),
-                // Re-sending an expired quote renews it for the same span it had.
-                ...(isQuoteExpired(estimate) ? { validUntil: renewedValidUntil(estimate), followupCount: 0, followupLastSentAt: null } : {}),
+                status: goingOut ? 'SENT' : estimate.status,
+                ...(goingOut
+                    ? { sentAt: now, followupCount: 0, followupLastSentAt: null }
+                    : { sentAt: estimate.sentAt ?? now }),
+                ...(expired && validityLapsed ? { validUntil: renewedValidUntil(estimate, now) } : {}),
             },
         });
 
@@ -405,8 +429,8 @@ export const estimateService = {
         }
         if (isQuoteExpired(estimate)) throw new AppError(expiredMessage(estimate), StatusCodes.CONFLICT);
 
-        return prisma.estimate.update({
-            where: { id: estimate.id },
+        const written = await prisma.estimate.updateMany({
+            where: { id: estimate.id, companyId, status: { in: ['DRAFT', 'SENT'] } },
             data: {
                 status: 'APPROVED',
                 signerName: parsed.signerName,
@@ -415,6 +439,8 @@ export const estimateService = {
                 approvedAt: new Date(),
             },
         });
+        if (written.count === 0) throw new AppError('This quote just changed. Reload and try again.', StatusCodes.CONFLICT);
+        return prisma.estimate.findFirst({ where: { id: estimate.id, companyId } });
     },
 
     convertToJob: async (id: string, companyId: string, input: z.infer<typeof convertEstimateSchema> = {}) => {
@@ -493,6 +519,7 @@ export const estimateService = {
         const parsed = createEstimateOptionSchema.parse(input);
         const estimate = await prisma.estimate.findFirst({ where: { id: estimateId, companyId } });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
+        assertQuoteEditable(estimate);
 
         return prisma.estimateOption.create({
             data: {
@@ -518,6 +545,7 @@ export const estimateService = {
     acceptOption: async (optionId: string, estimateId: string, companyId: string) => {
         const estimate = await prisma.estimate.findFirst({ where: { id: estimateId, companyId } });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
+        assertQuoteEditable(estimate);
 
         const option = await prisma.estimateOption.findFirst({
             where: { id: optionId, estimateId },
@@ -543,10 +571,10 @@ export const estimateService = {
             // VAT-exclusive, so recompute the VAT breakdown from them.
             const vat = computeVat(sumLineTotals(acceptedOption.items), settings);
 
-            // Update estimate items and totals to match the accepted option
-            await tx.estimate.update({
-                where: { id: estimateId },
+            const written = await tx.estimate.updateMany({
+                where: { id: estimateId, companyId, jobId: null, status: estimate.status },
                 data: {
+                    status: statusAfterEdit(estimate.status) as any,
                     items: acceptedOption.items as any,
                     subtotal: vat.subtotal,
                     tax: vat.tax,
@@ -555,6 +583,7 @@ export const estimateService = {
                     total: vat.total,
                 },
             });
+            if (written.count === 0) throw new AppError('This quote just changed. Reload and try again.', StatusCodes.CONFLICT);
 
             return acceptedOption;
         });

@@ -206,6 +206,7 @@ export default function MySchedulePage() {
 
     const onDatesSet = (arg: { start: Date; end: Date }) => {
         setRange({ start: arg.start.toISOString(), end: arg.end.toISOString() });
+        setSelectedDay(null);
     };
 
     const todayJobs = events.filter(
@@ -272,7 +273,7 @@ export default function MySchedulePage() {
     const [selectedDay, setSelectedDay] = useState<string | null>(null);
     const [showOverdue, setShowOverdue] = useState(false);
     const weekDays = useMemo(() => {
-        const start = startOfDay(new Date(range.start));
+        const start = startOfWeek(new Date(range.start), { weekStartsOn: 1 });
         return Array.from({ length: 7 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
     }, [range.start]);
     // Today when it's in the shown week, else the week's first day.
@@ -652,6 +653,7 @@ export default function MySchedulePage() {
                                 ref={calendarRef}
                                 plugins={[dayGridPlugin, timeGridPlugin]}
                                 initialView="timeGridWeek"
+                                firstDay={1}
                                 headerToolbar={{
                                     left: "prev,next today",
                                     center: "title",

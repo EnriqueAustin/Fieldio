@@ -34,6 +34,8 @@ type Booking = {
     preferredDate: string | null;
     status: "NEW" | "CONTACTED" | "CONVERTED" | "REJECTED";
     urgent?: boolean;
+    // The wording reads like an emergency, but the customer didn't tick it.
+    mayBeUrgent?: boolean;
     createdAt: string;
 };
 
@@ -224,6 +226,11 @@ export default function BookingsPage() {
                                             {b.urgent && b.status !== "CONVERTED" && b.status !== "REJECTED" && (
                                                 <span className="inline-flex items-center gap-1 rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white">
                                                     <AlertTriangle className="h-3 w-3" /> Emergency
+                                                </span>
+                                            )}
+                                            {!b.urgent && b.mayBeUrgent && b.status === "NEW" && (
+                                                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200">
+                                                    May be urgent
                                                 </span>
                                             )}
                                             <span

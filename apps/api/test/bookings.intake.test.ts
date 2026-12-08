@@ -1,138 +1,342 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import request from 'supertest';
-import express from 'express';
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import request from "supertest";
+import express from "express";
 
-vi.mock('@fieldio/database', async () => {
-    const { fakePrisma } = await import('./helpers/db');
-    return { prisma: fakePrisma };
+vi.mock("@fieldio/database", async () => {
+  const { fakePrisma } = await import("./helpers/db");
+  return { prisma: fakePrisma };
 });
-vi.mock('../src/services/socket.service', () => ({
-    socketService: { emitToCompany: vi.fn(), emitToUser: vi.fn() },
+vi.mock("../src/services/socket.service", () => ({
+  socketService: { emitToCompany: vi.fn(), emitToUser: vi.fn() },
 }));
-vi.mock('../src/services/notifications/notification.service', () => ({
-    notificationService: { notifyCustomer: vi.fn(), notifyUser: vi.fn(), notify: vi.fn() },
+vi.mock("../src/services/notifications/notification.service", () => ({
+  notificationService: {
+    notifyCustomer: vi.fn(),
+    notifyUser: vi.fn(),
+    notify: vi.fn(),
+  },
 }));
-const { sendSms, sendWhatsapp, sendEmail } = vi.hoisted(() => ({
-    sendSms: vi.fn(async (..._a: unknown[]) => undefined),
-    sendWhatsapp: vi.fn(async (..._a: unknown[]) => undefined),
-    sendEmail: vi.fn(async (..._a: unknown[]) => undefined),
+const { sendSms, sendWhatsapp, sendEmail, waConfigured } = vi.hoisted(() => ({
+  sendSms: vi.fn(async (..._a: unknown[]) => undefined),
+  sendWhatsapp: vi.fn(
+    async (..._a: unknown[]): Promise<unknown> => ({ ok: true }),
+  ),
+  sendEmail: vi.fn(async (..._a: unknown[]) => undefined),
+  waConfigured: { value: false },
 }));
-vi.mock('../src/services/notifications/sms.service', () => ({ smsService: { sendText: sendSms } }));
-vi.mock('../src/services/notifications/whatsapp.service', () => ({
-    whatsappService: { sendText: sendWhatsapp, isConfigured: () => false },
+vi.mock("../src/services/notifications/sms.service", () => ({
+  smsService: { sendText: sendSms },
 }));
-vi.mock('../src/services/notifications/email.service', () => ({ emailService: { sendRaw: sendEmail } }));
+vi.mock("../src/services/notifications/whatsapp.service", () => ({
+  whatsappService: {
+    sendText: sendWhatsapp,
+    isConfigured: () => waConfigured.value,
+  },
+}));
+vi.mock("../src/services/notifications/email.service", () => ({
+  emailService: { sendRaw: sendEmail },
+}));
 
-import { fakePrisma } from './helpers/db';
-import { authHeader } from './helpers/app';
-import { deserializeUser } from '../src/middleware/auth';
-import { errorHandler } from '../src/middleware/error';
-import { bookingsRouter, publicBookingsRouter } from '../src/routes/bookings';
-import { isUrgentRequest, samePhone } from '../src/modules/bookings/booking-intake';
+import { fakePrisma } from "./helpers/db";
+import { authHeader } from "./helpers/app";
+import { deserializeUser } from "../src/middleware/auth";
+import { errorHandler } from "../src/middleware/error";
+import { bookingsRouter, publicBookingsRouter } from "../src/routes/bookings";
+import {
+  looksUrgent,
+  samePhone,
+  toSaE164,
+} from "../src/modules/bookings/booking-intake";
 
-const COMPANY = 'company_1';
+const COMPANY = "company_1";
 const app = express();
 app.use(express.json());
 app.use(deserializeUser);
-app.use('/public/bookings', publicBookingsRouter);
-app.use('/bookings', bookingsRouter);
+app.use("/public/bookings", publicBookingsRouter);
+app.use("/bookings", bookingsRouter);
 app.use(errorHandler);
 
-const office = authHeader({ role: 'OFFICE', companyId: COMPANY, userId: 'office_1' });
-const flush = () => new Promise((r) => setTimeout(r, 0));
+const office = authHeader({
+  role: "OFFICE",
+  companyId: COMPANY,
+  userId: "office_1",
+});
+const flush = () => new Promise((r) => setTimeout(r, 5));
+const submit = (body: Record<string, unknown>) =>
+  request(app).post(`/public/bookings/${COMPANY}`).send(body);
 
 beforeEach(() => {
-    fakePrisma.$reset();
-    sendSms.mockClear();
-    sendWhatsapp.mockClear();
-    sendEmail.mockClear();
-    fakePrisma.company.seed([
-        { id: COMPANY, name: 'Mthembu Plumbing', settings: { notifications: { enabled: true } } },
+  fakePrisma.$reset();
+  sendSms.mockClear();
+  sendWhatsapp.mockClear();
+  sendEmail.mockClear();
+  waConfigured.value = false;
+  fakePrisma.company.seed([
+    {
+      id: COMPANY,
+      name: "Mthembu Plumbing",
+      settings: { notifications: { enabled: true } },
+    },
+    { id: "company_2", name: "Other Co", settings: {} },
+  ]);
+});
+
+describe("helpers", () => {
+  it("only hints at urgency from wording, without the common false alarms", () => {
+    expect(
+      looksUrgent({
+        description: "Pipe burst in garden, water spraying everywhere",
+      }),
+    ).toBe(true);
+    expect(
+      looksUrgent({ description: "Install 2 flood lights in the yard" }),
+    ).toBe(false);
+    expect(
+      looksUrgent({ description: "Smoke detector install, not urgent" }),
+    ).toBe(false);
+    expect(looksUrgent({ description: "Dripping kitchen tap" })).toBe(false);
+  });
+
+  it("matches SA numbers across formats and only normalises SA numbers", () => {
+    expect(samePhone("082 123 4567", "+27 82 123 4567")).toBe(true);
+    expect(samePhone("0821234567", "0831234567")).toBe(false);
+    expect(toSaE164("082 123 4567")).toBe("+27821234567");
+    expect(toSaE164("+27 82 123 4567")).toBe("+27821234567");
+    expect(toSaE164("+44 7700 900123")).toBeNull();
+  });
+});
+
+describe("POST /public/bookings/:companyId", () => {
+  it("sets urgent only from the tickbox and acknowledges by SMS in +27 form", async () => {
+    const res = await submit({
+      name: "Sarah Ngcobo",
+      phone: "082 123 4567",
+      email: "sarah@example.co.za",
+      description: "Burst pipe!",
+      urgent: true,
+    });
+    expect(res.status).toBe(201);
+    expect(fakePrisma.bookingRequest.rows[0].urgent).toBe(true);
+    await flush();
+    expect(sendSms).toHaveBeenCalledWith(
+      "+27821234567",
+      expect.stringMatching(/^Hi Sarah, Mthembu Plumbing.*urgent request/),
+      COMPANY,
+      "booking_received",
+    );
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not mark wording-only requests urgent", async () => {
+    await submit({
+      name: "Jabu",
+      phone: "0821234567",
+      description: "Pipe burst in the garden",
+    });
+    expect(fakePrisma.bookingRequest.rows[0].urgent).toBe(false);
+  });
+
+  it("never texts a foreign number and strips links from the greeting", async () => {
+    await submit({
+      name: "https://evil.example/pay Bob",
+      phone: "+44 7700 900123",
+      email: "v@example.com",
+      description: "Leaking tap here",
+    });
+    await flush();
+    expect(sendSms).not.toHaveBeenCalled();
+    const text = String(sendEmail.mock.calls[0]?.[2] ?? "");
+    expect(text).not.toMatch(/evil\.example|https?:/);
+  });
+
+  it("acknowledges a number at most once a day", async () => {
+    await submit({
+      name: "Jabu",
+      phone: "0821234567",
+      description: "Blocked drain",
+    });
+    await flush();
+    // The fake stamps a fixed createdAt; make the first request recent.
+    fakePrisma.bookingRequest.rows.forEach(
+      (r: any) => (r.createdAt = new Date()),
+    );
+    await submit({
+      name: "Jabu",
+      phone: "+27 82 123 4567",
+      description: "Blocked drain again",
+    });
+    await flush();
+    expect(sendSms).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to SMS when WhatsApp does not deliver", async () => {
+    fakePrisma.company.rows[0].settings = {
+      notifications: { enabled: true },
+      integrations: { whatsapp: { enabled: true } },
+    };
+    waConfigured.value = true;
+    sendWhatsapp.mockResolvedValueOnce({ ok: false });
+    await submit({
+      name: "Jabu",
+      phone: "0821234567",
+      description: "Blocked drain",
+    });
+    await flush();
+    expect(sendWhatsapp).toHaveBeenCalledTimes(1);
+    expect(sendSms).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends nothing when customer messages are switched off, and bounds every field", async () => {
+    fakePrisma.company.rows[0].settings = { notifications: { enabled: false } };
+    await submit({
+      name: "Jabu",
+      phone: "0821234567",
+      description: "Blocked kitchen drain",
+    });
+    await flush();
+    expect(sendSms).not.toHaveBeenCalled();
+    const long = await submit({
+      name: "x".repeat(500),
+      phone: "0821234567",
+      description: "Blocked drain",
+    });
+    expect(long.status).toBe(400);
+  });
+});
+
+describe("GET /bookings", () => {
+  it("adds a may-be-urgent hint for wording without changing the stored flag", async () => {
+    fakePrisma.bookingRequest.seed([
+      {
+        id: "b1",
+        companyId: COMPANY,
+        status: "NEW",
+        urgent: false,
+        name: "A",
+        description: "Pipe burst, water everywhere",
+        createdAt: new Date(),
+      },
     ]);
+    const res = await request(app)
+      .get("/bookings")
+      .set("Authorization", office);
+    expect(res.body.data.bookings[0]).toMatchObject({
+      urgent: false,
+      mayBeUrgent: true,
+    });
+  });
 });
 
-describe('urgency and phone matching', () => {
-    it('flags emergencies from the tickbox or the wording', () => {
-        expect(isUrgentRequest({ urgent: true })).toBe(true);
-        expect(isUrgentRequest({ description: 'Pipe burst in garden, water spraying everywhere' })).toBe(true);
-        expect(isUrgentRequest({ description: 'DB board is sparking' })).toBe(false);
-        expect(isUrgentRequest({ description: 'Sparks coming from the plug' })).toBe(true);
-        expect(isUrgentRequest({ serviceType: 'Tap repair', description: 'Dripping kitchen tap' })).toBe(false);
+describe("converting bookings", () => {
+  const seedBooking = (over: Record<string, unknown> = {}) =>
+    fakePrisma.bookingRequest.seed([
+      {
+        id: "bk_1",
+        companyId: COMPANY,
+        status: "NEW",
+        customerId: null,
+        urgent: false,
+        name: "Peter Okonkwo",
+        email: null,
+        phone: "+27 82 555 0101",
+        addressLine1: "12 Oak Ave",
+        city: "Randburg",
+        state: "Gauteng",
+        zip: "2194",
+        serviceType: "Geyser",
+        description: "Need a 150L geyser quoted",
+        preferredDate: null,
+        ...over,
+      },
+    ]);
+
+  it("reuses a live customer with the same number and name; urgent becomes EMERGENCY", async () => {
+    fakePrisma.customer.seed([
+      {
+        id: "cust_peter",
+        companyId: COMPANY,
+        name: "Peter O",
+        phone: "082 555 0101",
+        email: null,
+        deletedAt: null,
+      },
+    ]);
+    seedBooking({ urgent: true });
+    const res = await request(app)
+      .post("/bookings/bk_1/convert")
+      .set("Authorization", office);
+    expect(res.status).toBe(201);
+    expect(fakePrisma.customer.rows).toHaveLength(1);
+    expect(fakePrisma.job.rows[0]).toMatchObject({
+      customerId: "cust_peter",
+      priority: "EMERGENCY",
     });
+  });
 
-    it('treats 082…, +27 82… and 27 82… as the same number', () => {
-        expect(samePhone('082 123 4567', '+27 82 123 4567')).toBe(true);
-        expect(samePhone('27821234567', '0821234567')).toBe(true);
-        expect(samePhone('0821234567', '0831234567')).toBe(false);
-        expect(samePhone('123', '123')).toBe(false);
+  it("does not merge into a deleted customer, or a stranger who only shares an email", async () => {
+    fakePrisma.customer.seed([
+      {
+        id: "cust_gone",
+        companyId: COMPANY,
+        name: "Peter Okonkwo",
+        phone: "082 555 0101",
+        email: null,
+        deletedAt: new Date(),
+      },
+      {
+        id: "cust_mary",
+        companyId: COMPANY,
+        name: "Mary Smith",
+        phone: null,
+        email: "home@example.co.za",
+        deletedAt: null,
+      },
+    ]);
+    seedBooking({ email: "home@example.co.za" });
+    const res = await request(app)
+      .post("/bookings/bk_1/convert")
+      .set("Authorization", office);
+    expect(res.status).toBe(201);
+    expect(fakePrisma.customer.rows).toHaveLength(3);
+    expect(["cust_gone", "cust_mary"]).not.toContain(
+      fakePrisma.job.rows[0].customerId,
+    );
+  });
+
+  it("turns a quote request into a draft quote with the request on the customer record", async () => {
+    seedBooking();
+    const res = await request(app)
+      .post("/bookings/bk_1/convert-quote")
+      .set("Authorization", office);
+    expect(res.status).toBe(201);
+    expect(fakePrisma.estimate.rows[0]).toMatchObject({
+      companyId: COMPANY,
+      status: "DRAFT",
     });
-});
+    expect(fakePrisma.customerNote.rows[0].body).toBe(
+      "Need a 150L geyser quoted",
+    );
+    expect(fakePrisma.job.rows).toHaveLength(0);
 
-describe('POST /public/bookings/:companyId', () => {
-    it('saves an urgent request and acknowledges it to the customer', async () => {
-        const res = await request(app)
-            .post(`/public/bookings/${COMPANY}`)
-            .send({ name: 'Sarah Ngcobo', phone: '0821234567', email: 'sarah@example.co.za', description: 'Burst pipe, please come urgently!' });
-        expect(res.status).toBe(201);
-        expect(fakePrisma.bookingRequest.rows[0].urgent).toBe(true);
-        await flush();
-        expect(sendSms).toHaveBeenCalledWith('0821234567', expect.stringMatching(/Mthembu Plumbing.*urgent request/), COMPANY, 'booking_received');
-        expect(sendEmail).toHaveBeenCalledWith('sarah@example.co.za', expect.stringContaining('Mthembu Plumbing'), expect.any(String), COMPANY);
-    });
+    const again = await request(app)
+      .post("/bookings/bk_1/convert-quote")
+      .set("Authorization", office);
+    expect(again.status).toBe(409);
+    expect(fakePrisma.estimate.rows).toHaveLength(1);
+  });
 
-    it('sends nothing when the company switched customer messages off', async () => {
-        fakePrisma.company.rows[0].settings = { notifications: { enabled: false } };
-        const res = await request(app)
-            .post(`/public/bookings/${COMPANY}`)
-            .send({ name: 'Jabu', phone: '0821234567', description: 'Blocked kitchen drain' });
-        expect(res.status).toBe(201);
-        expect(fakePrisma.bookingRequest.rows[0].urgent).toBe(false);
-        await flush();
-        expect(sendSms).not.toHaveBeenCalled();
-    });
-});
-
-describe('converting bookings', () => {
-    const seedBooking = (over: Record<string, unknown> = {}) =>
-        fakePrisma.bookingRequest.seed([
-            {
-                id: 'bk_1', companyId: COMPANY, status: 'NEW', customerId: null, urgent: false,
-                name: 'Peter Okonkwo', email: null, phone: '+27 82 555 0101',
-                addressLine1: '12 Oak Ave', city: 'Randburg', state: 'Gauteng', zip: '2194',
-                serviceType: 'Geyser', description: 'Need a 150L geyser quoted', preferredDate: null,
-                ...over,
-            },
-        ]);
-
-    it('reuses an existing customer with the same number instead of duplicating them', async () => {
-        fakePrisma.customer.seed([{ id: 'cust_peter', companyId: COMPANY, name: 'Peter O', phone: '082 555 0101', email: null }]);
-        seedBooking({ urgent: true });
-        const res = await request(app).post('/bookings/bk_1/convert').set('Authorization', office);
-        expect(res.status).toBe(201);
-        expect(fakePrisma.customer.rows).toHaveLength(1);
-        expect(fakePrisma.job.rows[0]).toMatchObject({ customerId: 'cust_peter', priority: 'EMERGENCY' });
-    });
-
-    it('turns a quote request into a draft quote with the request on the customer record', async () => {
-        seedBooking();
-        const res = await request(app).post('/bookings/bk_1/convert-quote').set('Authorization', office);
-        expect(res.status).toBe(201);
-        expect(fakePrisma.estimate.rows).toHaveLength(1);
-        expect(fakePrisma.estimate.rows[0]).toMatchObject({ companyId: COMPANY, status: 'DRAFT' });
-        expect(fakePrisma.customerNote.rows[0].body).toBe('Need a 150L geyser quoted');
-        expect(fakePrisma.job.rows).toHaveLength(0);
-        expect(fakePrisma.bookingRequest.rows[0].status).toBe('CONVERTED');
-
-        const again = await request(app).post('/bookings/bk_1/convert-quote').set('Authorization', office);
-        expect(again.status).toBe(409);
-        expect(fakePrisma.estimate.rows).toHaveLength(1);
-    });
-
-    it('refuses technicians', async () => {
-        seedBooking();
-        const res = await request(app)
-            .post('/bookings/bk_1/convert-quote')
-            .set('Authorization', authHeader({ role: 'TECHNICIAN', companyId: COMPANY, userId: 't1' }));
-        expect(res.status).toBe(403);
-    });
+  it("404s another company's booking and refuses technicians", async () => {
+    seedBooking({ companyId: "company_2" });
+    const foreign = await request(app)
+      .post("/bookings/bk_1/convert-quote")
+      .set("Authorization", office);
+    expect(foreign.status).toBe(404);
+    const tech = await request(app)
+      .post("/bookings/bk_1/convert-quote")
+      .set(
+        "Authorization",
+        authHeader({ role: "TECHNICIAN", companyId: COMPANY, userId: "t1" }),
+      );
+    expect(tech.status).toBe(403);
+  });
 });

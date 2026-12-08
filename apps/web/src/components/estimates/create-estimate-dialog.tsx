@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { format } from "date-fns";
 import { Plus, Trash2, Loader2, Search, Check } from "lucide-react";
 import {
     Dialog,
@@ -22,6 +23,7 @@ export interface EditableQuote {
     customerName: string;
     items: unknown;
     validUntil: string | null;
+    status?: string;
 }
 
 interface Props {
@@ -104,14 +106,16 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote 
         if (!open || !editQuote) return;
         setCustomerId(editQuote.customerId);
         setCustomerName(editQuote.customerName);
-        setValidUntil(editQuote.validUntil ? editQuote.validUntil.slice(0, 10) : "");
+        setValidUntil(editQuote.validUntil ? format(new Date(editQuote.validUntil), "yyyy-MM-dd") : "");
         const items = Array.isArray(editQuote.items) ? (editQuote.items as any[]) : [];
         setLines(
             items.map((i) => ({
                 name: String(i?.name ?? ""),
-                quantity: Number(i?.quantity ?? 1),
+                quantity: Math.max(1, Number(i?.quantity) || 1),
                 unitPrice: Number(i?.unitPrice ?? 0),
-                type: String(i?.type ?? "SERVICE"),
+                type: ["SERVICE", "MATERIAL", "LABOR"].includes(String(i?.type ?? "").toUpperCase())
+                    ? String(i.type).toUpperCase()
+                    : "SERVICE",
                 priceBookItemId: i?.priceBookItemId ?? undefined,
             }))
         );
@@ -212,7 +216,9 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote 
                     <DialogTitle>{editQuote ? "Edit quote" : "New quote"}</DialogTitle>
                     <DialogDescription>
                         {editQuote
-                            ? "Change the lines and validity. Totals and VAT are recalculated."
+                            ? editQuote.status === "SENT"
+                                ? "Saving moves this quote back to draft. Re-send it so the customer sees the new prices."
+                                : "Change the lines and validity. Totals and VAT are recalculated."
                             : "Pick a customer and add line items from your price book."}
                     </DialogDescription>
                 </DialogHeader>

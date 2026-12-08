@@ -6,7 +6,7 @@ import { AppError } from '../../middleware/error';
 import { socketService } from '../../services/socket.service';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { computeBookingWindows, isOfferedWindowStart, type BusinessHours } from './booking-slots';
-import { acknowledgeBooking, isUrgentRequest, resolveBookingCustomer, resolveBookingProperty } from './booking-intake';
+import { acknowledgeBooking, looksUrgent, resolveBookingCustomer, resolveBookingProperty } from './booking-intake';
 
 const WINDOW_MINUTES = 120;
 const BUSY_JOB_STATUSES = ['REQUESTED', 'ASSIGNED', 'EN_ROUTE', 'ON_SITE', 'PAUSED'] as const;
@@ -48,16 +48,17 @@ async function openWindows(company: { id: string; settings: unknown }, now = new
     return { timeZone, windows };
 }
 
+// Anonymous form: every field is bounded.
 const publicSubmitSchema = z.object({
-    name: z.string().min(2),
-    email: z.string().email().optional(),
-    phone: z.string().min(7).optional(),
-    addressLine1: z.string().optional(),
-    city: z.string().optional(),
-    state: z.string().optional(),
-    zip: z.string().optional(),
-    serviceType: z.string().optional(),
-    description: z.string().min(5),
+    name: z.string().trim().min(2).max(80),
+    email: z.string().trim().email().max(200).optional(),
+    phone: z.string().trim().min(7).max(30).optional(),
+    addressLine1: z.string().trim().max(200).optional(),
+    city: z.string().trim().max(80).optional(),
+    state: z.string().trim().max(80).optional(),
+    zip: z.string().trim().max(20).optional(),
+    serviceType: z.string().trim().max(120).optional(),
+    description: z.string().trim().min(5).max(2000),
     preferredDate: z.string().datetime().optional(),
     urgent: z.boolean().optional(),
 });
@@ -97,7 +98,7 @@ export const bookingsController = {
             data: {
                 companyId,
                 ...body,
-                urgent: isUrgentRequest(body),
+                urgent: body.urgent === true,
                 preferredDate: body.preferredDate ? new Date(body.preferredDate) : undefined,
             },
         });
@@ -126,10 +127,9 @@ export const bookingsController = {
             where: { companyId: req.user!.companyId },
             orderBy: { createdAt: 'desc' },
         });
-        // Requests saved before the urgent flag existed are judged on their wording.
         res.json({
             status: 'success',
-            data: { bookings: bookings.map((b) => ({ ...b, urgent: b.urgent || isUrgentRequest(b) })) },
+            data: { bookings: bookings.map((b) => ({ ...b, mayBeUrgent: !b.urgent && looksUrgent(b) })) },
         });
     },
 

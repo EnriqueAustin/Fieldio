@@ -419,8 +419,10 @@ export const portalService = {
             throw new AppError('Estimate cannot be approved', StatusCodes.BAD_REQUEST);
         }
 
-        const updated = await prisma.estimate.update({
-            where: { id: estimateId },
+        // Conditional: if the office re-priced it (back to DRAFT) since the page
+        // loaded, the customer must not sign the new prices unseen.
+        const written = await prisma.estimate.updateMany({
+            where: { id: estimateId, companyId, status: 'SENT' },
             data: {
                 status: 'APPROVED',
                 signerName,
@@ -429,6 +431,10 @@ export const portalService = {
                 approvedAt: new Date(),
             },
         });
+        if (written.count === 0) {
+            throw new AppError('This quote was just updated. Please reload it to see the latest prices.', StatusCodes.CONFLICT);
+        }
+        const updated = await prisma.estimate.findFirst({ where: { id: estimateId, companyId } });
 
         // Best-effort: let the office know the quote closed. Never block the
         // customer's approval on a notification failure.

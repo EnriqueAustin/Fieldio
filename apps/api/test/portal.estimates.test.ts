@@ -122,3 +122,24 @@ describe('POST /public/portal/:token/estimates/:id/decline', () => {
         expect(res.status).toBe(404);
     });
 });
+
+describe('portal approval of changed quotes', () => {
+    const approve = (id: string) =>
+        request(app)
+            .post(`/public/portal/valid-token-A/estimates/${id}/approve`)
+            .send({ signerName: 'Thabo', signatureUrl: 'data:image/png;base64,AAAA' });
+
+    it('refuses a quote past its validity, so old prices are never signed', async () => {
+        fakePrisma.estimate.rows.find((r: any) => r.id === 'estA_sent').validUntil = new Date(Date.now() - 3 * 86_400_000);
+        const res = await approve('estA_sent');
+        expect(res.status).toBe(409);
+        expect(fakePrisma.estimate.rows.find((r: any) => r.id === 'estA_sent').status).toBe('SENT');
+    });
+
+    it('refuses a quote the office re-priced back to draft since the customer opened it', async () => {
+        fakePrisma.estimate.rows.find((r: any) => r.id === 'estA_sent').status = 'DRAFT';
+        const res = await approve('estA_sent');
+        expect(res.status).toBeGreaterThanOrEqual(400);
+        expect(fakePrisma.estimate.rows.find((r: any) => r.id === 'estA_sent').status).toBe('DRAFT');
+    });
+});
