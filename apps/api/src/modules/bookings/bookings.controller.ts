@@ -7,6 +7,7 @@ import { socketService } from '../../services/socket.service';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { computeBookingWindows, isOfferedWindowStart, type BusinessHours } from './booking-slots';
 import { acknowledgeBooking, looksUrgent, resolveBookingCustomer, resolveBookingProperty } from './booking-intake';
+import { assertHuman } from './turnstile';
 
 const WINDOW_MINUTES = 120;
 const BUSY_JOB_STATUSES = ['REQUESTED', 'ASSIGNED', 'EN_ROUTE', 'ON_SITE', 'PAUSED'] as const;
@@ -61,6 +62,7 @@ const publicSubmitSchema = z.object({
     description: z.string().trim().min(5).max(2000),
     preferredDate: z.string().datetime().optional(),
     urgent: z.boolean().optional(),
+    captchaToken: z.string().max(4096).optional(),
 });
 
 /** Atomically mark a booking converted; a second click or dispatcher gets a 409. */
@@ -85,7 +87,8 @@ export const bookingsController = {
         const company = await prisma.company.findUnique({ where: { id: companyId } });
         if (!company) throw new AppError('Company not found', StatusCodes.NOT_FOUND);
 
-        const body = publicSubmitSchema.parse(req.body);
+        const { captchaToken, ...body } = publicSubmitSchema.parse(req.body);
+        await assertHuman(captchaToken, req.ip);
         // A requested time must be one of the windows we actually offer, so a
         // hand-made request can't book 02:00 on a Sunday or a full window.
         if (body.preferredDate) {

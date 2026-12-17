@@ -1,9 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
+import { TurnstileWidget } from '@/components/public/turnstile-widget';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
 
 const PROVINCES = [
     'Eastern Cape',
@@ -38,6 +40,10 @@ export default function BookPage() {
     const [loadFailed, setLoadFailed] = useState(false);
     const [day, setDay] = useState<string | null>(null);
     const [slot, setSlot] = useState<string | null>(null);
+    const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+    const [captchaKey, setCaptchaKey] = useState(0);
+    const [captchaLoadFailed, setCaptchaLoadFailed] = useState(false);
+    const onCaptchaLoadError = useCallback(() => setCaptchaLoadFailed(true), []);
 
     const loadWindows = () =>
         fetch(`${API}/public/bookings/${companyId}/windows`)
@@ -102,6 +108,14 @@ export default function BookPage() {
         }
         if (slot) body.preferredDate = slot;
         body.urgent = fd.get("urgent") === "on";
+        if (TURNSTILE_SITE_KEY) {
+            if (!captchaToken) {
+                setError('Please tick the "I am human" check first.');
+                setSubmitting(false);
+                return;
+            }
+            body.captchaToken = captchaToken;
+        }
         try {
             const res = await fetch(`${API}/public/bookings/${companyId}`, {
                 method: 'POST',
@@ -117,6 +131,8 @@ export default function BookPage() {
             setDone({ when: chosen ? fmt.long.format(new Date(chosen.start)) : null });
         } catch (err: any) {
             setError(err.message);
+            // Tokens are single-use, so any retry needs a fresh check.
+            if (TURNSTILE_SITE_KEY) setCaptchaKey((k) => k + 1);
         } finally {
             setSubmitting(false);
         }
@@ -282,6 +298,22 @@ export default function BookPage() {
                             />
                         </div>
                     </section>
+
+                    {TURNSTILE_SITE_KEY && (
+                        <div>
+                            <TurnstileWidget
+                                key={captchaKey}
+                                siteKey={TURNSTILE_SITE_KEY}
+                                onToken={setCaptchaToken}
+                                onLoadError={onCaptchaLoadError}
+                            />
+                            {captchaLoadFailed && (
+                                <p className="mt-1 text-xs text-rose-700">
+                                    The security check didn&apos;t load. Check your connection and refresh the page.
+                                </p>
+                            )}
+                        </div>
+                    )}
 
                     {error && <div className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{error}</div>}
 

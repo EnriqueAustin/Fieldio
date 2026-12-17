@@ -12,6 +12,7 @@ You need:
   - `api.yourdomain.co.za` for the API.
 
   They must share the parent domain, or techs get logged out (the sign-in cookie is `SameSite=Lax`).
+
 - **Ports 80 and 443 open.** Caddy uses them to get and renew Let's Encrypt certificates automatically.
 - **Accounts for the services you'll switch on:**
   - Resend (email).
@@ -30,15 +31,18 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod ps
 
 What to fill in, in `.env.prod`:
 
-| Setting | How |
-|---|---|
-| `APP_DOMAIN`, `API_DOMAIN`, `ACME_EMAIL` | Your two hostnames, and an email address for certificate notices. |
-| `POSTGRES_PASSWORD` | A long random value: `openssl rand -hex 24`. |
-| `JWT_SECRET`, `JWT_REFRESH_SECRET` | Two **different** values, each from `openssl rand -hex 32`. |
-| `VAPID_*` | Run `npx web-push generate-vapid-keys` once. Phone job alerts need these, and HTTPS. |
-| `SENTRY_DSN` | From sentry.io → your project → Client Keys. Leave it empty to switch Sentry off. Only server errors (5xx) are sent, without request bodies or cookies. |
-| `RESEND_API_KEY`, `EMAIL_FROM` | Verify your sending domain in Resend first. |
-| `S3_*` | The bucket, its keys, and `S3_PUBLIC_URL`. |
+| Setting                                      | How                                                                                                                                                                                                                                                                                                             |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_DOMAIN`, `API_DOMAIN`, `ACME_EMAIL`     | Your two hostnames, and an email address for certificate notices.                                                                                                                                                                                                                                               |
+| `POSTGRES_PASSWORD`                          | A long random value: `openssl rand -hex 24`.                                                                                                                                                                                                                                                                    |
+| `JWT_SECRET`, `JWT_REFRESH_SECRET`           | Two **different** values, each from `openssl rand -hex 32`.                                                                                                                                                                                                                                                     |
+| `VAPID_*`                                    | Run `npx web-push generate-vapid-keys` once. Phone job alerts need these, and HTTPS.                                                                                                                                                                                                                            |
+| `SENTRY_DSN`                                 | From sentry.io → your project → Client Keys. Leave it empty to switch Sentry off. Only server errors (5xx) are sent, without request bodies or cookies.                                                                                                                                                         |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Cloudflare dashboard → Turnstile → add a widget for `APP_DOMAIN` (free). This puts an "I am human" check on the public booking form, which can send SMS. Leave both empty to switch it off.                                                                                                                     |
+| `RESEND_API_KEY`, `EMAIL_FROM`               | Verify your sending domain in Resend first.                                                                                                                                                                                                                                                                     |
+| `TWILIO_*`                                   | Customer texts (booking received, on the way, invoices). Use a South African number that can send SMS, or a registered sender ID.                                                                                                                                                                               |
+| `WHATSAPP_*`                                 | **Leave empty for now.** The app sends WhatsApp as plain text, and Meta only delivers that to people who messaged the business in the last 24 hours. Messages you start (on the way, invoice, booking received) need Meta-approved templates, which aren't built yet. With these empty, everything goes by SMS. |
+| `S3_*`                                       | The bucket, its keys, and `S3_PUBLIC_URL`.                                                                                                                                                                                                                                                                      |
 
 The API applies database migrations by itself on every start.
 
@@ -95,14 +99,21 @@ cd deploy && docker compose -f docker-compose.prod.yml --env-file .env.prod up -
 
 Migrations run when the API starts. Every migration so far only adds things, so an update doesn't take anything away.
 
+**Quote expiry.** Every 6 hours the API marks sent quotes as Expired once their valid-until date has passed. Customers get no message about it, and re-sending a quote renews it. On a server that ran an older version, the first check can expire many old quotes at once. To see how many, before you update:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
+  sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select c.name, count(*) from \"Estimate\" e join \"Company\" c on c.id = e.\"companyId\" where e.status = '\''SENT'\'' and e.\"validUntil\" < now() - interval '\''1 day'\'' group by c.name;"'
+```
+
 ## 6. Day-to-day checks
 
-| What | Where |
-|---|---|
+| What      | Where                                              |
+| --------- | -------------------------------------------------- |
 | Is it up? | `docker compose ... ps`, and `/health` on the API. |
-| API logs | `docker compose ... logs -f api` |
-| Errors | Sentry (an email arrives for each new error). |
-| Backups | `ls -lh deploy/backups` shows one file per night. |
+| API logs  | `docker compose ... logs -f api`                   |
+| Errors    | Sentry (an email arrives for each new error).      |
+| Backups   | `ls -lh deploy/backups` shows one file per night.  |
 
 ## 7. Before the first real customer
 
