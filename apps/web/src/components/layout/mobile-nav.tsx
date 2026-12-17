@@ -6,6 +6,7 @@ import { cn } from "../../lib/utils";
 import { useAuthStore } from "../../store/auth";
 import { filterMobileNav, getMobileNavForRole } from "../../lib/nav-config";
 import { useCompanySettings } from "../dashboard/technician/use-company-settings";
+import { markNavPending, useNavPending } from "../../store/nav-pending";
 
 export function MobileNav() {
     const pathname = usePathname();
@@ -13,8 +14,11 @@ export function MobileNav() {
     const { settings } = useCompanySettings();
     const navItems = filterMobileNav(getMobileNavForRole(user?.role), settings?.modules);
 
+    // Highlight the tapped tab immediately, before its page has loaded.
+    const pendingHref = useNavPending((s) => s.pendingHref);
+    const current = pendingHref ?? pathname;
     const isActive = (href: string) =>
-        href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(href + "/");
+        href === "/" ? current === "/" : current === href || current.startsWith(href + "/");
 
     return (
         <div className="mobile-nav-bar">
@@ -25,6 +29,7 @@ export function MobileNav() {
                         <Link
                             key={item.href}
                             href={item.href}
+                            onClick={(e) => markNavPending(e, item.href, pathname)}
                             className={cn(
                                 "flex flex-1 flex-col items-center justify-center gap-1 rounded-lg px-1 text-[11px] font-medium transition-colors",
                                 active ? "text-primary" : "text-muted-foreground hover:text-primary"

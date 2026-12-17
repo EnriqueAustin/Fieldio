@@ -17,6 +17,8 @@ import { filterNavGroups, getNavGroupsForRole } from "../../lib/nav-config";
 import { useCompanySettings } from "../dashboard/technician/use-company-settings";
 import { OfflineBanner } from "../offline/offline-banner";
 import { InstallPrompt } from "../offline/install-prompt";
+import { NavProgress } from "./nav-progress";
+import { markNavPending, useNavPending } from "../../store/nav-pending";
 import { useQueryClient } from "@tanstack/react-query";
 import { PERSIST_KEY, unsyncedFieldActions } from "../../app/providers";
 import { clearDeviceDataForUser, countPendingPhotos } from "../../lib/offline-db";
@@ -195,11 +197,27 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         }
     };
 
+    // <Link> only prefetches links on screen, and the lower sidebar items sit
+    // below the fold of its scroll area. Prefetch every nav route once so any
+    // tab opens instantly. (No-op in `next dev`, which never prefetches.)
+    const router = useRouter();
+    const navHrefs = navGroups.flatMap((g) => g.items.map((i) => i.href)).join("|");
+    useEffect(() => {
+        const idle = window.requestIdleCallback ?? ((cb: () => void) => window.setTimeout(cb, 1));
+        const cancel = window.cancelIdleCallback ?? window.clearTimeout;
+        const handle = idle(() => navHrefs.split("|").forEach((href) => href && router.prefetch(href)));
+        return () => cancel(handle);
+    }, [navHrefs, router]);
+
+    // Highlight the clicked tab immediately, before its page has loaded.
+    const pendingHref = useNavPending((s) => s.pendingHref);
+    const current = pendingHref ?? pathname;
     const isActive = (href: string) =>
-        href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(href + "/");
+        href === "/" ? current === "/" : current === href || current.startsWith(href + "/");
 
     return (
         <div className="min-h-screen bg-[hsl(var(--background))]">
+            <NavProgress />
             {/* Sidebar */}
             <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col bg-[hsl(var(--sidebar))] md:flex">
                 {/* Brand */}
@@ -229,6 +247,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                                         <Link
                                             key={item.href}
                                             href={item.href}
+                                            onClick={(e) => markNavPending(e, item.href, pathname)}
                                             className={cn(
                                                 "nav-link group",
                                                 active ? "nav-link-active" : "nav-link-idle"

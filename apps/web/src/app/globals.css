@@ -165,6 +165,15 @@
   }
 }
 
+/* Top progress bar while a nav click loads (components/layout/nav-progress.tsx) */
+@keyframes nav-progress-slide {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+.nav-progress-bar {
+  animation: nav-progress-slide 0.9s ease-in-out infinite;
+}
+
 /* FullCalendar theme overrides — match Fieldio surface */
 .fc {
   --fc-border-color: hsl(var(--border));
