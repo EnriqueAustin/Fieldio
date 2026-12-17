@@ -14,79 +14,88 @@ import { ToastAction } from "../ui/toast";
  * browsers, so it's safe to render everywhere.
  */
 export function PwaLifecycle() {
-    const { toast } = useToast();
-    const reloadingRef = useRef(false);
+  const { toast } = useToast();
+  const reloadingRef = useRef(false);
 
-    useEffect(() => {
-        if (typeof window === "undefined") return;
-        if (!("serviceWorker" in navigator)) return;
-        if (process.env.NODE_ENV !== "production") return;
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (!("serviceWorker" in navigator)) return;
+    if (process.env.NODE_ENV !== "production") return;
 
-        let cancelled = false;
+    let cancelled = false;
+    // The first install also fires controllerchange (clients.claim); only an
+    // update replacing an existing worker needs the reload.
+    const hadController = !!navigator.serviceWorker.controller;
 
-        const promptUpdate = (worker: ServiceWorker) => {
-            toast({
-                title: "Update available",
-                description: "A new version of Fieldio is ready.",
-                duration: Infinity,
-                action: (
-                    <ToastAction
-                        altText="Reload to update"
-                        onClick={() => worker.postMessage({ type: "SKIP_WAITING" })}
-                    >
-                        Reload
-                    </ToastAction>
-                ),
-            });
-        };
+    const promptUpdate = (worker: ServiceWorker) => {
+      toast({
+        title: "Update available",
+        description: "A new version of Fieldio is ready.",
+        duration: Infinity,
+        action: (
+          <ToastAction
+            altText="Reload to update"
+            onClick={() => worker.postMessage({ type: "SKIP_WAITING" })}
+          >
+            Reload
+          </ToastAction>
+        ),
+      });
+    };
 
-        const register = async () => {
-            try {
-                const reg = await navigator.serviceWorker.register("/sw.js");
+    const register = async () => {
+      try {
+        const reg = await navigator.serviceWorker.register("/sw.js");
 
-                // A worker is already waiting (updated on a previous visit).
-                if (reg.waiting && navigator.serviceWorker.controller) {
-                    promptUpdate(reg.waiting);
-                }
-
-                // A new worker started installing after this load.
-                reg.addEventListener("updatefound", () => {
-                    const installing = reg.installing;
-                    if (!installing) return;
-                    installing.addEventListener("statechange", () => {
-                        if (
-                            installing.state === "installed" &&
-                            navigator.serviceWorker.controller &&
-                            !cancelled
-                        ) {
-                            promptUpdate(installing);
-                        }
-                    });
-                });
-            } catch {
-                // Registration failures are non-fatal — app still works online.
-            }
-        };
-
-        // Reload once the new SW takes control.
-        const onControllerChange = () => {
-            if (reloadingRef.current) return;
-            reloadingRef.current = true;
-            window.location.reload();
-        };
-        navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
-
-        if (document.readyState === "complete") {
-            register();
-        } else {
-            window.addEventListener("load", register, { once: true });
+        // A worker is already waiting (updated on a previous visit).
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          promptUpdate(reg.waiting);
         }
 
-        return () => {
-            cancelled = true;
-            navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
-        };
-    }, [toast]);
+        // A new worker started installing after this load.
+        reg.addEventListener("updatefound", () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener("statechange", () => {
+            if (
+              installing.state === "installed" &&
+              navigator.serviceWorker.controller &&
+              !cancelled
+            ) {
+              promptUpdate(installing);
+            }
+          });
+        });
+      } catch {
+        // Registration failures are non-fatal — app still works online.
+      }
+    };
 
-    return null;
+    // Reload once the new SW takes control.
+    const onControllerChange = () => {
+      if (reloadingRef.current || !hadController) return;
+      reloadingRef.current = true;
+      window.location.reload();
+    };
+    navigator.serviceWorker.addEventListener(
+      "controllerchange",
+      onControllerChange,
+    );
+
+    if (document.readyState === "complete") {
+      register();
+    } else {
+      window.addEventListener("load", register, { once: true });
+    }
+
+    return () => {
+      cancelled = true;
+      navigator.serviceWorker.removeEventListener(
+        "controllerchange",
+        onControllerChange,
+      );
+    };
+  }, [toast]);
+
+  return null;
 }
