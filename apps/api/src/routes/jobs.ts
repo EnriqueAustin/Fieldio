@@ -18,6 +18,7 @@ jobRouter.get('/', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES', '
 jobRouter.get('/counts', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES', 'ACCOUNTANT'), catchAsync(jobsController.getListCounts));
 jobRouter.post('/', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(jobsController.create));
 jobRouter.post('/quick', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(jobsController.quickCreate));
+jobRouter.post('/bulk', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(jobsController.bulk));
 jobRouter.get('/:id', catchAsync(jobsController.getOne));
 jobRouter.get('/:id/site-history', catchAsync(jobsController.getSiteHistory));
 jobRouter.patch('/:id', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(jobsController.update));

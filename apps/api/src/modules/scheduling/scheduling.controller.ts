@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 import { schedulingService } from './scheduling.service';
+import { findFreeSlots } from './free-slots';
 import { AppError } from '../../middleware/error';
 
 const OFFICE_ROUTE_ROLES = ['ADMIN', 'OFFICE', 'DISPATCHER'];
@@ -78,6 +79,14 @@ export const schedulingController = {
     updateEvent: async (req: Request, res: Response) => {
         const job = await schedulingService.updateSchedule(req.params.id, req.user!.companyId, req.body);
         res.status(StatusCodes.OK).json({ status: 'success', data: { job } });
+    },
+
+    freeSlots: async (req: Request, res: Response) => {
+        const { durationMin } = z
+            .object({ durationMin: z.coerce.number().int().min(15).max(600).default(60) })
+            .parse(req.query);
+        const data = await findFreeSlots(req.user!.companyId, durationMin);
+        res.status(StatusCodes.OK).json({ status: 'success', data });
     },
 
     suggestTechs: async (req: Request, res: Response) => {

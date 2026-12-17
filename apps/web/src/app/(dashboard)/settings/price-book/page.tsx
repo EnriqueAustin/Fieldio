@@ -25,6 +25,12 @@ import {
     SelectTrigger,
     SelectValue,
 } from "../../../../components/ui/select";
+import {
+    MarkupRulesCard,
+    priceFromRule,
+    ruleLabel,
+    type MarkupRule,
+} from "../../../../components/price-book/markup-rules-card";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -49,6 +55,7 @@ interface PriceBookItem {
 interface ListResponse {
     items: PriceBookItem[];
     count: number;
+    missingCostCount?: number;
     page: number;
     pageSize: number;
     totalPages: number;
@@ -83,6 +90,7 @@ export default function PriceBookPage() {
     const [category, setCategory] = useState<string>("all");
     const [type, setType] = useState<string>("all");
     const [page, setPage] = useState(1);
+    const [missingCost, setMissingCost] = useState(false);
 
     const [editing, setEditing] = useState<PriceBookItem | null | "new">(null);
     const [archiveTarget, setArchiveTarget] = useState<PriceBookItem | null>(null);
@@ -93,7 +101,13 @@ export default function PriceBookPage() {
         queryFn: () => api.get("/price-book/categories").then((r) => r.data.data.categories as string[]),
     });
 
-    const listKey = ["price-book", { search, category, type, page }] as const;
+    const { data: rules } = useQuery({
+        queryKey: ["markup-rules"],
+        queryFn: () => api.get("/markup-rules").then((r) => r.data.data.rules as MarkupRule[]),
+        enabled: canManage,
+    });
+
+    const listKey = ["price-book", { search, category, type, page, missingCost }] as const;
     const { data, isLoading, isError, refetch } = useQuery({
         queryKey: listKey,
         queryFn: () => {
@@ -101,6 +115,7 @@ export default function PriceBookPage() {
             if (search) params.set("search", search);
             if (category !== "all") params.set("category", category);
             if (type !== "all") params.set("type", type);
+            if (missingCost) params.set("missingCost", "true");
             params.set("page", String(page));
             params.set("limit", String(PAGE_SIZE));
             return api.get(`/price-book?${params.toString()}`).then((r) => r.data.data as ListResponse);
@@ -111,6 +126,7 @@ export default function PriceBookPage() {
     const items = data?.items ?? [];
     const total = data?.count ?? 0;
     const totalPages = data?.totalPages ?? 1;
+    const missingCostCount = data?.missingCostCount ?? 0;
 
     const archiveMutation = useMutation({
         mutationFn: (id: string) => api.delete(`/price-book/${id}`),
@@ -150,7 +166,33 @@ export default function PriceBookPage() {
                 )}
             </div>
 
-            {/* Filters */}
+            {canManage && missingCostCount > 0 && (
+                <div className="flex flex-col gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:flex-row sm:items-center">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <p className="flex-1">
+                        <span className="font-medium">
+                            {missingCostCount} {missingCostCount === 1 ? "item has" : "items have"} no cost price.
+                        </span>{" "}
+                        Jobs that use them show incomplete profit.
+                    </p>
+                    <Button
+                        size="sm"
+                        variant="outline"
+                        className="border-amber-300 bg-white"
+                        onClick={() => {
+                            setMissingCost((v) => !v);
+                            setPage(1);
+                        }}
+                    >
+                        {missingCost ? "Show all items" : "Show these items"}
+                    </Button>
+                </div>
+            )}
+
+            {canManage && (
+                <MarkupRulesCard rules={rules ?? []} categories={categories ?? []} canEdit={role === "ADMIN"} />
+            )}
+
             <div className="flex flex-col sm:flex-row gap-2">
                 <div className="flex items-center gap-2 flex-1 max-w-sm">
                     <div className="relative flex-1">
@@ -243,7 +285,17 @@ export default function PriceBookPage() {
                                         <>
                                             <td className="px-4 py-2 text-right tabular-nums">{formatZAR(item.unitPrice)}</td>
                                             <td className="px-4 py-2 text-right tabular-nums text-muted-foreground">
-                                                {item.costPrice != null ? formatZAR(item.costPrice) : "—"}
+                                                {item.costPrice != null ? (
+                                                    formatZAR(item.costPrice)
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setEditing(item)}
+                                                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-200"
+                                                    >
+                                                        <AlertTriangle className="h-3 w-3" /> Add cost
+                                                    </button>
+                                                )}
                                             </td>
                                             <td className="px-4 py-2 text-right tabular-nums">
                                                 {m != null ? <span className={m < 0 ? "text-rose-600" : "text-emerald-600"}>{m}%</span> : "—"}
@@ -278,6 +330,7 @@ export default function PriceBookPage() {
                 <ItemDialog
                     item={editing === "new" ? null : editing}
                     categories={categories ?? []}
+                    rules={rules ?? []}
                     onClose={() => setEditing(null)}
                     onSaved={() => {
                         setEditing(null);
@@ -326,11 +379,13 @@ export default function PriceBookPage() {
 function ItemDialog({
     item,
     categories,
+    rules,
     onClose,
     onSaved,
 }: {
     item: PriceBookItem | null;
     categories: string[];
+    rules: MarkupRule[];
     onClose: () => void;
     onSaved: () => void;
 }) {
@@ -366,6 +421,9 @@ function ItemDialog({
     });
 
     const valid = name.trim().length > 0 && unitPrice.trim() !== "" && Number(unitPrice) >= 0;
+    const rule = rules.find((r) => r.active && r.category.toLowerCase() === category.trim().toLowerCase());
+    const cost = Number(costPrice);
+    const suggested = rule && costPrice.trim() !== "" && cost > 0 ? priceFromRule(cost, rule) : null;
 
     return (
         <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -420,6 +478,17 @@ function ItemDialog({
                             <Input type="number" min="0" step="0.01" value={costPrice} onChange={(e) => setCostPrice(e.target.value)} placeholder="Optional" />
                         </div>
                     </div>
+                    {suggested != null && rule && Number(unitPrice) !== suggested && (
+                        <div className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs">
+                            <span className="text-muted-foreground">
+                                {rule.category} rule ({ruleLabel(rule)}) suggests{" "}
+                                <span className="font-medium text-foreground">{formatZAR(suggested)}</span>
+                            </span>
+                            <Button size="sm" variant="outline" onClick={() => setUnitPrice(suggested.toFixed(2))}>
+                                Use it
+                            </Button>
+                        </div>
+                    )}
                     <div className="grid gap-2">
                         <Label>Description</Label>
                         <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional" />

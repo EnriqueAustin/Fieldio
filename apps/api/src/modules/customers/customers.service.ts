@@ -71,11 +71,52 @@ const bulkImportSchema = z.object({
 const namePhoneKey = (name?: string | null, phone?: string | null) =>
     `${(name ?? '').trim().toLowerCase()}|${(phone ?? '').replace(/\D/g, '')}`;
 
+// Issued and not settled. DRAFT isn't owed yet; VOID never is.
+const OWING_STATUSES = ['SENT', 'PARTIAL', 'OVERDUE'] as const;
+
+/** Balance owed and last job date for a page of customers, keyed by customer id. */
+export async function listMoneyAndActivity(companyId: string, ids: string[], now = new Date()) {
+    if (!ids.length) return new Map<string, { outstanding: number; overdue: number; lastJobAt: Date | null }>();
+    const [invoices, jobs] = await Promise.all([
+        prisma.invoice.findMany({
+            where: { companyId, deletedAt: null, status: { in: [...OWING_STATUSES] }, job: { customerId: { in: ids } } },
+            select: { balance: true, dueDate: true, job: { select: { customerId: true } } },
+        }),
+        prisma.job.groupBy({
+            by: ['customerId'],
+            where: { companyId, deletedAt: null, customerId: { in: ids } },
+            _max: { scheduledStart: true, createdAt: true },
+        }),
+    ]);
+    const out = new Map<string, { outstanding: number; overdue: number; lastJobAt: Date | null }>();
+    for (const id of ids) out.set(id, { outstanding: 0, overdue: 0, lastJobAt: null });
+    for (const inv of invoices) {
+        const row = out.get(inv.job.customerId);
+        if (!row) continue;
+        const bal = Number(inv.balance);
+        row.outstanding += bal;
+        if (inv.dueDate && inv.dueDate < now) row.overdue += bal;
+    }
+    for (const g of jobs as any[]) {
+        const row = out.get(g.customerId);
+        if (row) row.lastJobAt = g._max.scheduledStart ?? g._max.createdAt ?? null;
+    }
+    return out;
+}
+
 export const customerService = {
-    findAll: async (companyId: string, page = 1, limit = 20, search?: string, branchId?: string) => {
+    findAll: async (companyId: string, page = 1, limit = 20, search?: string, branchId?: string, owing = false) => {
         const skip = (page - 1) * limit;
         const where: any = { companyId, deletedAt: null };
         if (branchId) where.branchId = branchId;
+        if (owing) {
+            where.jobs = {
+                some: {
+                    deletedAt: null,
+                    invoice: { is: { deletedAt: null, status: { in: [...OWING_STATUSES] }, balance: { gt: 0 } } },
+                },
+            };
+        }
 
         if (search) {
             where.OR = [
@@ -96,7 +137,13 @@ export const customerService = {
             prisma.customer.count({ where }),
         ]);
 
-        return { items, total, page, totalPages: Math.ceil(total / limit) };
+        const money = await listMoneyAndActivity(companyId, items.map((c) => c.id));
+        return {
+            items: items.map((c) => ({ ...c, ...money.get(c.id) })),
+            total,
+            page,
+            totalPages: Math.ceil(total / limit),
+        };
     },
 
     findOne: async (id: string, companyId: string) => {
@@ -131,7 +178,7 @@ export const customerService = {
             .filter((i) => i.status !== 'VOID')
             .reduce((sum, i) => sum + (Number(i.total) - Number(i.balance)), 0);
         const outstanding = invoices
-            .filter((i) => i.status !== 'VOID' && i.status !== 'PAID')
+            .filter((i) => (OWING_STATUSES as readonly string[]).includes(i.status))
             .reduce((sum, i) => sum + Number(i.balance), 0);
 
         const openJobs = await prisma.job.count({

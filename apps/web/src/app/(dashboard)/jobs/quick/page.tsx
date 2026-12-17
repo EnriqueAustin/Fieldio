@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ArrowLeft, Zap, Search } from "lucide-react";
 import Link from "next/link";
 import { toLocalInput } from "@/lib/schedule-utils";
+import { NextFreeSlots } from "@/components/jobs/next-free-slots";
 
 const DEFAULT_DURATION_MS = 60 * 60 * 1000;
 
@@ -299,11 +300,13 @@ export default function QuickJobPage() {
         }
     };
 
+    const durationMin = templates.find((t) => t.id === selectedTemplateId)?.defaultDurationMin || 60;
+
     const techName = (t: Tech) =>
         [t.firstName, t.lastName].filter(Boolean).join(" ") || t.email.split("@")[0];
 
     return (
-        <div className="space-y-6 max-w-2xl">
+        <div className="max-w-6xl space-y-6">
             <Link
                 href="/jobs"
                 className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition"
@@ -330,7 +333,8 @@ export default function QuickJobPage() {
                 </div>
             )}
 
-            {/* Customer Section */}
+            <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+            <div className="space-y-6">
             <div className="surface-card p-6 space-y-4">
                 <div className="flex items-center justify-between">
                     <h2 className="font-semibold">Customer</h2>
@@ -410,7 +414,6 @@ export default function QuickJobPage() {
                 </div>
             </div>
 
-            {/* Property Section */}
             <div className="surface-card p-6 space-y-4">
                 <h2 className="font-semibold">Property Address</h2>
 
@@ -489,7 +492,9 @@ export default function QuickJobPage() {
                 </div>
             </div>
 
-            {/* Job Section */}
+            </div>
+
+            <div className="space-y-6">
             <div className="surface-card p-6 space-y-4">
                 <h2 className="font-semibold">Job Details</h2>
                 {templates.length > 0 && (
@@ -545,6 +550,26 @@ export default function QuickJobPage() {
                             <option value="EMERGENCY">Emergency</option>
                         </select>
                     </div>
+                </div>
+            </div>
+
+            <div className="surface-card p-6 space-y-4">
+                <h2 className="font-semibold">Schedule</h2>
+                <NextFreeSlots
+                    durationMin={durationMin}
+                    techId={form.vanId ? undefined : form.techId || undefined}
+                    selectedStart={form.scheduledStart ? new Date(form.scheduledStart).toISOString() : null}
+                    onPick={(slot) =>
+                        setForm((f) => ({
+                            ...f,
+                            scheduledStart: toLocalInput(slot.start),
+                            scheduledEnd: toLocalInput(slot.end),
+                            // A van booking keeps its crew; otherwise take the free tech.
+                            techId: f.vanId ? f.techId : slot.techId ?? f.techId,
+                        }))
+                    }
+                />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="space-y-2">
                         <Label>Assign Technician</Label>
                         <select
@@ -607,6 +632,9 @@ export default function QuickJobPage() {
                         />
                     </div>
                 </div>
+            </div>
+
+            </div>
             </div>
 
             <div className="flex items-center gap-3">

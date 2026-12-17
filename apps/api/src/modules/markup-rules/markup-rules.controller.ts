@@ -23,6 +23,11 @@ export const markupRuleController = {
         res.json({ status: 'success' });
     },
 
+    applyToCategory: async (req: Request, res: Response) => {
+        const result = await markupRuleService.applyToCategory(req.params.id, req.user!.companyId);
+        res.json({ status: 'success', data: result });
+    },
+
     calculateMarkup: async (req: Request, res: Response) => {
         const { category, baseCost } = req.body;
         const result = await markupRuleService.applyMarkup(req.user!.companyId, category, baseCost);

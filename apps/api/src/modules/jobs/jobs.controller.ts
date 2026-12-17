@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { jobsService, type JobListFilters } from './jobs.service';
+import { runBulkJobAction } from './jobs-bulk';
 import { z } from 'zod';
 import { locationFixSchema } from '../tracking/location-ping';
 
@@ -123,6 +124,11 @@ export const jobsController = {
             signerName, signatureDataUrl, signatureUrl, req.user!.role
         );
         res.status(StatusCodes.CREATED).json({ status: 'success', data: { signature } });
+    },
+
+    bulk: async (req: Request, res: Response) => {
+        const result = await runBulkJobAction(req.user!.companyId, req.user!.userId, req.body);
+        res.status(StatusCodes.OK).json({ status: 'success', data: result });
     },
 
     cancel: async (req: Request, res: Response) => {

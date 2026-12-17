@@ -13,6 +13,11 @@ const updateRuleSchema = createRuleSchema.partial().extend({
     active: z.boolean().optional(),
 });
 
+export function priceFromCost(cost: number, markupType: string, markupValue: number): number {
+    const price = markupType === 'FLAT' ? cost + markupValue : cost * (1 + markupValue / 100);
+    return Math.round(price * 100) / 100;
+}
+
 export const markupRuleService = {
     getAll: async (companyId: string) => {
         return prisma.markupRule.findMany({
@@ -42,6 +47,24 @@ export const markupRuleService = {
         if (!rule) throw new AppError('Markup rule not found', StatusCodes.NOT_FOUND);
         await prisma.markupRule.delete({ where: { id } });
         return { deleted: true };
+    },
+
+    /** Sets the sell price of every active item in the rule's category that has a cost. */
+    applyToCategory: async (id: string, companyId: string) => {
+        const rule = await prisma.markupRule.findFirst({ where: { id, companyId } });
+        if (!rule) throw new AppError('Markup rule not found', StatusCodes.NOT_FOUND);
+        const items = await prisma.priceBookItem.findMany({
+            where: { companyId, active: true, category: rule.category, costPrice: { not: null } },
+            select: { id: true, costPrice: true },
+        });
+        const updates = items.map((item) =>
+            prisma.priceBookItem.update({
+                where: { id: item.id },
+                data: { unitPrice: priceFromCost(Number(item.costPrice), rule.markupType, rule.markupValue) },
+            })
+        );
+        await prisma.$transaction(updates);
+        return { updated: items.length };
     },
 
     applyMarkup: async (companyId: string, category: string, baseCost: number) => {

@@ -48,6 +48,8 @@ export interface ListOptions {
     category?: string;
     type?: string;
     includeInactive?: boolean;
+    // Only items with no cost price, which leave job profit incomplete.
+    missingCost?: boolean;
     page?: number;
     pageSize?: number;
 }
@@ -68,6 +70,7 @@ export const priceBookService = {
         if (!opts.includeInactive) where.active = true;
         if (opts.category) where.category = opts.category;
         if (opts.type && ITEM_TYPES.includes(opts.type as any)) where.type = opts.type;
+        if (opts.missingCost) where.costPrice = null;
         if (opts.search) {
             const q = opts.search.trim();
             where.OR = [
@@ -89,9 +92,14 @@ export const priceBookService = {
             }),
             prisma.priceBookItem.count({ where }),
         ]);
+        const missingCostCount =
+            role === 'TECHNICIAN'
+                ? undefined
+                : await prisma.priceBookItem.count({ where: { companyId, active: true, costPrice: null } });
 
         return {
             items: hidePricesForTech(items, role),
+            missingCostCount,
             // Named `count` (not `total`) so a row count is never mistaken for a
             // money field by the technician price-leak guards.
             count: total,

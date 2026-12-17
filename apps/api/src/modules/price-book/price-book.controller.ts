@@ -9,6 +9,7 @@ export const priceBookController = {
             category: req.query.category as string | undefined,
             type: req.query.type as string | undefined,
             includeInactive: req.query.includeInactive === 'true',
+            missingCost: req.query.missingCost === 'true' && req.user!.role !== 'TECHNICIAN',
             page: req.query.page ? Number(req.query.page) : undefined,
             pageSize: req.query.limit ? Number(req.query.limit) : undefined,
         };

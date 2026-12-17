@@ -5,7 +5,7 @@ import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
 import interactionPlugin from "@fullcalendar/interaction";
-import { addDays, format, isSameDay, startOfDay, endOfDay } from "date-fns";
+import { addDays, format, isSameDay, startOfDay, endOfDay, startOfWeek } from "date-fns";
 import { isAxiosError } from "axios";
 import Link from "next/link";
 import {
@@ -15,6 +15,7 @@ import {
     ChevronLeft,
     ChevronRight,
     LayoutList,
+    Rows3,
     Maximize2,
     Minimize2,
     MapPinned,
@@ -35,6 +36,7 @@ import { TechSuggestModal } from "../../../components/schedule/tech-suggest-moda
 import { ReassignDialog } from "../../../components/schedule/reassign-dialog";
 import { JobQuickView, type QuickViewJob } from "../../../components/schedule/job-quick-view";
 import { TechRoutePanel } from "../../../components/schedule/tech-route-panel";
+import { WeekBoard, type LeaveBlock } from "../../../components/schedule/week-board";
 import { useCompanySettings } from "../../../components/dashboard/technician/use-company-settings";
 import { toast } from "../../../components/ui/use-toast";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -118,7 +120,7 @@ type RecurringPlan = { id: string; active: boolean; isDue: boolean };
 
 type UnscheduledJob = { id: string; priority?: string };
 
-type ViewMode = "board" | "calendar";
+type ViewMode = "board" | "week" | "calendar";
 
 type CalendarOptions = ComponentProps<typeof FullCalendar>;
 type Arg<K extends keyof CalendarOptions> = NonNullable<CalendarOptions[K]> extends (arg: infer A) => unknown ? A : never;
@@ -226,6 +228,7 @@ export default function SchedulePage() {
     };
     const [view, setView] = useState<ViewMode>("board");
     const [boardDate, setBoardDate] = useState<Date>(() => startOfDay(new Date()));
+    const [weekStart, setWeekStart] = useState<Date>(() => startOfWeek(new Date(), { weekStartsOn: 1 }));
     const [selectedTechId, setSelectedTechId] = useState<string | null>(null);
     const [suggestJobId, setSuggestJobId] = useState<string | null>(null);
     const [reassignJob, setReassignJob] = useState<ScheduleEvent | null>(null);
@@ -275,6 +278,26 @@ export default function SchedulePage() {
                 .then((r) => r.data.data.items);
         },
         refetchInterval: 5 * 60_000,
+    });
+
+    const weekKey = format(weekStart, "yyyy-MM-dd");
+    const weekQuery = useQuery<ScheduleEvent[]>({
+        queryKey: ["week-events", weekKey],
+        queryFn: () =>
+            api
+                .get("/schedule/events", {
+                    params: { start: weekStart.toISOString(), end: addDays(weekStart, 7).toISOString() },
+                })
+                .then((r) => r.data.data.events),
+        enabled: view === "week",
+    });
+    const { data: weekLeave = [] } = useQuery<LeaveBlock[]>({
+        queryKey: ["time-off", "week", weekKey],
+        queryFn: () =>
+            api
+                .get("/time-off", { params: { from: weekStart.toISOString(), to: addDays(weekStart, 7).toISOString() } })
+                .then((r) => r.data.data.items),
+        enabled: view === "week",
     });
 
     const refreshCalendar = useCallback(async (start: Date, end: Date) => {
@@ -385,6 +408,7 @@ export default function SchedulePage() {
         if (!isSameDay(day, new Date())) void fetchBoardDay(day);
         void queryClient.invalidateQueries({ queryKey: ["unscheduled-jobs"] });
         void queryClient.invalidateQueries({ queryKey: ["dispatch-tech-route"] });
+        void queryClient.invalidateQueries({ queryKey: ["week-events"] });
     }, [refreshCalendar, fetchTodayEvents, fetchBoardDay, queryClient]);
 
     useEffect(() => {
@@ -877,7 +901,7 @@ export default function SchedulePage() {
                 {showUnscheduled && (
                     <div className={isFullscreen ? "h-[calc(100vh-220px)]" : "h-[480px] xl:h-[820px]"}>
                         <UnscheduledJobsPanel
-                            dragMode={view === "board" ? "native" : "fullcalendar"}
+                            dragMode={view === "calendar" ? "fullcalendar" : "native"}
                             onJobClick={(id) => router.push(`/jobs/${id}`)}
                             onSuggestTechClick={(id) => setSuggestJobId(id)}
                         />
@@ -893,7 +917,10 @@ export default function SchedulePage() {
                                 className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5"
                             >
                                 <ViewButton active={view === "board"} onClick={() => setView("board")} icon={LayoutList}>
-                                    Board
+                                    Day
+                                </ViewButton>
+                                <ViewButton active={view === "week"} onClick={() => setView("week")} icon={Rows3}>
+                                    Week
                                 </ViewButton>
                                 <ViewButton active={view === "calendar"} onClick={() => setView("calendar")} icon={CalendarDays}>
                                     Calendar
@@ -935,6 +962,38 @@ export default function SchedulePage() {
                                 </div>
                             )}
 
+                            {view === "week" && (
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <Button
+                                        variant="outline"
+                                        size="icon"
+                                        aria-label="Previous week"
+                                        onClick={() => setWeekStart((d) => addDays(d, -7))}
+                                    >
+                                        <ChevronLeft className="h-4 w-4" />
+                                    </Button>
+                                    <Button
+                                        variant="outline"
+                                        size="sm"
+                                        disabled={isSameDay(weekStart, startOfWeek(new Date(), { weekStartsOn: 1 }))}
+                                        onClick={() => setWeekStart(startOfWeek(new Date(), { weekStartsOn: 1 }))}
+                                    >
+                                        This week
+                                    </Button>
+                                    <Button
+                                        variant="outline"
+                                        size="icon"
+                                        aria-label="Next week"
+                                        onClick={() => setWeekStart((d) => addDays(d, 7))}
+                                    >
+                                        <ChevronRight className="h-4 w-4" />
+                                    </Button>
+                                    <span className="text-sm font-medium" aria-live="polite">
+                                        {format(weekStart, "d MMM")} – {format(addDays(weekStart, 6), "d MMM yyyy")}
+                                    </span>
+                                </div>
+                            )}
+
                             {view === "calendar" && selectedTech && (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
                                     Showing {displayName(selectedTech)}
@@ -952,7 +1011,29 @@ export default function SchedulePage() {
                     </CardHeader>
                     <CardContent className="p-2 md:p-3">
                         <div className={boardHeight}>
-                            {view === "board" ? (
+                            {view === "week" ? (
+                                weekQuery.isError ? (
+                                    <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
+                                        <span>Could not load this week.</span>
+                                        <Button variant="outline" size="sm" onClick={() => void weekQuery.refetch()}>
+                                            Retry
+                                        </Button>
+                                    </div>
+                                ) : (
+                                    <WeekBoard
+                                        weekStart={weekStart}
+                                        events={(weekQuery.data ?? []).map(toBoardEvent)}
+                                        lanes={lanes}
+                                        leave={weekLeave}
+                                        businessHours={businessHours}
+                                        highlightLaneId={selectedTechId}
+                                        onEventClick={(eventId) => openQuickViewById(eventId, weekQuery.data ?? [])}
+                                        onMove={onBoardMove}
+                                        onDropUnscheduled={onBoardDrop}
+                                        onSlotClick={onBoardSlotClick}
+                                    />
+                                )
+                            ) : view === "board" ? (
                                 !boardIsToday && dayError ? (
                                     <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
                                         <span>Could not load jobs for this day.</span>

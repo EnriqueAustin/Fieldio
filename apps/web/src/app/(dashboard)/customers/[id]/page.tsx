@@ -41,6 +41,7 @@ import { useCan } from "../../../../lib/permissions";
 import { useAuthStore } from "../../../../store/auth";
 import { StatusPill } from "../../../../components/dashboard/shared";
 import { PropertySiteActions } from "../../../../components/customers/property-site-actions";
+import { CustomerQuickActions } from "../../../../components/customers/customer-quick-actions";
 
 interface Asset {
     id: string;
@@ -178,6 +179,7 @@ export default function CustomerDetailPage() {
     const qc = useQueryClient();
     const canEdit = useCan("manageCustomers");
     const role = useAuthStore((s) => s.user?.role);
+    const companyName = useAuthStore((s) => s.user?.companyName);
     // Deleting a site is ADMIN / OFFICE only (matches the API guard).
     const canDeleteSite = role === "ADMIN" || role === "OFFICE";
 
@@ -450,13 +452,15 @@ export default function CustomerDetailPage() {
                         </Dialog>
                         <Link
                             href={`/jobs/quick?customerId=${customer.id}`}
-                            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800"
+                            className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800"
                         >
                             <Plus className="h-4 w-4" /> New job
                         </Link>
                     </div>
                 )}
             </div>
+
+            <CustomerQuickActions customer={customer} companyName={companyName} canQuote={canEdit} />
 
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                 <div className="surface-card p-5">

@@ -23,6 +23,8 @@ import {
 import { cn, displayName } from "../../../lib/utils";
 import { downloadCsv, csvDate, csvSlug, type CsvColumn } from "../../../lib/csv";
 import { toast } from "../../../components/ui/use-toast";
+import { JobsBulkBar } from "../../../components/jobs/jobs-bulk-bar";
+import { useAuthStore } from "../../../store/auth";
 
 interface Person {
     id: string;
@@ -253,6 +255,22 @@ export default function JobsPage() {
     });
 
     const jobs = data?.items ?? [];
+
+    const role = useAuthStore((s) => s.user?.role);
+    const canBulk = role === "ADMIN" || role === "OFFICE" || role === "DISPATCHER";
+    const [selected, setSelected] = useState<Map<string, string>>(new Map());
+    // A new tab, page or filter is a new list; a selection from the old one would act on hidden rows.
+    useEffect(() => setSelected(new Map()), [tab, page, filterParams]);
+    const toggle = (job: Job) =>
+        setSelected((prev) => {
+            const next = new Map(prev);
+            if (next.has(job.id)) next.delete(job.id);
+            else next.set(job.id, job.title);
+            return next;
+        });
+    const allOnPage = jobs.length > 0 && jobs.every((j) => selected.has(j.id));
+    const toggleAll = () =>
+        setSelected(allOnPage ? new Map() : new Map(jobs.map((j) => [j.id, j.title])));
     const total = data?.total ?? 0;
     const totalPages = Math.max(1, data?.totalPages ?? 1);
     const rangeStart = total === 0 ? 0 : (page - 1) * LIMIT + 1;
@@ -468,7 +486,18 @@ export default function JobsPage() {
                 </div>
             </div>
 
-            {/* List */}
+            {canBulk && (
+                <JobsBulkBar
+                    selected={[...selected].map(([id, title]) => ({ id, title }))}
+                    techs={techs}
+                    canInvoice={role === "ADMIN" || role === "OFFICE"}
+                    onClear={() => setSelected(new Map())}
+                    onDone={(failedIds) =>
+                        setSelected((prev) => new Map([...prev].filter(([id]) => failedIds.includes(id))))
+                    }
+                />
+            )}
+
             <div className={cn("surface-card overflow-hidden transition-opacity", isFetching && !loading && "opacity-70")}>
                 {loading ? (
                     <div className="divide-y divide-border/60">
@@ -501,6 +530,17 @@ export default function JobsPage() {
                         <table className="hidden w-full md:table">
                             <thead>
                                 <tr className="border-b border-border/60 bg-slate-50/50">
+                                    {canBulk && (
+                                        <th className="w-10 pl-5 pr-0">
+                                            <input
+                                                type="checkbox"
+                                                aria-label="Select all jobs on this page"
+                                                checked={allOnPage}
+                                                onChange={toggleAll}
+                                                className="h-4 w-4 rounded border-slate-300 accent-slate-900"
+                                            />
+                                        </th>
+                                    )}
                                     <Th>Job</Th>
                                     <Th>Customer &amp; site</Th>
                                     <Th>When</Th>
@@ -515,8 +555,22 @@ export default function JobsPage() {
                                         <tr
                                             key={job.id}
                                             onClick={() => router.push(`/jobs/${job.id}`)}
-                                            className="cursor-pointer transition hover:bg-slate-50/70"
+                                            className={cn(
+                                                "cursor-pointer transition hover:bg-slate-50/70",
+                                                selected.has(job.id) && "bg-blue-50/60 hover:bg-blue-50"
+                                            )}
                                         >
+                                            {canBulk && (
+                                                <td className="w-10 pl-5 pr-0" onClick={(e) => e.stopPropagation()}>
+                                                    <input
+                                                        type="checkbox"
+                                                        aria-label={`Select ${job.title}`}
+                                                        checked={selected.has(job.id)}
+                                                        onChange={() => toggle(job)}
+                                                        className="h-4 w-4 rounded border-slate-300 accent-slate-900"
+                                                    />
+                                                </td>
+                                            )}
                                             <td className="max-w-[320px] px-5 py-3">
                                                 <div className="flex items-center gap-2">
                                                     <Link

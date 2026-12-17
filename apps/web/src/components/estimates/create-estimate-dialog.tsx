@@ -32,6 +32,8 @@ interface Props {
     onCreated: (estimateId: string) => void;
     // When set, the dialog edits this quote's lines and validity instead of creating one.
     editQuote?: EditableQuote | null;
+    // Starts a new quote for this customer (from their record).
+    initialCustomer?: { id: string; name: string } | null;
 }
 
 interface Customer {
@@ -53,7 +55,7 @@ function formatCurrency(val: number) {
     return new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(val);
 }
 
-export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote }: Props) {
+export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote, initialCustomer }: Props) {
     const [customerId, setCustomerId] = useState("");
     const [customerName, setCustomerName] = useState("");
     const [customerSearch, setCustomerSearch] = useState("");
@@ -101,6 +103,13 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote 
             ? { taxRate: Number(billing.taxRate ?? 0), taxLabel: billing.taxLabel ?? "VAT", taxNumber: billing.taxNumber }
             : null
     );
+
+    useEffect(() => {
+        if (!open || editQuote || !initialCustomer) return;
+        setCustomerId(initialCustomer.id);
+        setCustomerName(initialCustomer.name);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open, initialCustomer?.id]);
 
     useEffect(() => {
         if (!open || !editQuote) return;

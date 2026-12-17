@@ -8,7 +8,8 @@ export const customerController = {
         const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
         const search = req.query.search as string;
         const branchId = req.query.branchId as string | undefined;
-        const result = await customerService.findAll(req.user!.companyId, page, limit, search, branchId);
+        const owing = req.query.owing === 'true';
+        const result = await customerService.findAll(req.user!.companyId, page, limit, search, branchId, owing);
         res.status(StatusCodes.OK).json({ status: 'success', data: result });
     },
 
