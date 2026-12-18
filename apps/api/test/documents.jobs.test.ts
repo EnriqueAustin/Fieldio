@@ -13,7 +13,7 @@ const h = vi.hoisted(() => ({
 vi.mock('@fieldio/database', () => ({ prisma: h.db }));
 vi.mock('../src/services/storage.service', () => ({
     isStorageConfigured: () => true,
-    storageService: { uploadBuffer: h.uploadBuffer },
+    storageService: { uploadBuffer: h.uploadBuffer, signedReadUrl: async (url: string) => url },
 }));
 
 import { deserializeUser } from '../src/middleware/auth';

@@ -12,6 +12,7 @@ import {
 } from './form-schema';
 import { COC_LIBRARY, findLibraryTemplate } from './coc-library';
 import { readAnswers, readMeta, withMeta } from './submission-meta';
+import { signPhotoUrls } from '../../services/photo-urls';
 import { generateCertificatePdf, loadCertificateSource, schemaForSubmission } from './coc-pdf.service';
 import { autoSendIfEnabled, sendCertificateToCustomer, type SendCertificateOptions } from './coc-delivery.service';
 
@@ -77,6 +78,7 @@ async function assertJobAccess(companyId: string, userId: string, userRole: stri
 }
 
 interface SubmissionRow {
+    companyId: string;
     data: unknown;
     pdfUrl?: string | null;
     template?: { schema?: unknown } | null;
@@ -103,6 +105,23 @@ function toSubmissionView<T extends SubmissionRow>(s: T, opts: { includeLink: bo
         sentTo: meta.sentTo ?? null,
         ...(opts.includeLink ? { pdfUrl: pdfUrl ?? null } : {}),
     };
+}
+
+const hasStoredUrl = (v: unknown): v is { url: string; thumbnailUrl?: string | null } =>
+    typeof v === 'object' && v !== null && typeof (v as { url?: unknown }).url === 'string';
+
+/** Photo answers keep the raw bucket URL they were saved with; the bucket is private, so sign them on the way out. */
+async function toSignedSubmissionView<T extends SubmissionRow>(s: T, opts: { includeLink: boolean }) {
+    const view = toSubmissionView(s, opts);
+    const entries = await Promise.all(
+        Object.entries(view.data).map(async ([key, value]): Promise<[string, unknown]> => [
+            key,
+            Array.isArray(value)
+                ? await Promise.all(value.map((p) => (hasStoredUrl(p) ? signPhotoUrls(p, s.companyId) : p)))
+                : value,
+        ]),
+    );
+    return { ...view, data: Object.fromEntries(entries) };
 }
 
 export const digitalFormsService = {
@@ -300,7 +319,7 @@ export const digitalFormsService = {
 
         autoSendIfEnabled(submission.id, companyId, template.schema);
 
-        return toSubmissionView(submission, { includeLink: false });
+        return toSignedSubmissionView(submission, { includeLink: false });
     },
 
     getSubmissions: async (
@@ -322,7 +341,7 @@ export const digitalFormsService = {
             orderBy: { createdAt: 'desc' },
             take: Math.min(Math.max(query.take ?? 100, 1), 200),
         });
-        return rows.map((s) => toSubmissionView(s, { includeLink: true }));
+        return Promise.all(rows.map((s) => toSignedSubmissionView(s, { includeLink: true })));
     },
 
     getSubmissionDetails: async (id: string, companyId: string) => {
@@ -338,7 +357,7 @@ export const digitalFormsService = {
             throw new AppError('Form submission not found', StatusCodes.NOT_FOUND);
         }
 
-        return toSubmissionView(submission, { includeLink: true });
+        return toSignedSubmissionView(submission, { includeLink: true });
     },
 
     /**

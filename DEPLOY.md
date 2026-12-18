@@ -42,9 +42,18 @@ What to fill in, in `.env.prod`:
 | `RESEND_API_KEY`, `EMAIL_FROM`               | Verify your sending domain in Resend first.                                                                                                                                                                                                                                                                     |
 | `TWILIO_*`                                   | Customer texts (booking received, on the way, invoices). Use a South African number that can send SMS, or a registered sender ID.                                                                                                                                                                               |
 | `WHATSAPP_*`                                 | Optional. Fill these in only after the templates in section 8 are approved. Until then leave them empty and everything goes by SMS. |
-| `S3_*`                                       | The bucket, its keys, and `S3_PUBLIC_URL`.                                                                                                                                                                                                                                                                      |
+| `S3_*`                                       | The bucket and its keys. **The bucket must be private** (see "Photo and file storage" below). `S3_PUBLIC_URL` is optional: it only sets the form of the URL stored for each file, which the API reads the object key from. Nobody downloads from it. |
 
 The API applies database migrations by itself on every start.
+
+### Photo and file storage
+
+Job photos show customers' homes, so under POPIA they must not sit on permanent public links.
+
+- Keep the bucket **private**: turn on "Block all public access" (AWS) or leave public access off (R2), and add no public-read bucket policy or ACL.
+- The API hands out signed links that expire: 1 hour for photos and files in the app and the customer portal, and 7 days for the job-summary link sent to the customer. The server reads photos the same way when it builds a CoC PDF.
+- The access key needs `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject` on the bucket.
+- If a bucket used to be public, switch public access off. Old links stop working, and the app signs fresh ones from the same stored URLs.
 
 Check it's up:
 

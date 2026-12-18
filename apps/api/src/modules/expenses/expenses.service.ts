@@ -2,6 +2,12 @@ import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
+import { signStoredUrl } from '../../services/photo-urls';
+
+const withSignedReceipt = async <T extends { companyId: string; receiptUrl: string | null }>(expense: T): Promise<T> =>
+    expense.receiptUrl
+        ? Object.assign({}, expense, { receiptUrl: await signStoredUrl(expense.receiptUrl, expense.companyId) })
+        : expense;
 
 const createExpenseSchema = z.object({
     jobId: z.string(),
@@ -17,7 +23,7 @@ export const expensesService = {
         const job = await prisma.job.findFirst({ where: { id: input.jobId, companyId } });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
-        return prisma.expense.create({
+        const expense = await prisma.expense.create({
             data: {
                 companyId,
                 jobId: input.jobId,
@@ -29,12 +35,14 @@ export const expensesService = {
                 date: new Date(input.date),
             },
         });
+        return withSignedReceipt(expense);
     },
 
     getByJob: async (jobId: string, companyId: string) => {
-        return prisma.expense.findMany({
+        const expenses = await prisma.expense.findMany({
             where: { jobId, companyId },
             orderBy: { date: 'desc' }
         });
+        return Promise.all(expenses.map(withSignedReceipt));
     }
 };

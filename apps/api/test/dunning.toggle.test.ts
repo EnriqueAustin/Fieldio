@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({
+    company: { findMany: vi.fn() },
     invoice: { findMany: vi.fn(), update: vi.fn() },
     dunningRule: { findMany: vi.fn() },
     dunningEvent: { create: vi.fn() },
@@ -30,6 +31,13 @@ const invoiceFor = (companyId: string, settings: unknown) => ({
     company: { id: companyId, name: 'Mthembu Plumbing', settings },
 });
 
+let rows: ReturnType<typeof invoiceFor>[] = [];
+const withInvoices = (r: typeof rows) => {
+    rows = r;
+    db.company.findMany.mockResolvedValue(r.map((i) => ({ id: i.companyId, settings: i.company.settings })));
+    db.invoice.findMany.mockImplementation(async ({ where }: any) => rows.filter((i) => where.companyId.in.includes(i.companyId)));
+};
+
 beforeEach(() => {
     vi.clearAllMocks();
     db.dunningRule.findMany.mockResolvedValue([
@@ -39,7 +47,7 @@ beforeEach(() => {
 
 describe('dunning sweep company toggle', () => {
     it('sends nothing for a company with the dunning module off', async () => {
-        db.invoice.findMany.mockResolvedValue([invoiceFor('c_off', { modules: { dunning: false } })]);
+        withInvoices([invoiceFor('c_off', { modules: { dunning: false } })]);
         const res = await dunningService.runSweep();
         expect(res.sent).toBe(0);
         expect(sendRaw).not.toHaveBeenCalled();
@@ -47,12 +55,20 @@ describe('dunning sweep company toggle', () => {
     });
 
     it('sends nothing for a company that never configured settings', async () => {
-        db.invoice.findMany.mockResolvedValue([invoiceFor('c_none', null)]);
+        withInvoices([invoiceFor('c_none', null)]);
         expect((await dunningService.runSweep()).sent).toBe(0);
     });
 
+    it('queries only enabled companies so disabled ones cannot starve the batch', async () => {
+        withInvoices([invoiceFor('c_off', { modules: { dunning: false } }), invoiceFor('c_on', { modules: { dunning: true } })]);
+        await dunningService.runSweep();
+        const arg = db.invoice.findMany.mock.calls[0][0];
+        expect(arg.where.companyId).toEqual({ in: ['c_on'] });
+        expect(arg.orderBy).toBeDefined();
+    });
+
     it('sends only for the companies that switched it on, with tags filled', async () => {
-        db.invoice.findMany.mockResolvedValue([
+        withInvoices([
             invoiceFor('c_off', { modules: { dunning: false } }),
             invoiceFor('c_on', { modules: { dunning: true } }),
         ]);

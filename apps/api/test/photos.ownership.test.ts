@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
         job: { findFirst: vi.fn() },
         jobPhoto: { create: vi.fn(), findMany: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn() },
         vanMember: { findFirst: vi.fn() },
+        digitalFormSubmission: { findMany: vi.fn() },
     },
     upload: vi.fn(),
     configured: { value: true },
@@ -36,7 +37,8 @@ app.use(errorHandler);
 
 const CO = 'company_1';
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64)]);
-const as = (userId: string, role: 'TECHNICIAN' | 'OFFICE' = 'TECHNICIAN') => authHeader({ role, userId, companyId: CO });
+const as = (userId: string, role: 'TECHNICIAN' | 'OFFICE' | 'CSR' | 'ACCOUNTANT' = 'TECHNICIAN') =>
+    authHeader({ role, userId, companyId: CO });
 const JOB = { id: 'job1', companyId: CO, techId: 'lead_tech', vanId: 'van1' };
 const PHOTO = {
     id: 'ph1', jobId: 'job1', companyId: CO, uploadedById: 'lead_tech', tag: null, caption: null,
@@ -53,6 +55,7 @@ beforeEach(() => {
     h.db.jobPhoto.findMany.mockResolvedValue([PHOTO]);
     h.db.jobPhoto.findFirst.mockResolvedValue(PHOTO);
     h.db.jobPhoto.delete.mockResolvedValue(PHOTO);
+    h.db.digitalFormSubmission.findMany.mockResolvedValue([]);
     h.upload.mockResolvedValue({ url: 'https://cdn/companies/company_1/jobs/job1/n.jpg', thumbnailUrl: null });
     h.db.jobPhoto.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: 'ph2', ...data }));
 });
@@ -104,6 +107,26 @@ describe('DELETE /media/photos/:photoId', () => {
 
     it('lets office staff delete any photo', async () => {
         await request(app).delete('/media/photos/ph1').set('Authorization', as('office_1', 'OFFICE')).expect(204);
+    });
+
+    it('refuses CSR and accountant roles', async () => {
+        await request(app).delete('/media/photos/ph1').set('Authorization', as('csr_1', 'CSR')).expect(403);
+        await request(app).delete('/media/photos/ph1').set('Authorization', as('acc_1', 'ACCOUNTANT')).expect(403);
+        await request(app)
+            .post('/media/photos/ph1/markup')
+            .set('Authorization', as('csr_1', 'CSR'))
+            .send({ strokes: [{ color: 'red', width: 0.01, points: [[0.1, 0.1]] }] })
+            .expect(403);
+        expect(h.db.jobPhoto.delete).not.toHaveBeenCalled();
+    });
+
+    it('keeps a photo that a submitted form or CoC cites', async () => {
+        h.db.digitalFormSubmission.findMany.mockResolvedValue([
+            { data: { notes: 'ok', board: [{ photoId: 'other' }] } },
+            { data: { board: [{ photoId: 'ph1', url: PHOTO.url }], __meta: { template: {} } } },
+        ]);
+        await request(app).delete('/media/photos/ph1').set('Authorization', as('office_1', 'OFFICE')).expect(409);
+        expect(h.db.jobPhoto.delete).not.toHaveBeenCalled();
     });
 });
 

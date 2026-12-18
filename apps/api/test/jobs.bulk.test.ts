@@ -77,8 +77,18 @@ describe('runBulkJobAction', () => {
         h.db.job.findMany.mockResolvedValue(jobs);
         h.cancel.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('db exploded'));
         const out = await runBulkJobAction('co', 'u1', { action: 'cancel', jobIds: ['j1', 'j2'], reason: 'Duplicate' });
-        expect(h.cancel).toHaveBeenCalledWith('j1', 'co', 'u1', 'Duplicate');
+        expect(h.cancel).toHaveBeenCalledWith('j1', 'co', 'u1', 'Duplicate', { notifyCustomer: true });
         expect(out.failed).toEqual([{ id: 'j2', title: 'Geyser', error: 'Something went wrong' }]);
+    });
+
+    it('passes notifyCustomer through and rejects a non-boolean', async () => {
+        h.db.job.findMany.mockResolvedValue(jobs);
+        h.cancel.mockResolvedValue({});
+        await runBulkJobAction('co', 'u1', { action: 'cancel', jobIds: ['j1'], reason: 'Duplicate', notifyCustomer: false });
+        expect(h.cancel).toHaveBeenCalledWith('j1', 'co', 'u1', 'Duplicate', { notifyCustomer: false });
+        await expect(
+            runBulkJobAction('co', 'u1', { action: 'cancel', jobIds: ['j1'], reason: 'Duplicate', notifyCustomer: 'no' })
+        ).rejects.toThrow();
     });
 
     it('rejects a bad request before touching any job', async () => {

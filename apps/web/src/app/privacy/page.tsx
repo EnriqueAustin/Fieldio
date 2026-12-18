@@ -57,8 +57,8 @@ export default function PrivacyPage() {
             <section>
                 <h2>Messages and opting out</h2>
                 <p>
-                    You can stop SMS messages at any time by replying STOP to the message. You can unsubscribe from
-                    email using the link in the message or by contacting the business that sent it. Service-critical
+                    You can stop SMS messages at any time by replying STOP to the message. To stop emails, reply to the
+                    message or contact the business that sent it. Service-critical
                     messages about a job you booked may still be sent where permitted by law.
                 </p>
             </section>

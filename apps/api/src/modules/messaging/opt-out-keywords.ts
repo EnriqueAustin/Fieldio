@@ -7,25 +7,32 @@ import {
     type OptKeyword,
 } from '../../services/notifications/opt-out';
 
-export type OptKeywordResult = { keyword: OptKeyword; confirmation: string | null };
+export type OptKeywordResult = { keyword: OptKeyword; confirmation: string | null; companyIds: string[] };
 
 /**
- * Applies an inbound STOP/START to every customer of the company with that
- * number. `confirmation` is set only when something changed, so a provider
- * retrying the webhook never sends the customer a second confirmation.
+ * Applies an inbound STOP/START to the customers with that number: in one
+ * company, or in every company when `companyId` is null because the message
+ * came in on the shared platform number all tenants send from. `confirmation`
+ * is set only when something changed, so a provider retrying the webhook never
+ * sends the customer a second confirmation.
  */
 export const applyOptKeyword = async (params: {
-    companyId: string;
+    companyId: string | null;
     phone: string;
     body: unknown;
 }): Promise<OptKeywordResult | null> => {
     const keyword = parseOptKeyword(params.body);
     if (!keyword) return null;
 
-    const changed = await setPhoneOptOut(params.companyId, params.phone, keyword === 'STOP');
-    logger.info({ companyId: params.companyId, keyword, changed }, 'Inbound messaging opt-out keyword');
-    if (changed === 0) return { keyword, confirmation: null };
+    const companyIds = await setPhoneOptOut(params.companyId, params.phone, keyword === 'STOP');
+    logger.info(
+        { companyId: params.companyId ?? 'platform', keyword, companies: companyIds.length },
+        'Inbound messaging opt-out keyword'
+    );
+    if (companyIds.length === 0) return { keyword, confirmation: null, companyIds };
 
-    const company = await prisma.company.findFirst({ where: { id: params.companyId }, select: { name: true } });
-    return { keyword, confirmation: optOutConfirmation(keyword, company?.name ?? 'us') };
+    const company = companyIds.length === 1
+        ? await prisma.company.findFirst({ where: { id: companyIds[0] }, select: { name: true } })
+        : null;
+    return { keyword, confirmation: optOutConfirmation(keyword, company?.name ?? 'us'), companyIds };
 };

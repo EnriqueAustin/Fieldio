@@ -22,12 +22,15 @@ const INBOUND_PATH = '/public/messaging/twilio/inbound';
 const COMPANY = 'company_1';
 const originalEnv = process.env.NODE_ENV;
 const originalToken = config.TWILIO_AUTH_TOKEN;
+const originalFrom = config.TWILIO_FROM_NUMBER;
+const originalWaId = config.WHATSAPP_PHONE_NUMBER_ID;
+const PLATFORM_NUMBER = '+27215559999';
 
-const inbound = (Body: string, From = '+27821112222') =>
+const inbound = (Body: string, From = '+27821112222', To = '+27215550000') =>
     request(app)
         .post(INBOUND_PATH)
         .type('form')
-        .send({ From, To: '+27215550000', Body, MessageSid: `SM${Math.random()}`, NumMedia: '0' });
+        .send({ From, To, Body, MessageSid: `SM${Math.random()}`, NumMedia: '0' });
 
 const customer = (id: string) => fakePrisma.customer.rows.find((c: any) => c.id === id);
 
@@ -52,16 +55,19 @@ beforeEach(() => {
 afterEach(() => {
     process.env.NODE_ENV = originalEnv;
     (config as any).TWILIO_AUTH_TOKEN = originalToken;
+    (config as any).TWILIO_FROM_NUMBER = originalFrom;
+    (config as any).WHATSAPP_PHONE_NUMBER_ID = originalWaId;
     vi.restoreAllMocks();
 });
 
 describe('parseOptKeyword', () => {
-    it.each(['STOP', 'stop', '  Stop  ', 'STOPALL', 'unsubscribe', 'Cancel', 'END', 'quit', 'stop.'])(
+    it.each(['STOP', 'stop', '  Stop  ', 'STOPALL', 'unsubscribe', 'stop.'])(
         'reads %j as STOP',
         (body) => expect(parseOptKeyword(body)).toBe('STOP')
     );
     it.each(['START', 'unstop', ' Start '])('reads %j as START', (body) => expect(parseOptKeyword(body)).toBe('START'));
-    it.each(['please cancel my booking', 'stop by at 3', '', 'STOP STOP', null, undefined])(
+    // "Cancel" answers a reminder ("reply to confirm or reschedule"); it must not opt out.
+    it.each(['Cancel', 'END', 'quit', 'please cancel my booking', 'stop by at 3', '', 'STOP STOP', null, undefined])(
         'ignores %j',
         (body) => expect(parseOptKeyword(body)).toBeNull()
     );
@@ -102,6 +108,12 @@ describe('Twilio inbound STOP / START', () => {
         expect(customer('cust_1').messagingOptOutAt).toBeNull();
     });
 
+    it('matches a number stored in pairs ("082 333 44 44")', async () => {
+        fakePrisma.customer.rows.find((c: any) => c.id === 'cust_2').phone = '082 333 44 44';
+        await inbound('STOP', '+27823334444');
+        expect(customer('cust_2').messagingOptOutAt).toBeInstanceOf(Date);
+    });
+
     it('does nothing for a number with no customer', async () => {
         const res = await inbound('STOP', '+27829998888');
         expect(res.status).toBe(200);
@@ -109,10 +121,58 @@ describe('Twilio inbound STOP / START', () => {
     });
 });
 
+describe('STOP on the shared platform number', () => {
+    beforeEach(() => {
+        (config as any).TWILIO_FROM_NUMBER = PLATFORM_NUMBER;
+    });
+
+    it('opts the number out at every company that has it, and confirms once', async () => {
+        const res = await inbound('STOP', '+27821112222', PLATFORM_NUMBER);
+
+        expect(res.status).toBe(200);
+        expect(res.text.match(/<Message>/g)).toHaveLength(1);
+        expect(res.text).toMatch(/messages from us/);
+        expect(customer('cust_1').messagingOptOutAt).toBeInstanceOf(Date);
+        expect(customer('cust_other').messagingOptOutAt).toBeInstanceOf(Date);
+        expect(customer('cust_2').messagingOptOutAt).toBeNull();
+        // Unroutable with two companies: the opt-out lands, the message itself is not filed.
+        expect(fakePrisma.smsMessage.rows).toHaveLength(0);
+    });
+
+    it('ignores a tenant who typed the platform number into their settings', async () => {
+        fakePrisma.company.rows.find((c: any) => c.id === 'company_2').settings = {
+            integrations: { whatsapp: { businessNumber: '021 555 9999' } },
+        };
+        const res = await inbound('Is the plumber coming?', '+27823334444', PLATFORM_NUMBER);
+        expect(res.status).toBe(200);
+        expect(fakePrisma.smsMessage.rows).toHaveLength(0);
+
+        await inbound('STOP', '+27821112222', PLATFORM_NUMBER);
+        expect(customer('cust_1').messagingOptOutAt).toBeInstanceOf(Date);
+        expect(customer('cust_other').messagingOptOutAt).toBeInstanceOf(Date);
+    });
+
+    it('applies across companies for WhatsApp sent to the platform phone number id', async () => {
+        (config as any).WHATSAPP_PHONE_NUMBER_ID = 'platform-wa-id';
+        fakePrisma.company.rows.find((c: any) => c.id === 'company_2').settings = {
+            integrations: { whatsapp: { businessNumber: '27215550001' } },
+        };
+        const confirm = vi.spyOn(whatsappService, 'sendOptOutConfirmation');
+        await handleInboundOptKeyword(
+            { from: '27821112222', type: 'text', text: { body: 'stop' } },
+            { display: '27215550001', phoneNumberId: 'platform-wa-id' }
+        );
+
+        expect(customer('cust_1').messagingOptOutAt).toBeInstanceOf(Date);
+        expect(customer('cust_other').messagingOptOutAt).toBeInstanceOf(Date);
+        expect(confirm).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe('Meta WhatsApp inbound STOP', () => {
     it('opts the customer out and replies on WhatsApp, bypassing the block it just set', async () => {
         const confirm = vi.spyOn(whatsappService, 'sendOptOutConfirmation');
-        await handleInboundOptKeyword({ from: '27821112222', type: 'text', text: { body: 'STOP' } }, '27215550000');
+        await handleInboundOptKeyword({ from: '27821112222', type: 'text', text: { body: 'STOP' } }, { display: '27215550000' });
 
         expect(customer('cust_1').messagingOptOutAt).toBeInstanceOf(Date);
         expect(confirm).toHaveBeenCalledTimes(1);
@@ -123,8 +183,8 @@ describe('Meta WhatsApp inbound STOP', () => {
 
     it('ignores non-keyword and non-text messages', async () => {
         const confirm = vi.spyOn(whatsappService, 'sendOptOutConfirmation');
-        await handleInboundOptKeyword({ from: '27821112222', type: 'text', text: { body: 'Hi there' } }, '27215550000');
-        await handleInboundOptKeyword({ from: '27821112222', type: 'image' }, '27215550000');
+        await handleInboundOptKeyword({ from: '27821112222', type: 'text', text: { body: 'Hi there' } }, { display: '27215550000' });
+        await handleInboundOptKeyword({ from: '27821112222', type: 'image' }, { display: '27215550000' });
 
         expect(customer('cust_1').messagingOptOutAt).toBeNull();
         expect(confirm).not.toHaveBeenCalled();

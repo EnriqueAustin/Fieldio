@@ -3,6 +3,7 @@ import { prisma } from '@fieldio/database';
 import { StatusCodes } from 'http-status-codes';
 import { AppError } from '../../middleware/error';
 import { logger } from '../../utils/logger';
+import { signPhotoList } from '../../services/photo-urls';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { drawLogo, logoBuffer } from '../../utils/pdf-logo';
 import { formatDateInTimeZone, formatDateTimeInTimeZone, resolveTimeZone } from '../../utils/timezone';
@@ -261,7 +262,8 @@ export async function loadCertificateImages(
                   select: { id: true, url: true, thumbnailUrl: true },
               })
             : [];
-    const photoUrl = new Map(rows.map((r) => [r.id, r.thumbnailUrl || r.url]));
+    const signedRows = await signPhotoList(rows, submission.companyId);
+    const photoUrl = new Map(signedRows.map((r) => [r.id, r.thumbnailUrl || r.url]));
 
     schema.fields.forEach((field, index) => {
         const key = fieldKey(field, index);

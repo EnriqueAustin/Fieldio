@@ -18,12 +18,21 @@ export const socket = io(SOCKET_URL, {
 // Reconnect with the new token when it rotates; drop the socket on logout.
 if (typeof window !== "undefined") {
     let lastToken = useAuthStore.getState().accessToken;
+    // The server closes sockets on deactivation or role change; socket.io never
+    // auto-reconnects those, so the next token (e.g. new role) reconnects here.
+    let droppedByServer = false;
+    socket.on("disconnect", (reason) => {
+        droppedByServer = reason === "io server disconnect";
+    });
+    socket.on("connect", () => {
+        droppedByServer = false;
+    });
     useAuthStore.subscribe((state) => {
         if (state.accessToken === lastToken) return;
         lastToken = state.accessToken;
         if (!state.accessToken) {
             socket.disconnect();
-        } else if (socket.connected || socket.active) {
+        } else if (socket.connected || socket.active || droppedByServer) {
             socket.disconnect().connect();
         }
     });

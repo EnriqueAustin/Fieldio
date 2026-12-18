@@ -89,6 +89,19 @@ const eftReference = (
  * settings hold gateway secrets (PayFast merchant key / passphrase) and
  * internal config, so they must never be returned wholesale.
  */
+/** A public invoice link dies with the invoice or its customer (POPIA): same 404 as an unknown token. */
+const isLivePublicInvoice = (
+    invoice: { deletedAt: Date | null; job?: { customer?: { deletedAt: Date | null } | null } | null } | null,
+): boolean => Boolean(invoice && !invoice.deletedAt && !invoice.job?.customer?.deletedAt);
+
+export async function assertPublicInvoiceLink(token: string) {
+    const invoice = await prisma.invoice.findUnique({
+        where: { publicToken: token },
+        select: { deletedAt: true, job: { select: { customer: { select: { deletedAt: true } } } } },
+    });
+    if (!isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+}
+
 const toPublicInvoice = (invoice: any) => {
     const settings = normalizeCompanySettings(invoice.company?.settings);
     const methods = settings.billing.paymentMethods;
@@ -191,14 +204,14 @@ export const paymentsService = {
                 job: {
                     select: {
                         title: true,
-                        customer: { select: { name: true } },
+                        customer: { select: { name: true, deletedAt: true } },
                         property: true,
                     },
                 },
                 payments: { orderBy: { createdAt: 'desc' } },
             },
         });
-        if (!invoice || invoice.deletedAt) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+        if (!invoice || !isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
         return toPublicInvoice(invoice);
     },
 
@@ -217,7 +230,7 @@ export const paymentsService = {
             where: { publicToken: token },
             include: { job: { include: { customer: true } }, company: true },
         });
-        if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+        if (!invoice || !isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
         if (invoice.status === 'PAID') {
             throw new AppError('Invoice already paid', StatusCodes.BAD_REQUEST);
         }
@@ -249,7 +262,7 @@ export const paymentsService = {
             where: { publicToken: token },
             include: { job: { include: { customer: true } }, company: true },
         });
-        if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+        if (!invoice || !isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
         if (invoice.status === 'PAID') {
             throw new AppError('Invoice already paid', StatusCodes.BAD_REQUEST);
         }

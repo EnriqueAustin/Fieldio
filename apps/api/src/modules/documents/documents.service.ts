@@ -2,6 +2,7 @@ import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { isStorageConfigured, storageService } from '../../services/storage.service';
+import { signPhotoList, signPhotoUrls } from '../../services/photo-urls';
 import { isAssignedToJob } from '../tracking/job-location';
 
 /** Job files are limited to PDFs and photos, identified by their bytes rather than the client's claim. */
@@ -30,11 +31,13 @@ const JOB_DOC_SELECT = {
 type EntityType = 'CUSTOMER' | 'PROPERTY' | 'JOB' | 'ASSET' | 'ESTIMATE' | 'INVOICE';
 
 export const documentsService = {
-    list: (companyId: string, entityType: EntityType, entityId: string) =>
-        prisma.documentFile.findMany({
+    list: async (companyId: string, entityType: EntityType, entityId: string) => {
+        const docs = await prisma.documentFile.findMany({
             where: { companyId, entityType, entityId },
             orderBy: { createdAt: 'desc' },
-        }),
+        });
+        return signPhotoList(docs, companyId);
+    },
 
     create: async (
         companyId: string,
@@ -89,11 +92,12 @@ export const documentsService = {
         if (isTech && !(await isAssignedToJob(job, user.userId))) {
             throw new AppError('You are not assigned to this job', StatusCodes.FORBIDDEN);
         }
-        return prisma.documentFile.findMany({
+        const docs = await prisma.documentFile.findMany({
             where: { companyId, entityType: 'JOB', entityId: jobId, ...(isTech ? { visibleToTech: true } : {}) },
             select: JOB_DOC_SELECT,
             orderBy: { createdAt: 'desc' },
         });
+        return signPhotoList(docs, companyId);
     },
 
     uploadJobFile: async (
@@ -121,7 +125,7 @@ export const documentsService = {
             buffer: file.buffer,
             contentType,
         });
-        return prisma.documentFile.create({
+        const doc = await prisma.documentFile.create({
             data: {
                 companyId,
                 uploadedById: userId,
@@ -137,12 +141,14 @@ export const documentsService = {
             },
             select: JOB_DOC_SELECT,
         });
+        return signPhotoUrls(doc, companyId);
     },
 
     setVisibleToTech: async (companyId: string, id: string, visibleToTech: boolean) => {
         const { count } = await prisma.documentFile.updateMany({ where: { id, companyId }, data: { visibleToTech } });
         if (!count) throw new AppError('Document not found', StatusCodes.NOT_FOUND);
-        return prisma.documentFile.findFirst({ where: { id, companyId }, select: JOB_DOC_SELECT });
+        const doc = await prisma.documentFile.findFirst({ where: { id, companyId }, select: JOB_DOC_SELECT });
+        return doc && signPhotoUrls(doc, companyId);
     },
 
     delete: async (id: string, companyId: string) => {

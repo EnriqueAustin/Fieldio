@@ -17,7 +17,7 @@ import { previousAssignees } from '../../utils/reassignment';
 // scheduling.service imports jobsService too; the cycle is safe because neither
 // side touches the other at module load, only inside function calls.
 import { assertNoScheduleConflict } from '../scheduling/scheduling.service';
-import { signPhotoList } from '../../services/photo-urls';
+import { signPhotoList, signStoredUrl } from '../../services/photo-urls';
 
 const createJobSchema = z.object({
     projectId: z.string().uuid().optional().nullable(),
@@ -999,6 +999,9 @@ export const jobsService = {
         }
 
         job.photos = await signPhotoList(job.photos, companyId);
+        job.expenses = await Promise.all(
+            job.expenses.map(async (e) => ({ ...e, receiptUrl: e.receiptUrl ? await signStoredUrl(e.receiptUrl, companyId) : e.receiptUrl })),
+        );
         const notes = await getJobNotes(companyId, [job.id]);
 
         // Costing is office-only; techs never get it (stripped below), so skip the

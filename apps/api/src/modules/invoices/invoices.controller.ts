@@ -4,6 +4,7 @@ import { getAgedDebtors } from './aging';
 import { z } from 'zod';
 import { invoiceService } from './invoices.service';
 import { invoicePdfService } from './invoice-pdf.service';
+import { assertPublicInvoiceLink } from '../payments/payments.service';
 
 // Masks a contact so a technician sees who the pay link went to without exposing
 // the full email/phone. e.g. "jane@acme.co" -> "j***@acme.co", "+27821234567" -> "•••4567".
@@ -115,6 +116,7 @@ export const invoiceController = {
 
     // Public tax invoice PDF via the pay-link token (no auth).
     publicPdf: async (req: Request, res: Response) => {
+        await assertPublicInvoiceLink(req.params.token);
         const { buffer, invoiceNumber } = await invoicePdfService.renderByToken(req.params.token);
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="${invoiceNumber}.pdf"`);

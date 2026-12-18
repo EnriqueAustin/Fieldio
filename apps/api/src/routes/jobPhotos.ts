@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { jobPhotosController } from '../modules/jobs/photos.controller';
-import { requireUser } from '../middleware/auth';
+import { requireUser, restrictTo } from '../middleware/auth';
 import { idempotency } from '../middleware/idempotency';
 import { catchAsync } from '../utils/catchAsync';
 
@@ -23,5 +23,7 @@ jobPhotosRouter.post(
     catchAsync(jobPhotosController.upload)
 );
 jobPhotosRouter.patch('/photos/:photoId', catchAsync(jobPhotosController.setTag));
-jobPhotosRouter.post('/photos/:photoId/markup', catchAsync(jobPhotosController.markup));
-jobPhotosRouter.delete('/photos/:photoId', catchAsync(jobPhotosController.remove));
+// Technicians are further limited to their own jobs (and own photos for delete) in the controller.
+const photoEditors = restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'TECHNICIAN');
+jobPhotosRouter.post('/photos/:photoId/markup', photoEditors, catchAsync(jobPhotosController.markup));
+jobPhotosRouter.delete('/photos/:photoId', photoEditors, catchAsync(jobPhotosController.remove));

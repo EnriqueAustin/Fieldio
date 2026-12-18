@@ -13,6 +13,7 @@ import { z } from 'zod';
 import { emailService } from '../../services/notifications/email.service';
 import { pushService } from '../push/push.service';
 import { invalidateSessionUser } from '../../middleware/auth';
+import { socketService } from '../../services/socket.service';
 import { config } from '../../config/env';
 
 const BCRYPT_ROUNDS = 12;
@@ -117,8 +118,9 @@ export const authService = {
     },
 
     /**
-     * Ends every session and voids any outstanding reset/invite link. Used when
-     * an admin deactivates someone; push devices are removed by the caller.
+     * Ends every session, closes live sockets and voids any outstanding
+     * reset/invite link. Used when an admin deactivates someone; push devices
+     * are removed by the caller.
      */
     revokeUserAccess: async (userId: string) => {
         const now = new Date();
@@ -131,6 +133,7 @@ export const authService = {
             data: { usedAt: now },
         });
         invalidateSessionUser(userId);
+        socketService.disconnectUser(userId);
     },
 
     validateStoredRefreshToken: async (rawToken: string): Promise<boolean> => {

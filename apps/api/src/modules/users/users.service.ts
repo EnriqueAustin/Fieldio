@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { pushService } from '../push/push.service';
 import { authService } from '../auth/auth.service';
 import { invalidateSessionUser } from '../../middleware/auth';
+import { socketService } from '../../services/socket.service';
 
 const createUserSchema = z.object({
     email: z.string().email(),
@@ -144,6 +145,8 @@ export const userService = {
             await pushService.removeAllForUser(userId, companyId);
         }
         invalidateSessionUser(userId);
+        // Socket rooms are keyed by role, so a role change needs a fresh handshake.
+        if (input.role !== undefined && input.role !== user.role) socketService.disconnectUser(userId);
         return updated;
     },
 

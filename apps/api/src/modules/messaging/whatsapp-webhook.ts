@@ -95,13 +95,16 @@ export const whatsappWebhookReceive = async (req: Request, res: Response) => {
     }
   }
 
-  const inbound: Array<{ message: InboundMessage; to?: string }> = (
+  const inbound: Array<{ message: InboundMessage; to: BusinessNumber }> = (
     body?.entry ?? []
   ).flatMap((e: any) =>
     (e?.changes ?? []).flatMap((c: any) =>
       (c?.value?.messages ?? []).map((message: InboundMessage) => ({
         message,
-        to: c?.value?.metadata?.display_phone_number,
+        to: {
+          display: c?.value?.metadata?.display_phone_number,
+          phoneNumberId: c?.value?.metadata?.phone_number_id,
+        },
       })),
     ),
   );
@@ -117,15 +120,26 @@ export const whatsappWebhookReceive = async (req: Request, res: Response) => {
   }
 };
 
-/** STOP/START sent to the business number on WhatsApp. Other inbound text is not handled here. */
+type BusinessNumber = { display?: string; phoneNumberId?: string };
+
+/**
+ * STOP/START sent to a business number on WhatsApp. Other inbound text is not
+ * handled here. Every tenant sends from the platform's WHATSAPP_PHONE_NUMBER_ID,
+ * so a STOP to it applies across companies and ignores tenant-entered numbers.
+ */
 export async function handleInboundOptKeyword(
   message: InboundMessage,
-  businessNumber: string | undefined,
+  businessNumber: BusinessNumber,
 ) {
   const text = message.type === "text" ? message.text?.body : undefined;
   if (!message.from || !parseOptKeyword(text)) return;
-  const companyId = await resolveCompanyForInboundNumber(businessNumber);
-  if (!companyId) {
+  const platform =
+    !!config.WHATSAPP_PHONE_NUMBER_ID &&
+    businessNumber.phoneNumberId === config.WHATSAPP_PHONE_NUMBER_ID;
+  const companyId = platform
+    ? null
+    : await resolveCompanyForInboundNumber(businessNumber.display);
+  if (!platform && !companyId) {
     logger.warn("WhatsApp opt-out dropped: no company owns the business number");
     return;
   }
@@ -134,7 +148,7 @@ export async function handleInboundOptKeyword(
     await whatsappService.sendOptOutConfirmation(
       message.from,
       result.confirmation,
-      companyId,
+      result.companyIds[0],
     );
   }
 }

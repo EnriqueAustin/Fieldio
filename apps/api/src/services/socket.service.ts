@@ -83,8 +83,9 @@ class SocketService {
         });
 
         // Every connection must carry a valid access token (handshake `auth.token`
-        // or a Bearer header); rooms are derived from it, never from the client.
-        this.io.use((socket, next) => {
+        // or a Bearer header) for a user who is still active with the same role and
+        // company; rooms are derived from it, never from the client.
+        this.io.use(async (socket, next) => {
             const header = socket.handshake.headers.authorization;
             const token =
                 (typeof socket.handshake.auth?.token === 'string' && socket.handshake.auth.token) ||
@@ -93,6 +94,23 @@ class SocketService {
             if (!token) return next(new Error('Authentication error'));
             const decoded = verifyAccessToken(token);
             if (!decoded?.userId || !decoded.companyId || !decoded.role) {
+                return next(new Error('Authentication error'));
+            }
+            try {
+                const current = await prisma.user.findUnique({
+                    where: { id: decoded.userId },
+                    select: { status: true, role: true, companyId: true },
+                });
+                if (
+                    !current ||
+                    current.status !== 'ACTIVE' ||
+                    current.role !== decoded.role ||
+                    current.companyId !== decoded.companyId
+                ) {
+                    return next(new Error('Authentication error'));
+                }
+            } catch (err) {
+                logger.error({ err, userId: decoded.userId }, 'Socket auth lookup failed');
                 return next(new Error('Authentication error'));
             }
             socket.data.user = decoded;
@@ -125,6 +143,12 @@ class SocketService {
     public emitToRoles(companyId: string, roles: readonly string[], event: string, data: unknown) {
         if (!this.io || roles.length === 0) return;
         this.io.to(roles.map((r) => roleRoom(companyId, r))).emit(event, data);
+    }
+
+    /** Closes every live socket of this user, e.g. after deactivation or a role change. */
+    public disconnectUser(userId: string) {
+        if (!this.io) return;
+        this.io.in(userRoom(userId)).disconnectSockets(true);
     }
 
     public emitToUser(userId: string, event: string, data: unknown) {

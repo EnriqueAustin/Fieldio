@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { companyService, companyViewForRole } from './company.service';
 import { storageService, isStorageConfigured } from '../../services/storage.service';
+import { signStoredUrl } from '../../services/photo-urls';
 import { AppError } from '../../middleware/error';
 
 export const companyController = {
@@ -42,6 +43,8 @@ export const companyController = {
             entityId,
             dataUrl,
         });
-        res.status(StatusCodes.OK).json({ status: 'success', data: result });
+        // `url` is a short-lived link for display; store `key` (or this URL, whose path holds the key), never rely on it lasting.
+        const url = await signStoredUrl(result.url, req.user!.companyId);
+        res.status(StatusCodes.OK).json({ status: 'success', data: { ...result, url } });
     },
 };

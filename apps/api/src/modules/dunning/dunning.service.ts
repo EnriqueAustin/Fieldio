@@ -57,8 +57,15 @@ export const dunningService = {
      */
     runSweep: async () => {
         const now = new Date();
+        const companies = await prisma.company.findMany({ select: { id: true, settings: true } });
+        const enabledIds = companies
+            .filter((c) => normalizeCompanySettings(c.settings).modules.dunning)
+            .map((c) => c.id);
+        if (enabledIds.length === 0) return { sent: 0, scanned: 0 };
+
         const invoices = await prisma.invoice.findMany({
             where: {
+                companyId: { in: enabledIds },
                 deletedAt: null,
                 status: { in: ['SENT', 'OVERDUE', 'PARTIAL'] },
                 balance: { gt: 0 },
@@ -70,20 +77,14 @@ export const dunningService = {
                         customer: { select: { name: true, email: true, phone: true } },
                     },
                 },
-                company: { select: { id: true, name: true, settings: true } },
+                company: { select: { id: true, name: true } },
             },
+            orderBy: [{ dunningLastSentAt: { sort: 'asc', nulls: 'first' } }, { dueDate: 'asc' }],
             take: 500,
         });
 
         let sent = 0;
-        const enabledByCompany = new Map<string, boolean>();
         for (const inv of invoices) {
-            let enabled = enabledByCompany.get(inv.companyId);
-            if (enabled === undefined) {
-                enabled = normalizeCompanySettings(inv.company.settings).modules.dunning;
-                enabledByCompany.set(inv.companyId, enabled);
-            }
-            if (!enabled) continue;
             const daysOverdue = Math.floor((now.getTime() - new Date(inv.dueDate!).getTime()) / 86_400_000);
             const rules = await prisma.dunningRule.findMany({
                 where: {

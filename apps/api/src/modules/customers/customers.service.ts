@@ -1,4 +1,5 @@
 import { prisma } from "@fieldio/database";
+import { signPhotoList } from "../../services/photo-urls";
 import { AppError } from "../../middleware/error";
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
@@ -139,6 +140,11 @@ export async function listMoneyAndActivity(
   }
   return out;
 }
+
+const pickLines = (items: unknown) =>
+  Array.isArray(items)
+    ? items.map((i: any) => ({ name: i?.name, description: i?.description, quantity: i?.quantity, unitPrice: i?.unitPrice, total: i?.total }))
+    : [];
 
 export const customerService = {
   findAll: async (
@@ -444,51 +450,66 @@ export const customerService = {
     if (!customer)
       throw new AppError("Customer not found", StatusCodes.NOT_FOUND);
 
-    const [
-      properties,
-      jobs,
-      estimates,
-      invoices,
-      notes,
-      smsThreads,
-      formSubmissions,
-    ] = await Promise.all([
-      prisma.property.findMany({ where: { customerId: id, companyId } }),
-      prisma.job.findMany({
-        where: { customerId: id, companyId },
-        include: { lineItems: true, photos: true, timeline: true },
-      }),
-      prisma.estimate.findMany({ where: { customerId: id, companyId } }),
-      prisma.invoice.findMany({
-        where: { companyId, job: { customerId: id } },
-        include: { payments: true },
-      }),
-      prisma.customerNote.findMany({ where: { customerId: id, companyId } }),
-      prisma.smsThread.findMany({
-        where: { customerId: id, companyId },
-        include: { messages: true },
-      }),
-      prisma.digitalFormSubmission.findMany({
-        where: { customerId: id, companyId },
-      }),
-    ]);
+    const [properties, jobs, estimates, invoices, smsThreads, formSubmissions] =
+      await Promise.all([
+        prisma.property.findMany({
+          where: { customerId: id, companyId },
+          select: { addressLine1: true, addressLine2: true, city: true, state: true, zip: true },
+        }),
+        prisma.job.findMany({
+          where: { customerId: id, companyId },
+          select: {
+            id: true, title: true, description: true, status: true,
+            scheduledStart: true, scheduledEnd: true, actualStart: true, actualEnd: true, createdAt: true,
+            lineItems: { select: { name: true, description: true, quantity: true, unitPrice: true, total: true } },
+            photos: { select: { id: true, url: true, thumbnailUrl: true, caption: true, createdAt: true } },
+          },
+        }),
+        prisma.estimate.findMany({
+          where: { customerId: id, companyId },
+          select: { id: true, status: true, items: true, subtotal: true, tax: true, total: true, validUntil: true, sentAt: true, approvedAt: true, createdAt: true },
+        }),
+        prisma.invoice.findMany({
+          where: { companyId, job: { customerId: id } },
+          select: {
+            id: true, invoiceNumber: true, status: true, items: true, subtotal: true, tax: true, total: true,
+            balance: true, dueDate: true, paidAt: true, createdAt: true,
+            payments: { select: { id: true, amount: true, method: true, status: true, createdAt: true } },
+          },
+        }),
+        prisma.smsThread.findMany({
+          where: { customerId: id, companyId },
+          select: { phone: true, channel: true, messages: { select: { direction: true, body: true, createdAt: true } } },
+        }),
+        prisma.digitalFormSubmission.findMany({
+          where: { customerId: id, companyId },
+          select: { id: true, templateId: true, jobId: true, data: true, createdAt: true },
+        }),
+      ]);
 
-    const photoUrls = jobs.flatMap((j) =>
-      j.photos.map((p) => p.url).filter(Boolean),
+    const signedJobs = await Promise.all(
+      jobs.map(async (j) => ({ ...j, photos: await signPhotoList(j.photos, companyId) })),
     );
 
     return {
       exportedAt: new Date().toISOString(),
-      customer,
+      customer: {
+        id: customer.id,
+        name: customer.name,
+        email: customer.email,
+        phone: customer.phone,
+        vatNumber: customer.vatNumber,
+        billingAddress: customer.billingAddress,
+        status: customer.status,
+        createdAt: customer.createdAt,
+      },
       properties,
-      jobs,
-      estimates,
-      invoices,
-      payments: invoices.flatMap((inv) => inv.payments),
-      notes,
+      jobs: signedJobs,
+      estimates: estimates.map((e) => ({ ...e, items: pickLines(e.items) })),
+      invoices: invoices.map((i) => ({ ...i, items: pickLines(i.items) })),
       messages: smsThreads,
       formSubmissions,
-      photoUrls,
+      photoUrls: signedJobs.flatMap((j) => j.photos.map((p) => p.url).filter(Boolean)),
     };
   },
 };

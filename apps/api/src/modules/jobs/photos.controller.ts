@@ -8,6 +8,7 @@ import { signPhotoList, signPhotoUrls } from '../../services/photo-urls';
 import { socketService } from '../../services/socket.service';
 import { isAssignedToJob } from '../tracking/job-location';
 import { markupSchema, photoTagSchema, renderMarkup } from './photo-markup';
+import { readAnswers } from '../digital-forms/submission-meta';
 
 const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
 const MAX_PHOTO_SIZE = 15 * 1024 * 1024; // 15 MB
@@ -44,6 +45,21 @@ async function findPhotoWithJob(req: Request) {
     if (!job) throw new AppError('Photo not found', StatusCodes.NOT_FOUND);
     await assertCanWorkOnJob(req, job);
     return { photo, job };
+}
+
+/** A photo cited in a filed form or CoC is part of that record, so it must stay. */
+async function isCitedByForm(photo: { id: string; jobId: string; companyId: string }) {
+    const submissions = await prisma.digitalFormSubmission.findMany({
+        where: { jobId: photo.jobId, companyId: photo.companyId },
+        select: { data: true },
+    });
+    return submissions.some((s) =>
+        Object.values(readAnswers(s.data)).some(
+            (answer) =>
+                Array.isArray(answer) &&
+                answer.some((p) => typeof p === 'object' && p !== null && (p as { photoId?: unknown }).photoId === photo.id),
+        ),
+    );
 }
 
 export const jobPhotosController = {
@@ -160,6 +176,9 @@ export const jobPhotosController = {
         const { photo } = await findPhotoWithJob(req);
         if (req.user!.role === 'TECHNICIAN' && photo.uploadedById !== req.user!.userId) {
             throw new AppError('You can only delete photos you took', StatusCodes.FORBIDDEN);
+        }
+        if (await isCitedByForm(photo)) {
+            throw new AppError('This photo is part of a submitted form or certificate and cannot be deleted', StatusCodes.CONFLICT);
         }
         await prisma.jobPhoto.delete({ where: { id: photo.id } });
         res.status(StatusCodes.NO_CONTENT).send();

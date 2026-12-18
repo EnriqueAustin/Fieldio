@@ -28,6 +28,7 @@ export const bulkJobsSchema = z.discriminatedUnion("action", [
     action: z.literal("cancel"),
     jobIds,
     reason: z.string().trim().min(3).max(500),
+    notifyCustomer: z.boolean().optional().default(true),
   }),
 ]);
 export type BulkJobsInput = z.infer<typeof bulkJobsSchema>;
@@ -110,7 +111,9 @@ export async function runBulkJobAction(
       } else if (input.action === "complete") {
         await jobsService.completeByOffice(id, companyId, userId);
       } else {
-        await jobsService.cancel(id, companyId, userId, input.reason);
+        await jobsService.cancel(id, companyId, userId, input.reason, {
+          notifyCustomer: input.notifyCustomer,
+        });
       }
       result.done.push(id);
     } catch (err) {

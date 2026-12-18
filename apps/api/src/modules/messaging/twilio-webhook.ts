@@ -60,6 +60,16 @@ const digits = (p: unknown) => (typeof p === 'string' ? p.replace(/^whatsapp:/, 
 // Compare on the last 9 digits so +27 82 … and 082 … match.
 const sameNumber = (a: string, b: string) => a.length >= 9 && b.length >= 9 && a.slice(-9) === b.slice(-9);
 
+/**
+ * The platform's own Twilio number, which every tenant's outbound SMS comes from.
+ * A tenant can type it into their settings, so a claim on it never routes to them.
+ */
+export const isPlatformSmsNumber = (to: unknown) => {
+    const platform = digits(config.TWILIO_FROM_NUMBER);
+    const target = digits(to);
+    return !!platform && sameNumber(platform, target);
+};
+
 /** Every number a company has registered for inbound messages/calls. */
 const companyNumbers = (settings: any): string[] => {
     const s = settings ?? {};
@@ -82,7 +92,7 @@ export const resolveCompanyForInboundNumber = async (to: unknown): Promise<strin
         select: { id: true, settings: true },
     });
 
-    if (target) {
+    if (target && !isPlatformSmsNumber(target)) {
         const owners = companies.filter((c) => companyNumbers(c.settings).some((n) => sameNumber(n, target)));
         if (owners.length === 1) return owners[0].id;
         if (owners.length > 1) {

@@ -16,6 +16,10 @@ import {
     type JobCertificateSummary,
 } from '../digital-forms/coc-delivery.service';
 
+// The bucket is private, so the customer gets a signed link. SigV4 caps
+// signed URLs at 7 days; after that the office resends the summary.
+const SUMMARY_LINK_TTL_SECONDS = 7 * 24 * 60 * 60;
+
 const fmtCurrency = (n: number, currency: string) =>
     new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'narrowSymbol' })
         .format(Number(n));
@@ -227,6 +231,8 @@ export const jobSummaryService = {
             logger.info({ jobId, bytes: buffer.length }, 'Storage not configured — PDF generated but not uploaded');
         }
 
+        const customerLink = pdfUrl ? await storageService.signedReadUrl(pdfUrl, companyId, SUMMARY_LINK_TTL_SECONDS) : null;
+
         await prisma.job.update({
             where: { id: jobId },
             data: {
@@ -237,8 +243,8 @@ export const jobSummaryService = {
 
         if (opts.email && job.customer.email) {
             try {
-                const body = pdfUrl
-                    ? `Hi ${job.customer.name},\n\nThanks for choosing ${company.name}. Your service summary is ready:\n${pdfUrl}\n\nIf anything looks off, please reply to this email.`
+                const body = customerLink
+                    ? `Hi ${job.customer.name},\n\nThanks for choosing ${company.name}. Your service summary is ready:\n${customerLink}\n\nIf anything looks off, please reply to this email.`
                     : `Hi ${job.customer.name},\n\nThanks for choosing ${company.name}. Your service summary has been generated and is available in your customer portal.\n\nIf anything looks off, please reply to this email.`;
                 // Attach the certificate PDFs when they fit the size budget; the
                 // links in the body cover the customer either way.
@@ -267,8 +273,8 @@ export const jobSummaryService = {
 
         if (opts.whatsapp && job.customer.phone) {
             try {
-                const body = pdfUrl
-                    ? `Hi ${job.customer.name}, thanks for choosing ${company.name}. Your service summary for "${job.title}" is ready:\n${pdfUrl}`
+                const body = customerLink
+                    ? `Hi ${job.customer.name}, thanks for choosing ${company.name}. Your service summary for "${job.title}" is ready:\n${customerLink}`
                     : `Hi ${job.customer.name}, thanks for choosing ${company.name}. Your service summary for "${job.title}" is ready in your customer portal.`;
                 const sent = await whatsappService.sendUpdate(job.customer.phone, {
                     companyName: company.name, body: body + certificateLines, companyId, template: 'job_summary',
@@ -285,6 +291,6 @@ export const jobSummaryService = {
             );
         }
 
-        return { pdfUrl, bytes: buffer.length };
+        return { pdfUrl: pdfUrl ? await storageService.signedReadUrl(pdfUrl, companyId) : null, bytes: buffer.length };
     },
 };
