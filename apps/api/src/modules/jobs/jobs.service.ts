@@ -17,6 +17,7 @@ import { previousAssignees } from '../../utils/reassignment';
 // scheduling.service imports jobsService too; the cycle is safe because neither
 // side touches the other at module load, only inside function calls.
 import { assertNoScheduleConflict } from '../scheduling/scheduling.service';
+import { signPhotoList } from '../../services/photo-urls';
 
 const createJobSchema = z.object({
     projectId: z.string().uuid().optional().nullable(),
@@ -49,6 +50,9 @@ const updateJobSchema = z.object({
     scheduledStart: z.string().datetime().nullable().optional(),
     scheduledEnd: z.string().datetime().nullable().optional(),
 });
+
+// The site address lives on the property; zod would otherwise strip these and return 200.
+const PROPERTY_ADDRESS_FIELDS = ['addressLine1', 'addressLine2', 'city', 'state', 'zip'];
 
 const addNoteSchema = z.object({
     message: z.string().min(1),
@@ -274,6 +278,45 @@ async function notifyVanChange(
         await notificationService.notifyUser(
             userId, companyId, 'JOB_ASSIGNED',
             'New van job', `Your van has been assigned to: ${job.title}`, jobPushLink(job.id)
+        );
+    }
+}
+
+/**
+ * Tells the assigned tech and van crew (in-app, socket, push) that a job is off,
+ * and optionally the customer, who is still subject to company settings and
+ * opt-out. Best-effort: the cancel already committed, so failures are logged.
+ */
+async function notifyJobCanceled(
+    companyId: string,
+    job: { id: string; title: string; techId: string | null; vanId: string | null; customerId: string; scheduledStart: Date | null },
+    notifyCustomer: boolean,
+) {
+    try {
+        const crew = job.vanId
+            ? (await prisma.vanMember.findMany({
+                where: { vanId: job.vanId, van: { companyId } },
+                select: { userId: true },
+            })).map((m) => m.userId)
+            : [];
+        const people = new Set([job.techId, ...crew].filter((v): v is string => !!v));
+        const when = job.scheduledStart
+            ? formatInTimeZone(job.scheduledStart, await getCompanyTimezone(companyId))
+            : null;
+        await Promise.all([...people].map((userId) => notificationService.notifyUser(
+            userId, companyId, 'ALERT',
+            'Job cancelled', `${job.title}${when ? ` (${when})` : ''} has been cancelled`, jobRemovedPushLink(job.id)
+        )));
+        if (notifyCustomer) {
+            await notificationService.notifyCustomer(job.customerId, companyId, 'JOB_CANCELED', {
+                jobTitle: job.title,
+                when,
+            });
+        }
+    } catch (err) {
+        logger.warn(
+            { jobId: job.id, err: err instanceof Error ? err.message : String(err) },
+            'Job cancel notification failed',
         );
     }
 }
@@ -627,6 +670,15 @@ export const jobsService = {
     },
 
     update: async (id: string, companyId: string, userId: string, input: z.infer<typeof updateJobSchema>) => {
+        const addressFields = typeof input === 'object' && input !== null
+            ? PROPERTY_ADDRESS_FIELDS.filter((key) => key in input)
+            : [];
+        if (addressFields.length > 0) {
+            throw new AppError(
+                `A job's address can't be changed here (${addressFields.join(', ')}). Edit the site address on the property instead.`,
+                StatusCodes.BAD_REQUEST
+            );
+        }
         const parsed = updateJobSchema.parse(input);
         const job = await prisma.job.findFirst({ where: { id, companyId, deletedAt: null } });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
@@ -946,6 +998,7 @@ export const jobsService = {
             }
         }
 
+        job.photos = await signPhotoList(job.photos, companyId);
         const notes = await getJobNotes(companyId, [job.id]);
 
         // Costing is office-only; techs never get it (stripped below), so skip the
@@ -1068,6 +1121,7 @@ export const jobsService = {
         });
 
         const jobs = [...windowedOpen, ...completedTodayJobs];
+        await Promise.all(jobs.map(async (j) => { j.photos = await signPhotoList(j.photos, companyId); }));
 
         const notes = await getJobNotes(companyId, jobs.map((j) => j.id));
         const notesByJobId = new Map<string, typeof notes>();
@@ -1780,7 +1834,13 @@ export const jobsService = {
      * money is on the books and must be credited/voided from finance, not erased
      * by cancelling the job behind it.
      */
-    cancel: async (id: string, companyId: string, userId: string, reason: string) => {
+    cancel: async (
+        id: string,
+        companyId: string,
+        userId: string,
+        reason: string,
+        opts: { notifyCustomer?: boolean } = {}
+    ) => {
         const job = await prisma.job.findFirst({ where: { id, companyId, deletedAt: null } });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
@@ -1823,11 +1883,15 @@ export const jobsService = {
                 action: 'JOB_CANCELED',
                 entityId: id,
                 entityType: 'JOB',
-                metadata: { reason, previousStatus: job.status },
+                metadata: { reason, previousStatus: job.status, notifyCustomer: opts.notifyCustomer !== false },
             },
         });
 
         socketService.emitToCompany(companyId, 'job:updated', updated);
+        // A finished job going away changes nobody's day.
+        if (job.status !== 'COMPLETED') {
+            await notifyJobCanceled(companyId, updated, opts.notifyCustomer !== false);
+        }
         return updated;
     },
 

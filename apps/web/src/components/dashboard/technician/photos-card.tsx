@@ -1,12 +1,14 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { Camera, ImagePlus, UploadCloud } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../../ui/card";
 import { Input } from "../../ui/input";
 import type { useJobPhotos } from "./use-photos";
-import type { TechnicianJob } from "./types";
+import type { JobPhoto, TechnicianJob } from "./types";
+import { PhotoTagBadge, PhotoTagPicker, PhotoViewer } from "../../jobs/photo-viewer";
 
 interface PhotosCardProps {
     job: TechnicianJob;
@@ -19,7 +21,9 @@ interface PhotosCardProps {
 export function PhotosCard({ job, photos }: PhotosCardProps) {
     const cameraRef = useRef<HTMLInputElement | null>(null);
     const galleryRef = useRef<HTMLInputElement | null>(null);
-    const { photoCaption, setPhotoCaption, queuePhotoUpload, queuedUploads } = photos;
+    const { photoCaption, setPhotoCaption, photoTag, setPhotoTag, queuePhotoUpload, queuedUploads } = photos;
+    const queryClient = useQueryClient();
+    const [viewing, setViewing] = useState<JobPhoto | null>(null);
 
     // Photos captured but not yet uploaded (newest first) — shown in the grid
     // with a badge so the tech can see the shot took even with no signal.
@@ -33,7 +37,7 @@ export function PhotosCard({ job, photos }: PhotosCardProps) {
         Array.from(fileList).forEach((file) => {
             // Fire-and-forget: bytes persist to IndexedDB and the upload is queued
             // so it survives reconnect/reload even with no signal.
-            void queuePhotoUpload(job.id, file, caption);
+            void queuePhotoUpload(job.id, file, caption, photoTag);
         });
         setPhotoCaption("");
         if (cameraRef.current) cameraRef.current.value = "";
@@ -56,8 +60,13 @@ export function PhotosCard({ job, photos }: PhotosCardProps) {
                             className="h-11"
                             value={photoCaption}
                             onChange={(event) => setPhotoCaption(event.target.value)}
-                            placeholder="Before, after, damage, completed work…"
+                            placeholder="Damage, meter reading, completed work…"
                         />
+                    </div>
+
+                    <div className="space-y-1.5">
+                        <span className="text-xs font-medium text-muted-foreground">Tag next photos</span>
+                        <PhotoTagPicker value={photoTag} onChange={setPhotoTag} className="flex w-full" />
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
@@ -145,14 +154,14 @@ export function PhotosCard({ job, photos }: PhotosCardProps) {
                             </div>
                         ))}
                         {job.photos.map((photo) => (
-                            <a
+                            <button
                                 key={photo.id}
-                                href={photo.url}
-                                target="_blank"
-                                rel="noreferrer"
+                                type="button"
+                                onClick={() => setViewing(photo)}
                                 className="group relative aspect-square overflow-hidden rounded-lg border bg-slate-100"
                                 title={photo.caption || format(new Date(photo.createdAt), "MMM d, p")}
                             >
+                                <PhotoTagBadge photo={photo} />
                                 <img
                                     src={photo.thumbnailUrl || photo.url}
                                     alt={photo.caption || "Job photo"}
@@ -163,11 +172,16 @@ export function PhotosCard({ job, photos }: PhotosCardProps) {
                                         {photo.caption}
                                     </span>
                                 )}
-                            </a>
+                            </button>
                         ))}
                     </div>
                 )}
             </CardContent>
+            <PhotoViewer
+                photo={viewing}
+                onOpenChange={(open) => !open && setViewing(null)}
+                onChanged={() => void queryClient.invalidateQueries({ queryKey: ["technician-assigned-jobs"] })}
+            />
         </Card>
     );
 }

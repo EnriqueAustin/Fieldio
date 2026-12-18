@@ -20,6 +20,7 @@ import {
     Receipt,
     Wallet,
     Wrench,
+    Download,
 } from "lucide-react";
 import api from "../../../../lib/api";
 import { Button } from "../../../../components/ui/button";
@@ -38,6 +39,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../../components
 import { Avatar, AvatarFallback } from "../../../../components/ui/avatar";
 import { cn, displayName, formatZAR } from "../../../../lib/utils";
 import { useCan } from "../../../../lib/permissions";
+import { downloadFile } from "../../../../lib/download";
+import { MessagingOptOutBadge } from "../../../../components/customers/messaging-opt-out-badge";
 import { useAuthStore } from "../../../../store/auth";
 import { StatusPill } from "../../../../components/dashboard/shared";
 import { PropertySiteActions } from "../../../../components/customers/property-site-actions";
@@ -81,6 +84,7 @@ interface Customer {
     name: string;
     email: string | null;
     phone: string | null;
+    messagingOptOutAt?: string | null;
     status: string;
     notes: string | null;
     vatNumber: string | null;
@@ -186,6 +190,20 @@ export default function CustomerDetailPage() {
     const [propertyOpen, setPropertyOpen] = useState(false);
     const [noteOpen, setNoteOpen] = useState(false);
     const [editOpen, setEditOpen] = useState(false);
+    const [exporting, setExporting] = useState(false);
+    const [exportError, setExportError] = useState<string | null>(null);
+
+    const exportCustomerData = async () => {
+        setExporting(true);
+        setExportError(null);
+        try {
+            await downloadFile(`/customers/${id}/export`, `customer-${id}-export.json`);
+        } catch {
+            setExportError("Could not export this customer's data. Try again.");
+        } finally {
+            setExporting(false);
+        }
+    };
     const [editForm, setEditForm] = useState({
         name: "",
         email: "",
@@ -334,11 +352,24 @@ export default function CustomerDetailPage() {
                                     {customer.phone}
                                 </a>
                             )}
+                            <MessagingOptOutBadge optedOutAt={customer.messagingOptOutAt} />
                         </div>
                     </div>
                 </div>
                 {canEdit && (
                     <div className="flex items-center gap-2 self-start">
+                        {exportError && <span className="text-sm text-destructive">{exportError}</span>}
+                        {canDeleteSite && (
+                            <Button
+                                variant="outline"
+                                className="gap-2"
+                                onClick={exportCustomerData}
+                                disabled={exporting}
+                                title="Download everything held about this customer (POPIA access request)"
+                            >
+                                <Download className="h-4 w-4" /> {exporting ? "Exporting..." : "Export data"}
+                            </Button>
+                        )}
                         <Dialog
                             open={editOpen}
                             onOpenChange={(open) => {

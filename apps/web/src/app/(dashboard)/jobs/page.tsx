@@ -628,8 +628,25 @@ export default function JobsPage() {
                             {jobs.map((job) => {
                                 const sched = scheduleLabel(job);
                                 return (
-                                    <li key={job.id}>
-                                        <Link href={`/jobs/${job.id}`} className="block space-y-1.5 px-4 py-3 active:bg-slate-50">
+                                    <li
+                                        key={job.id}
+                                        className={cn("flex items-stretch", selected.has(job.id) && "bg-blue-50/60")}
+                                    >
+                                        {canBulk && (
+                                            <label className="flex w-11 shrink-0 cursor-pointer items-start justify-center pt-4">
+                                                <input
+                                                    type="checkbox"
+                                                    aria-label={`Select ${job.title}`}
+                                                    checked={selected.has(job.id)}
+                                                    onChange={() => toggle(job)}
+                                                    className="h-5 w-5 rounded border-slate-300 accent-slate-900"
+                                                />
+                                            </label>
+                                        )}
+                                        <Link
+                                            href={`/jobs/${job.id}`}
+                                            className={cn("block min-w-0 flex-1 space-y-1.5 py-3 pr-4 active:bg-slate-50", !canBulk && "pl-4")}
+                                        >
                                             <div className="flex items-start justify-between gap-2">
                                                 <span className="font-medium leading-snug">{job.title}</span>
                                                 <StatusPill status={job.status} />

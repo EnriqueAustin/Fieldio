@@ -5,6 +5,7 @@ import { requireUser } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { config } from '../config/env';
 import { catchAsync } from '../utils/catchAsync';
+import { authLimiter, credentialIpLimiter } from '../middleware/rateLimit';
 
 export const authRouter = Router();
 
@@ -26,4 +27,5 @@ authRouter.post('/refresh', catchAsync(authController.refresh));
 authRouter.post('/logout', catchAsync(authController.logout));
 authRouter.post('/forgot-password', catchAsync(authController.forgotPassword));
 authRouter.post('/reset-password', catchAsync(authController.resetPassword));
+authRouter.post('/accept-invite', credentialIpLimiter, authLimiter, catchAsync(authController.acceptInvite));
 authRouter.post('/change-password', requireUser, catchAsync(authController.changePassword));

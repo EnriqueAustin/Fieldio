@@ -9,6 +9,8 @@ import { socketService } from '../../services/socket.service';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { computeMonthlyPayment } from '../financing/financing.service';
 import { isQuoteExpired } from '../estimates/quote-expiry';
+import { recordQuoteViews } from '../estimates/quote-tracking';
+import { signPhotoList } from '../../services/photo-urls';
 import {
     BUSY_STATUSES,
     checkEligibility,
@@ -53,6 +55,56 @@ interface RescheduleContext {
     prior: number;
 }
 
+// Everything the portal returns is an explicit whitelist: rows carry cost
+// prices, internal ids and office-only fields the customer must never see.
+const PORTAL_ESTIMATE_SELECT = {
+    id: true,
+    status: true,
+    subtotal: true,
+    tax: true,
+    taxRate: true,
+    taxLabel: true,
+    total: true,
+    validUntil: true,
+    createdAt: true,
+    items: true,
+    signerName: true,
+    signedAt: true,
+    approvedAt: true,
+    declinedAt: true,
+} as const;
+
+const CUSTOMER_QUOTE_LINE_FIELDS = ['name', 'description', 'quantity', 'unitPrice', 'total', 'type'] as const;
+
+/** Quote lines are free-form JSON, so strip anything (cost, margin, notes) the customer shouldn't see. */
+function customerQuoteLines(items: unknown) {
+    if (!Array.isArray(items)) return [];
+    return items.map((item) => {
+        const line: Record<string, unknown> = {};
+        if (item && typeof item === 'object') {
+            for (const field of CUSTOMER_QUOTE_LINE_FIELDS) {
+                if (field in item) line[field] = (item as Record<string, unknown>)[field];
+            }
+        }
+        return line;
+    });
+}
+
+function toPortalEstimate<T extends { items: unknown }>(estimate: T) {
+    return { ...estimate, items: customerQuoteLines(estimate.items) };
+}
+
+const PORTAL_FINANCING_APPLICATION_SELECT = {
+    id: true,
+    customerId: true,
+    estimateId: true,
+    financingOptionId: true,
+    amount: true,
+    monthlyPayment: true,
+    status: true,
+    createdAt: true,
+} as const;
+
 function formatWhen(date: Date | null, timeZone: string) {
     if (!date) return 'no set time';
     return new Intl.DateTimeFormat('en-ZA', {
@@ -83,15 +135,18 @@ export const portalService = {
     },
 
     validateToken: async (token: string) => {
-        const record = await prisma.customerPortalToken.findUnique({
-            where: { token },
-            include: { customer: true },
-        });
-
+        const record = await prisma.customerPortalToken.findUnique({ where: { token } });
         if (!record) throw new AppError('Invalid portal link', StatusCodes.NOT_FOUND);
+
+        // A deleted customer's link must look exactly like a bad one (POPIA).
+        const customer = await prisma.customer.findFirst({
+            where: { id: record.customerId, companyId: record.companyId, deletedAt: null },
+            select: { id: true, name: true, email: true, phone: true },
+        });
+        if (!customer) throw new AppError('Invalid portal link', StatusCodes.NOT_FOUND);
         if (record.expiresAt < new Date()) throw new AppError('Portal link expired', StatusCodes.GONE);
 
-        return { customerId: record.customerId, companyId: record.companyId, customer: record.customer };
+        return { customerId: record.customerId, companyId: record.companyId, customer };
     },
 
     getPortalDashboard: async (token: string) => {
@@ -121,18 +176,7 @@ export const portalService = {
                 where: { customerId, companyId },
                 orderBy: { createdAt: 'desc' },
                 take: 10,
-                select: {
-                    id: true,
-                    status: true,
-                    subtotal: true,
-                    tax: true,
-                    taxRate: true,
-                    taxLabel: true,
-                    total: true,
-                    validUntil: true,
-                    createdAt: true,
-                    items: true,
-                },
+                select: PORTAL_ESTIMATE_SELECT,
             }),
             prisma.invoice.findMany({
                 where: { job: { customerId, companyId }, deletedAt: null },
@@ -151,6 +195,8 @@ export const portalService = {
                 },
             }),
         ]);
+
+        await recordQuoteViews(companyId, estimates.filter((e) => e.status === 'SENT').map((e) => e.id));
 
         const settings = normalizeCompanySettings(company?.settings);
         const offers = await portalService.financingOffersFor(companyId, settings, estimates);
@@ -176,7 +222,7 @@ export const portalService = {
             // this flag only decides whether to offer the button at all.
             jobs: jobs.map((j) => ({ ...j, canReschedule: checkEligibility(j, rules, 0, now) === null })),
             estimates: estimates.map((e) => ({
-                ...e,
+                ...toPortalEstimate(e),
                 financingOffers: e.status === 'SENT' ? offers(Number(e.total)) : [],
                 financingApplication:
                     applications.find((a) => a.estimateId === e.id && a.status !== 'DECLINED') ?? null,
@@ -235,6 +281,7 @@ export const portalService = {
         // One live application per quote: a double tap or a second visit returns it.
         const existing = await prisma.financingApplication.findFirst({
             where: { companyId, customerId, estimateId, status: { notIn: ['DECLINED'] } },
+            select: PORTAL_FINANCING_APPLICATION_SELECT,
         });
         if (existing) return existing;
 
@@ -249,6 +296,7 @@ export const portalService = {
                 status: 'APPLIED',
                 notes: 'Requested by the customer from the portal.',
             },
+            select: PORTAL_FINANCING_APPLICATION_SELECT,
         });
 
         try {
@@ -384,7 +432,8 @@ export const portalService = {
             /* non-blocking — the job has already moved */
         }
 
-        return updated;
+        const { techId: _techId, ...forCustomer } = updated;
+        return forCustomer;
     },
 
     getPortalJobDetail: async (token: string, jobId: string) => {
@@ -392,17 +441,30 @@ export const portalService = {
 
         const job = await prisma.job.findFirst({
             where: { id: jobId, customerId, companyId, deletedAt: null },
-            include: {
+            select: {
+                id: true,
+                title: true,
+                description: true,
+                status: true,
+                priority: true,
+                scheduledStart: true,
+                scheduledEnd: true,
+                actualStart: true,
+                actualEnd: true,
+                createdAt: true,
                 property: { select: { addressLine1: true, addressLine2: true, city: true, state: true, zip: true } },
                 tech: { select: { firstName: true, lastName: true } },
-                lineItems: true,
-                photos: { select: { url: true, thumbnailUrl: true, caption: true, createdAt: true }, orderBy: { createdAt: 'desc' } },
+                lineItems: { select: { name: true, description: true, quantity: true, unitPrice: true, total: true, type: true } },
+                photos: {
+                    select: { url: true, thumbnailUrl: true, caption: true, tag: true, createdAt: true },
+                    orderBy: { createdAt: 'desc' },
+                },
                 invoice: { select: { id: true, invoiceNumber: true, status: true, total: true, balance: true, publicToken: true } },
             },
         });
 
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
-        return job;
+        return { ...job, photos: await signPhotoList(job.photos, companyId) };
     },
 
     approveEstimateViaPortal: async (token: string, estimateId: string, signerName: string, signatureUrl: string) => {
@@ -434,7 +496,10 @@ export const portalService = {
         if (written.count === 0) {
             throw new AppError('This quote was just updated. Please reload it to see the latest prices.', StatusCodes.CONFLICT);
         }
-        const updated = await prisma.estimate.findFirst({ where: { id: estimateId, companyId } });
+        const updated = await prisma.estimate.findFirst({
+            where: { id: estimateId, companyId },
+            select: PORTAL_ESTIMATE_SELECT,
+        });
 
         // Best-effort: let the office know the quote closed. Never block the
         // customer's approval on a notification failure.
@@ -449,10 +514,14 @@ export const portalService = {
             /* non-blocking — the estimate is already approved */
         }
 
-        return updated;
+        return updated && toPortalEstimate(updated);
     },
 
-    declineEstimateViaPortal: async (token: string, estimateId: string) => {
+    declineEstimateViaPortal: async (
+        token: string,
+        estimateId: string,
+        why: { reason?: string; note?: string } = {},
+    ) => {
         const { customerId, companyId, customer } = await portalService.validateToken(token);
 
         const estimate = await prisma.estimate.findFirst({
@@ -468,7 +537,10 @@ export const portalService = {
             data: {
                 status: 'DECLINED',
                 declinedAt: new Date(),
+                declineReason: why.reason ?? null,
+                declineNote: why.note || null,
             },
+            select: PORTAL_ESTIMATE_SELECT,
         });
 
         // Best-effort: alert the office that the customer declined.
@@ -477,11 +549,12 @@ export const portalService = {
                 estimateId,
                 customerName: customer.name,
                 total: Number(estimate.total),
+                declineReason: why.reason,
             });
         } catch {
             /* non-blocking — the estimate is already declined */
         }
 
-        return updated;
+        return toPortalEstimate(updated);
     },
 };

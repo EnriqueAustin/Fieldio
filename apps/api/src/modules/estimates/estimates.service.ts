@@ -394,7 +394,7 @@ export const estimateService = {
         return { estimate: updated, url };
     },
 
-    decline: async (id: string, companyId: string) => {
+    decline: async (id: string, companyId: string, why: { reason?: string; note?: string } = {}) => {
         const estimate = await prisma.estimate.findFirst({ where: { id, companyId } });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
         if (estimate.status === 'APPROVED') {
@@ -403,7 +403,12 @@ export const estimateService = {
 
         return prisma.estimate.update({
             where: { id: estimate.id },
-            data: { status: 'DECLINED', declinedAt: new Date() },
+            data: {
+                status: 'DECLINED',
+                declinedAt: new Date(),
+                declineReason: why.reason ?? null,
+                declineNote: why.note || null,
+            },
         });
     },
 

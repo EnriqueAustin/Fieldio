@@ -145,6 +145,7 @@ export const idbPersisterStorage = {
 export interface QueuedPhoto {
     jobId: string;
     caption: string;
+    tag?: "BEFORE" | "AFTER" | null;
     blob: Blob;
     fileName: string;
     createdAt: number;

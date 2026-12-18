@@ -41,7 +41,7 @@ What to fill in, in `.env.prod`:
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Cloudflare dashboard → Turnstile → add a widget for `APP_DOMAIN` (free). This puts an "I am human" check on the public booking form, which can send SMS. Leave both empty to switch it off.                                                                                                                     |
 | `RESEND_API_KEY`, `EMAIL_FROM`               | Verify your sending domain in Resend first.                                                                                                                                                                                                                                                                     |
 | `TWILIO_*`                                   | Customer texts (booking received, on the way, invoices). Use a South African number that can send SMS, or a registered sender ID.                                                                                                                                                                               |
-| `WHATSAPP_*`                                 | **Leave empty for now.** The app sends WhatsApp as plain text, and Meta only delivers that to people who messaged the business in the last 24 hours. Messages you start (on the way, invoice, booking received) need Meta-approved templates, which aren't built yet. With these empty, everything goes by SMS. |
+| `WHATSAPP_*`                                 | Optional. Fill these in only after the templates in section 8 are approved. Until then leave them empty and everything goes by SMS. |
 | `S3_*`                                       | The bucket, its keys, and `S3_PUBLIC_URL`.                                                                                                                                                                                                                                                                      |
 
 The API applies database migrations by itself on every start.
@@ -123,3 +123,25 @@ Do a real-phone test on the production URL:
 2. Turn on job alerts. Assign a job from the office and check the alert arrives with the app closed.
 3. Switch airplane mode on, then work the job: start the route, arrive, tick the checklist, take a photo, get a signature. Switch airplane mode off and check everything syncs and the customer gets their messages.
 4. Log out with nothing waiting to sync, and check the app opens empty.
+
+## 8. Turning on WhatsApp
+
+Messages Fieldio starts (on the way, invoice, quote, booking received, certificates) go out as Meta-approved templates. If WhatsApp refuses one, or Meta later reports it undelivered, the same message goes by SMS instead. Replies in the Inbox are plain text, which Meta only delivers within 24 hours of the customer's last message.
+
+1. In Meta Business Manager, set up the WhatsApp Business number and create a permanent access token.
+2. Under **Message templates**, create each template below: category **Utility**, language **English** (code `en`; set `WHATSAPP_TEMPLATE_LANG` if you pick another). The name and the `{{n}}` order must match exactly.
+
+   | Name | Body |
+   | --- | --- |
+   | `fieldio_job_en_route` | Your {{1}} technician {{2}} is on the way. {{3}} |
+   | `fieldio_job_started` | {{1}} has arrived and started work on your service request. |
+   | `fieldio_job_completed` | Your job "{{1}}" is complete. Thank you for choosing {{2}}. |
+   | `fieldio_invoice` | Invoice {{1}} for {{2}} from {{3}} is ready. View and pay: {{4}} |
+   | `fieldio_appointment_reminder` | Reminder: your appointment with {{1}} is on {{2}}. Reply to confirm or reschedule. |
+   | `fieldio_estimate` | Your quote from {{1}} for {{2}} is ready. View it here: {{3}} |
+   | `fieldio_review_request` | Thanks for choosing {{1}}! We would love your feedback: {{2}} |
+   | `fieldio_update` | Message from {{1}}: {{2}} |
+
+3. When they show **Approved**, set `WHATSAPP_API_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET` (App settings → Basic) and a random `WHATSAPP_VERIFY_TOKEN` in `.env.prod`, then redeploy.
+4. In the Meta app, under **WhatsApp → Configuration**, set the webhook URL to `https://api.yourdomain.co.za/webhooks/whatsapp` with the same verify token, and subscribe to **messages**. This is how failed deliveries fall back to SMS.
+5. In Fieldio, turn on WhatsApp under Settings → Integrations for each company, then send yourself a test quote.

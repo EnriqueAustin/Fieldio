@@ -38,6 +38,8 @@ import {
 import Link from "next/link";
 import { format } from "date-fns";
 import { StatusPill } from "@/components/ui/status-pill";
+import { JobDocumentsPanel, useJobDocuments } from "@/components/jobs/job-documents";
+import { PhotoTagBadge, PhotoTagPicker, PhotoViewer, type PhotoTag } from "@/components/jobs/photo-viewer";
 import { useAuthStore } from "@/store/auth";
 import { JobOfficeControls } from "@/components/jobs/job-office-controls";
 import { JobNextStep } from "@/components/jobs/job-next-step";
@@ -149,6 +151,8 @@ interface JobPhoto {
     url: string;
     thumbnailUrl?: string | null;
     caption?: string | null;
+    tag?: PhotoTag | null;
+    markedUpFromId?: string | null;
     createdAt: string;
 }
 
@@ -269,10 +273,13 @@ export default function JobDetailPage() {
         enabled: !!id,
     });
     const photos = photosQuery.data ?? [];
+    const { data: documents = [] } = useJobDocuments(isOffice ? (id as string) : undefined);
 
     const fetchJob = () => queryClient.invalidateQueries({ queryKey: ["job", id] });
     const fetchExpenses = () => queryClient.invalidateQueries({ queryKey: ["job-expenses", id] });
     const fetchPhotos = () => queryClient.invalidateQueries({ queryKey: ["job-photos", id] });
+    const [photoTag, setPhotoTag] = useState<PhotoTag | null>(null);
+    const [viewingPhoto, setViewingPhoto] = useState<JobPhoto | null>(null);
 
     useEffect(() => {
         if (id) {
@@ -362,6 +369,7 @@ export default function JobDetailPage() {
             const fd = new FormData();
             fd.append("photo", photoFile);
             if (photoCaption.trim()) fd.append("caption", photoCaption.trim());
+            if (photoTag) fd.append("tag", photoTag);
             await api.post(`/media/jobs/${job.id}/photos`, fd);
             setPhotoFile(null);
             setPhotoCaption("");
@@ -588,7 +596,7 @@ export default function JobDetailPage() {
             <div className="grid lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2 space-y-4">
                     <Tabs defaultValue="overview">
-                        <TabsList className="bg-slate-100/70">
+                        <TabsList className="max-w-full justify-start overflow-x-auto bg-slate-100/70">
                             <TabsTrigger value="overview">Overview</TabsTrigger>
                             <TabsTrigger value="line-items">
                                 Line Items
@@ -617,6 +625,16 @@ export default function JobDetailPage() {
                                     </span>
                                 )}
                             </TabsTrigger>
+                            {isOffice && (
+                                <TabsTrigger value="files">
+                                    Files
+                                    {documents.length > 0 && (
+                                        <span className="ml-1.5 text-[10px] bg-slate-200 text-slate-700 rounded-full px-1.5">
+                                            {documents.length}
+                                        </span>
+                                    )}
+                                </TabsTrigger>
+                            )}
                         </TabsList>
 
                         <TabsContent value="overview" className="mt-4 space-y-4">
@@ -1147,6 +1165,12 @@ export default function JobDetailPage() {
                             </div>
                         </TabsContent>
 
+                        {isOffice && (
+                            <TabsContent value="files" className="mt-4">
+                                <JobDocumentsPanel jobId={job.id} canDelete={role === "ADMIN" || role === "OFFICE"} />
+                            </TabsContent>
+                        )}
+
                         <TabsContent value="photos" className="mt-4 space-y-4">
                             <div className="surface-card p-5">
                                 <div className="flex items-center justify-between mb-4">
@@ -1180,6 +1204,10 @@ export default function JobDetailPage() {
                                                     value={photoCaption}
                                                     onChange={(e) => setPhotoCaption(e.target.value)}
                                                 />
+                                            </div>
+                                            <div className="space-y-1.5">
+                                                <Label>Tag</Label>
+                                                <PhotoTagPicker value={photoTag} onChange={setPhotoTag} className="flex w-full max-w-xs" />
                                             </div>
                                             {photoError && (
                                                 <p className="text-xs text-rose-600">{photoError}</p>
@@ -1215,11 +1243,19 @@ export default function JobDetailPage() {
                                             className="surface-card overflow-hidden group"
                                         >
                                             <div className="relative aspect-[4/3] bg-slate-100 overflow-hidden">
-                                                <img
-                                                    src={photo.thumbnailUrl || photo.url}
-                                                    alt={photo.caption || "Job photo"}
-                                                    className="absolute inset-0 h-full w-full object-cover transition group-hover:scale-105"
-                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setViewingPhoto(photo)}
+                                                    aria-label={`Open ${photo.caption || "photo"}`}
+                                                    className="absolute inset-0"
+                                                >
+                                                    <img
+                                                        src={photo.thumbnailUrl || photo.url}
+                                                        alt={photo.caption || "Job photo"}
+                                                        className="h-full w-full object-cover transition group-hover:scale-105"
+                                                    />
+                                                </button>
+                                                <PhotoTagBadge photo={photo} className="left-2 top-2" />
                                                 <button
                                                     onClick={() => removePhoto(photo.id)}
                                                     className="absolute top-2 right-2 h-8 w-8 rounded-full bg-white/90 backdrop-blur-sm border border-border opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-rose-600 hover:bg-rose-50"
@@ -1250,6 +1286,11 @@ export default function JobDetailPage() {
                                     ))}
                                 </div>
                             )}
+                            <PhotoViewer
+                                photo={viewingPhoto}
+                                onOpenChange={(open) => !open && setViewingPhoto(null)}
+                                onChanged={fetchPhotos}
+                            />
                         </TabsContent>
                     </Tabs>
                 </div>

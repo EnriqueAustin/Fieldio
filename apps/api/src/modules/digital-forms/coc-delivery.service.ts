@@ -144,11 +144,11 @@ export async function sendCertificateToCustomer(submissionId: string, companyId:
     }
     if (phone) {
         const body = `Hi ${customer.name}, ${companyName} has issued your ${certLabel}${ref}. Download it here:\n${link}`;
-        const r = await whatsappService.sendText(phone, body, companyId, 'certificate_sent').catch((err: Error) => {
+        const r = await whatsappService.sendUpdate(phone, { companyName, body, companyId, template: 'certificate_sent' }).catch((err: Error) => {
             logger.warn({ submissionId, err: err.message }, 'Certificate WhatsApp failed');
             return { ok: false as const };
         });
-        if (r?.ok) channels.push('whatsapp');
+        if (r?.ok) channels.push(r.channel === 'SMS' ? 'sms' : 'whatsapp');
     }
 
     if (channels.length === 0) {

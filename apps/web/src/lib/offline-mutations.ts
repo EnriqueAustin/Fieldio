@@ -18,6 +18,9 @@ import {
  * tech regains signal — including across a page reload, where the original
  * component closure is gone.
  */
+/** For interactive office/online actions: fail fast with a message instead of the field queue's endless 5xx retry. */
+export const ONLINE_ONLY_MUTATION = { retry: false, networkMode: "always" } as const;
+
 export const OFFLINE_KEYS = {
     status: ["job", "status"] as const,
     checklist: ["job", "checklist"] as const,
@@ -657,6 +660,7 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
             const formData = new FormData();
             formData.append("photo", queued.blob, queued.fileName);
             if (caption.trim()) formData.append("caption", caption.trim());
+            if (queued.tag) formData.append("tag", queued.tag);
             // Idempotency key is the IndexedDB blobId: stable across replay and
             // shared with the photo sweeper in use-photos.ts, so if both the
             // paused mutation and the sweeper fire the same blob the server

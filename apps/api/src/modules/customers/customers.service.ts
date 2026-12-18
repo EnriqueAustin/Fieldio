@@ -1,338 +1,494 @@
-import { prisma } from '@fieldio/database';
-import { AppError } from '../../middleware/error';
-import { StatusCodes } from 'http-status-codes';
-import { z } from 'zod';
-import { randomUUID } from 'crypto';
+import { prisma } from "@fieldio/database";
+import { AppError } from "../../middleware/error";
+import { StatusCodes } from "http-status-codes";
+import { z } from "zod";
+import { randomUUID } from "crypto";
 
 // SARS requires the buyer's VAT number and billing address on a tax invoice
 // over R5,000, so the office must be able to capture (and later clear) them.
 // A SA VAT number is exactly 10 digits and starts with 4. Empty string / null
 // are allowed so a value can be cleared; a non-empty value must match the format.
 const vatNumberSchema = z
-    .string()
-    .trim()
-    .regex(/^4\d{9}$/, 'VAT number must be 10 digits starting with 4')
-    .optional()
-    .or(z.literal(''))
-    .nullable();
+  .string()
+  .trim()
+  .regex(/^4\d{9}$/, "VAT number must be 10 digits starting with 4")
+  .optional()
+  .or(z.literal(""))
+  .nullable();
 
-const billingAddressSchema = z.string().trim().optional().or(z.literal('')).nullable();
+const billingAddressSchema = z
+  .string()
+  .trim()
+  .optional()
+  .or(z.literal(""))
+  .nullable();
 
 const createCustomerSchema = z.object({
-    name: z.string().min(2),
-    email: z.string().email().optional().or(z.literal('')),
-    phone: z.string().optional(),
-    notes: z.string().optional(),
-    vatNumber: vatNumberSchema,
-    billingAddress: billingAddressSchema,
-    property: z.object({
-        addressLine1: z.string(),
-        addressLine2: z.string().optional(),
-        city: z.string(),
-        state: z.string(),
-        zip: z.string(),
-    }).optional(),
+  name: z.string().min(2),
+  email: z.string().email().optional().or(z.literal("")),
+  phone: z.string().optional(),
+  notes: z.string().optional(),
+  vatNumber: vatNumberSchema,
+  billingAddress: billingAddressSchema,
+  property: z
+    .object({
+      addressLine1: z.string(),
+      addressLine2: z.string().optional(),
+      city: z.string(),
+      state: z.string(),
+      zip: z.string(),
+    })
+    .optional(),
 });
 
 const updateCustomerSchema = z.object({
-    name: z.string().min(2).optional(),
-    // email / phone accept null so the office can clear them from the edit form.
-    email: z.string().email().optional().or(z.literal('')).nullable(),
-    phone: z.string().optional().nullable(),
-    notes: z.string().optional().nullable(),
-    vatNumber: vatNumberSchema,
-    billingAddress: billingAddressSchema,
-    status: z.enum(['ACTIVE', 'LEAD', 'ARCHIVED']).optional(),
+  name: z.string().min(2).optional(),
+  // email / phone accept null so the office can clear them from the edit form.
+  email: z.string().email().optional().or(z.literal("")).nullable(),
+  phone: z.string().optional().nullable(),
+  notes: z.string().optional().nullable(),
+  vatNumber: vatNumberSchema,
+  billingAddress: billingAddressSchema,
+  status: z.enum(["ACTIVE", "LEAD", "ARCHIVED"]).optional(),
 });
 
 // One row of a bulk customer import. Only `name` is required; everything else
 // is optional so a spreadsheet can carry as little as a name + phone.
 const importRowSchema = z.object({
-    name: z.string().trim().min(1, 'Name is required'),
-    email: z.string().trim().email('Invalid email').optional().or(z.literal('')),
-    phone: z.string().trim().optional().or(z.literal('')),
-    notes: z.string().trim().optional().or(z.literal('')),
-    addressLine1: z.string().trim().optional().or(z.literal('')),
-    addressLine2: z.string().trim().optional().or(z.literal('')),
-    city: z.string().trim().optional().or(z.literal('')),
-    state: z.string().trim().optional().or(z.literal('')),
-    zip: z.string().trim().optional().or(z.literal('')),
-    // A row may also carry the buyer's tax details for SARS-compliant invoices.
-    // An invalid VAT number fails just that row (reported), not the whole import.
-    vatNumber: z.string().trim().regex(/^4\d{9}$/, 'VAT number must be 10 digits starting with 4').optional().or(z.literal('')),
-    billingAddress: z.string().trim().optional().or(z.literal('')),
+  name: z.string().trim().min(1, "Name is required"),
+  email: z.string().trim().email("Invalid email").optional().or(z.literal("")),
+  phone: z.string().trim().optional().or(z.literal("")),
+  notes: z.string().trim().optional().or(z.literal("")),
+  addressLine1: z.string().trim().optional().or(z.literal("")),
+  addressLine2: z.string().trim().optional().or(z.literal("")),
+  city: z.string().trim().optional().or(z.literal("")),
+  state: z.string().trim().optional().or(z.literal("")),
+  zip: z.string().trim().optional().or(z.literal("")),
+  // A row may also carry the buyer's tax details for SARS-compliant invoices.
+  // An invalid VAT number fails just that row (reported), not the whole import.
+  vatNumber: z
+    .string()
+    .trim()
+    .regex(/^4\d{9}$/, "VAT number must be 10 digits starting with 4")
+    .optional()
+    .or(z.literal("")),
+  billingAddress: z.string().trim().optional().or(z.literal("")),
 });
 
 const bulkImportSchema = z.object({
-    rows: z.array(z.record(z.string(), z.any())).min(1, 'No rows to import').max(2000, 'Import is limited to 2000 rows at a time'),
+  rows: z
+    .array(z.record(z.string(), z.any()))
+    .min(1, "No rows to import")
+    .max(2000, "Import is limited to 2000 rows at a time"),
 });
 
 // Dedup key for a customer that has no email: normalized name + digits of phone.
 const namePhoneKey = (name?: string | null, phone?: string | null) =>
-    `${(name ?? '').trim().toLowerCase()}|${(phone ?? '').replace(/\D/g, '')}`;
+  `${(name ?? "").trim().toLowerCase()}|${(phone ?? "").replace(/\D/g, "")}`;
 
 // Issued and not settled. DRAFT isn't owed yet; VOID never is.
-const OWING_STATUSES = ['SENT', 'PARTIAL', 'OVERDUE'] as const;
+const OWING_STATUSES = ["SENT", "PARTIAL", "OVERDUE"] as const;
 
 /** Balance owed and last job date for a page of customers, keyed by customer id. */
-export async function listMoneyAndActivity(companyId: string, ids: string[], now = new Date()) {
-    if (!ids.length) return new Map<string, { outstanding: number; overdue: number; lastJobAt: Date | null }>();
-    const [invoices, jobs] = await Promise.all([
-        prisma.invoice.findMany({
-            where: { companyId, deletedAt: null, status: { in: [...OWING_STATUSES] }, job: { customerId: { in: ids } } },
-            select: { balance: true, dueDate: true, job: { select: { customerId: true } } },
-        }),
-        prisma.job.groupBy({
-            by: ['customerId'],
-            where: { companyId, deletedAt: null, customerId: { in: ids } },
-            _max: { scheduledStart: true, createdAt: true },
-        }),
-    ]);
-    const out = new Map<string, { outstanding: number; overdue: number; lastJobAt: Date | null }>();
-    for (const id of ids) out.set(id, { outstanding: 0, overdue: 0, lastJobAt: null });
-    for (const inv of invoices) {
-        const row = out.get(inv.job.customerId);
-        if (!row) continue;
-        const bal = Number(inv.balance);
-        row.outstanding += bal;
-        if (inv.dueDate && inv.dueDate < now) row.overdue += bal;
-    }
-    for (const g of jobs as any[]) {
-        const row = out.get(g.customerId);
-        if (row) row.lastJobAt = g._max.scheduledStart ?? g._max.createdAt ?? null;
-    }
-    return out;
+export async function listMoneyAndActivity(
+  companyId: string,
+  ids: string[],
+  now = new Date(),
+) {
+  if (!ids.length)
+    return new Map<
+      string,
+      { outstanding: number; overdue: number; lastJobAt: Date | null }
+    >();
+  const [invoices, jobs] = await Promise.all([
+    prisma.invoice.findMany({
+      where: {
+        companyId,
+        deletedAt: null,
+        status: { in: [...OWING_STATUSES] },
+        job: { customerId: { in: ids } },
+      },
+      select: {
+        balance: true,
+        dueDate: true,
+        job: { select: { customerId: true } },
+      },
+    }),
+    prisma.job.groupBy({
+      by: ["customerId"],
+      where: { companyId, deletedAt: null, customerId: { in: ids } },
+      _max: { scheduledStart: true, createdAt: true },
+    }),
+  ]);
+  const out = new Map<
+    string,
+    { outstanding: number; overdue: number; lastJobAt: Date | null }
+  >();
+  for (const id of ids)
+    out.set(id, { outstanding: 0, overdue: 0, lastJobAt: null });
+  for (const inv of invoices) {
+    const row = out.get(inv.job.customerId);
+    if (!row) continue;
+    const bal = Number(inv.balance);
+    row.outstanding += bal;
+    if (inv.dueDate && inv.dueDate < now) row.overdue += bal;
+  }
+  for (const g of jobs as any[]) {
+    const row = out.get(g.customerId);
+    if (row) row.lastJobAt = g._max.scheduledStart ?? g._max.createdAt ?? null;
+  }
+  return out;
 }
 
 export const customerService = {
-    findAll: async (companyId: string, page = 1, limit = 20, search?: string, branchId?: string, owing = false) => {
-        const skip = (page - 1) * limit;
-        const where: any = { companyId, deletedAt: null };
-        if (branchId) where.branchId = branchId;
-        if (owing) {
-            where.jobs = {
-                some: {
-                    deletedAt: null,
-                    invoice: { is: { deletedAt: null, status: { in: [...OWING_STATUSES] }, balance: { gt: 0 } } },
-                },
-            };
-        }
-
-        if (search) {
-            where.OR = [
-                { name: { contains: search, mode: 'insensitive' } },
-                { email: { contains: search, mode: 'insensitive' } },
-                { phone: { contains: search, mode: 'insensitive' } },
-            ];
-        }
-
-        const [items, total] = await Promise.all([
-            prisma.customer.findMany({
-                where,
-                skip,
-                take: limit,
-                orderBy: { updatedAt: 'desc' },
-                include: { _count: { select: { properties: true, jobs: true } } },
-            }),
-            prisma.customer.count({ where }),
-        ]);
-
-        const money = await listMoneyAndActivity(companyId, items.map((c) => c.id));
-        return {
-            items: items.map((c) => ({ ...c, ...money.get(c.id) })),
-            total,
-            page,
-            totalPages: Math.ceil(total / limit),
-        };
-    },
-
-    findOne: async (id: string, companyId: string) => {
-        const customer = await prisma.customer.findFirst({
-            where: { id, companyId, deletedAt: null },
-            include: {
-                properties: { include: { assets: true } },
-                jobs: {
-                    where: { deletedAt: null },
-                    orderBy: { createdAt: 'desc' },
-                    take: 25,
-                    include: {
-                        tech: { select: { id: true, firstName: true, lastName: true, email: true } },
-                        invoice: { select: { id: true, status: true, total: true, balance: true } },
-                    },
-                },
-                _count: { select: { jobs: true, properties: true } },
+  findAll: async (
+    companyId: string,
+    page = 1,
+    limit = 20,
+    search?: string,
+    branchId?: string,
+    owing = false,
+  ) => {
+    const skip = (page - 1) * limit;
+    const where: any = { companyId, deletedAt: null };
+    if (branchId) where.branchId = branchId;
+    if (owing) {
+      where.jobs = {
+        some: {
+          deletedAt: null,
+          invoice: {
+            is: {
+              deletedAt: null,
+              status: { in: [...OWING_STATUSES] },
+              balance: { gt: 0 },
             },
-        });
+          },
+        },
+      };
+    }
 
-        if (!customer) throw new AppError('Customer not found', StatusCodes.NOT_FOUND);
+    if (search) {
+      where.OR = [
+        { name: { contains: search, mode: "insensitive" } },
+        { email: { contains: search, mode: "insensitive" } },
+        { phone: { contains: search, mode: "insensitive" } },
+      ];
+    }
 
-        // Lifetime value and what they owe must cover every invoice this customer
-        // ever had, not just the page of recent jobs loaded above — otherwise the
-        // headline numbers silently under-report as soon as they have history.
-        const invoices = await prisma.invoice.findMany({
-            where: { companyId, deletedAt: null, job: { customerId: id } },
-            select: { status: true, total: true, balance: true },
-        });
+    const [items, total] = await Promise.all([
+      prisma.customer.findMany({
+        where,
+        skip,
+        take: limit,
+        orderBy: { updatedAt: "desc" },
+        include: { _count: { select: { properties: true, jobs: true } } },
+      }),
+      prisma.customer.count({ where }),
+    ]);
 
-        const lifetimeValue = invoices
-            .filter((i) => i.status !== 'VOID')
-            .reduce((sum, i) => sum + (Number(i.total) - Number(i.balance)), 0);
-        const outstanding = invoices
-            .filter((i) => (OWING_STATUSES as readonly string[]).includes(i.status))
-            .reduce((sum, i) => sum + Number(i.balance), 0);
+    const money = await listMoneyAndActivity(
+      companyId,
+      items.map((c) => c.id),
+    );
+    return {
+      items: items.map((c) => ({ ...c, ...money.get(c.id) })),
+      total,
+      page,
+      totalPages: Math.ceil(total / limit),
+    };
+  },
 
-        const openJobs = await prisma.job.count({
-            where: {
-                companyId,
-                customerId: id,
-                deletedAt: null,
-                status: { notIn: ['COMPLETED', 'CANCELED'] },
+  findOne: async (id: string, companyId: string) => {
+    const customer = await prisma.customer.findFirst({
+      where: { id, companyId, deletedAt: null },
+      include: {
+        properties: { include: { assets: true } },
+        jobs: {
+          where: { deletedAt: null },
+          orderBy: { createdAt: "desc" },
+          take: 25,
+          include: {
+            tech: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                email: true,
+              },
             },
-        });
-
-        return {
-            ...customer,
-            summary: {
-                lifetimeValue,
-                outstanding,
-                invoiceCount: invoices.length,
-                jobCount: customer._count.jobs,
-                openJobs,
-                propertyCount: customer._count.properties,
+            invoice: {
+              select: { id: true, status: true, total: true, balance: true },
             },
-        };
-    },
+          },
+        },
+        _count: { select: { jobs: true, properties: true } },
+      },
+    });
 
-    create: async (companyId: string, input: unknown) => {
-        const data = createCustomerSchema.parse(input);
-        return prisma.$transaction(async (tx) => {
-            const customer = await tx.customer.create({
-                data: {
-                    companyId,
-                    name: data.name,
-                    email: data.email || null,
-                    phone: data.phone,
-                    notes: data.notes,
-                    vatNumber: data.vatNumber || null,
-                    billingAddress: data.billingAddress || null,
-                },
-            });
+    if (!customer)
+      throw new AppError("Customer not found", StatusCodes.NOT_FOUND);
 
-            if (data.property) {
-                await tx.property.create({
-                    data: { companyId, customerId: customer.id, ...data.property },
-                });
-            }
+    // Lifetime value and what they owe must cover every invoice this customer
+    // ever had, not just the page of recent jobs loaded above — otherwise the
+    // headline numbers silently under-report as soon as they have history.
+    const invoices = await prisma.invoice.findMany({
+      where: { companyId, deletedAt: null, job: { customerId: id } },
+      select: { status: true, total: true, balance: true },
+    });
 
-            return customer;
+    const lifetimeValue = invoices
+      .filter((i) => i.status !== "VOID")
+      .reduce((sum, i) => sum + (Number(i.total) - Number(i.balance)), 0);
+    const outstanding = invoices
+      .filter((i) => (OWING_STATUSES as readonly string[]).includes(i.status))
+      .reduce((sum, i) => sum + Number(i.balance), 0);
+
+    const openJobs = await prisma.job.count({
+      where: {
+        companyId,
+        customerId: id,
+        deletedAt: null,
+        status: { notIn: ["COMPLETED", "CANCELED"] },
+      },
+    });
+
+    return {
+      ...customer,
+      summary: {
+        lifetimeValue,
+        outstanding,
+        invoiceCount: invoices.length,
+        jobCount: customer._count.jobs,
+        openJobs,
+        propertyCount: customer._count.properties,
+      },
+    };
+  },
+
+  create: async (companyId: string, input: unknown) => {
+    const data = createCustomerSchema.parse(input);
+    return prisma.$transaction(async (tx) => {
+      const customer = await tx.customer.create({
+        data: {
+          companyId,
+          name: data.name,
+          email: data.email || null,
+          phone: data.phone,
+          notes: data.notes,
+          vatNumber: data.vatNumber || null,
+          billingAddress: data.billingAddress || null,
+        },
+      });
+
+      if (data.property) {
+        await tx.property.create({
+          data: { companyId, customerId: customer.id, ...data.property },
         });
-    },
+      }
 
-    update: async (id: string, companyId: string, input: unknown) => {
-        const data = updateCustomerSchema.parse(input);
-        const customer = await prisma.customer.findFirst({ where: { id, companyId, deletedAt: null } });
-        if (!customer) throw new AppError('Customer not found', StatusCodes.NOT_FOUND);
+      return customer;
+    });
+  },
 
-        // Normalize the optional tax fields so an empty value clears them to null
-        // rather than storing an empty string.
-        const updateData: Record<string, unknown> = { ...data };
-        if ('vatNumber' in data) updateData.vatNumber = data.vatNumber || null;
-        if ('billingAddress' in data) updateData.billingAddress = data.billingAddress || null;
+  update: async (id: string, companyId: string, input: unknown) => {
+    const data = updateCustomerSchema.parse(input);
+    const customer = await prisma.customer.findFirst({
+      where: { id, companyId, deletedAt: null },
+    });
+    if (!customer)
+      throw new AppError("Customer not found", StatusCodes.NOT_FOUND);
 
-        return prisma.customer.update({ where: { id }, data: updateData });
-    },
+    // Normalize the optional tax fields so an empty value clears them to null
+    // rather than storing an empty string.
+    const updateData: Record<string, unknown> = { ...data };
+    if ("vatNumber" in data) updateData.vatNumber = data.vatNumber || null;
+    if ("billingAddress" in data)
+      updateData.billingAddress = data.billingAddress || null;
 
-    softDelete: async (id: string, companyId: string) => {
-        const customer = await prisma.customer.findFirst({ where: { id, companyId, deletedAt: null } });
-        if (!customer) throw new AppError('Customer not found', StatusCodes.NOT_FOUND);
-        await prisma.customer.update({ where: { id }, data: { deletedAt: new Date() } });
-        return { deleted: true };
-    },
+    return prisma.customer.update({ where: { id }, data: updateData });
+  },
 
-    /**
-     * Bulk-create customers (and their primary property) from parsed spreadsheet rows.
-     * Rows that fail validation are reported; rows that duplicate an existing customer
-     * — or an earlier row in the same file — are skipped. Valid, unique rows are
-     * inserted in a single transaction via createMany for speed.
-     */
-    bulkImport: async (companyId: string, payload: unknown) => {
-        const { rows } = bulkImportSchema.parse(payload);
+  softDelete: async (id: string, companyId: string) => {
+    const customer = await prisma.customer.findFirst({
+      where: { id, companyId, deletedAt: null },
+    });
+    if (!customer)
+      throw new AppError("Customer not found", StatusCodes.NOT_FOUND);
+    await prisma.customer.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
+    return { deleted: true };
+  },
 
-        // Preload existing dedup keys so we don't re-import customers already on file.
-        const existing = await prisma.customer.findMany({
-            where: { companyId, deletedAt: null },
-            select: { name: true, email: true, phone: true },
+  /**
+   * Bulk-create customers (and their primary property) from parsed spreadsheet rows.
+   * Rows that fail validation are reported; rows that duplicate an existing customer
+   * — or an earlier row in the same file — are skipped. Valid, unique rows are
+   * inserted in a single transaction via createMany for speed.
+   */
+  bulkImport: async (companyId: string, payload: unknown) => {
+    const { rows } = bulkImportSchema.parse(payload);
+
+    // Preload existing dedup keys so we don't re-import customers already on file.
+    const existing = await prisma.customer.findMany({
+      where: { companyId, deletedAt: null },
+      select: { name: true, email: true, phone: true },
+    });
+    const existingEmails = new Set(
+      existing.filter((c) => c.email).map((c) => c.email!.trim().toLowerCase()),
+    );
+    const existingNamePhone = new Set(
+      existing.map((c) => namePhoneKey(c.name, c.phone)),
+    );
+
+    const seenEmails = new Set<string>();
+    const seenNamePhone = new Set<string>();
+    const errors: { row: number; message: string }[] = [];
+
+    const customerData: {
+      id: string;
+      companyId: string;
+      name: string;
+      email: string | null;
+      phone: string | null;
+      notes: string | null;
+      vatNumber: string | null;
+      billingAddress: string | null;
+    }[] = [];
+    const propertyData: {
+      companyId: string;
+      customerId: string;
+      addressLine1: string;
+      addressLine2: string | null;
+      city: string;
+      state: string;
+      zip: string;
+    }[] = [];
+    let skipped = 0;
+
+    rows.forEach((raw, i) => {
+      const rowNum = i + 1;
+      const parsed = importRowSchema.safeParse(raw);
+      if (!parsed.success) {
+        errors.push({
+          row: rowNum,
+          message: parsed.error.issues[0]?.message ?? "Invalid row",
         });
-        const existingEmails = new Set(existing.filter(c => c.email).map(c => c.email!.trim().toLowerCase()));
-        const existingNamePhone = new Set(existing.map(c => namePhoneKey(c.name, c.phone)));
+        return;
+      }
+      const d = parsed.data;
+      const email = (d.email ?? "").trim().toLowerCase();
+      const npKey = namePhoneKey(d.name, d.phone);
 
-        const seenEmails = new Set<string>();
-        const seenNamePhone = new Set<string>();
-        const errors: { row: number; message: string }[] = [];
+      const isDuplicate =
+        (email && (existingEmails.has(email) || seenEmails.has(email))) ||
+        existingNamePhone.has(npKey) ||
+        seenNamePhone.has(npKey);
+      if (isDuplicate) {
+        skipped++;
+        return;
+      }
+      if (email) seenEmails.add(email);
+      seenNamePhone.add(npKey);
 
-        const customerData: { id: string; companyId: string; name: string; email: string | null; phone: string | null; notes: string | null; vatNumber: string | null; billingAddress: string | null }[] = [];
-        const propertyData: { companyId: string; customerId: string; addressLine1: string; addressLine2: string | null; city: string; state: string; zip: string }[] = [];
-        let skipped = 0;
+      const id = randomUUID();
+      customerData.push({
+        id,
+        companyId,
+        name: d.name,
+        email: d.email ? d.email.trim() : null,
+        phone: d.phone ? d.phone.trim() : null,
+        notes: d.notes ? d.notes.trim() : null,
+        vatNumber: d.vatNumber ? d.vatNumber.trim() : null,
+        billingAddress: d.billingAddress ? d.billingAddress.trim() : null,
+      });
 
-        rows.forEach((raw, i) => {
-            const rowNum = i + 1;
-            const parsed = importRowSchema.safeParse(raw);
-            if (!parsed.success) {
-                errors.push({ row: rowNum, message: parsed.error.issues[0]?.message ?? 'Invalid row' });
-                return;
-            }
-            const d = parsed.data;
-            const email = (d.email ?? '').trim().toLowerCase();
-            const npKey = namePhoneKey(d.name, d.phone);
-
-            const isDuplicate = (email && (existingEmails.has(email) || seenEmails.has(email)))
-                || existingNamePhone.has(npKey) || seenNamePhone.has(npKey);
-            if (isDuplicate) {
-                skipped++;
-                return;
-            }
-            if (email) seenEmails.add(email);
-            seenNamePhone.add(npKey);
-
-            const id = randomUUID();
-            customerData.push({
-                id,
-                companyId,
-                name: d.name,
-                email: d.email ? d.email.trim() : null,
-                phone: d.phone ? d.phone.trim() : null,
-                notes: d.notes ? d.notes.trim() : null,
-                vatNumber: d.vatNumber ? d.vatNumber.trim() : null,
-                billingAddress: d.billingAddress ? d.billingAddress.trim() : null,
-            });
-
-            // Only attach a property when we have at least a street address.
-            if (d.addressLine1 && d.addressLine1.trim()) {
-                propertyData.push({
-                    companyId,
-                    customerId: id,
-                    addressLine1: d.addressLine1.trim(),
-                    addressLine2: d.addressLine2 ? d.addressLine2.trim() : null,
-                    city: d.city?.trim() ?? '',
-                    state: d.state?.trim() ?? '',
-                    zip: d.zip?.trim() ?? '',
-                });
-            }
+      // Only attach a property when we have at least a street address.
+      if (d.addressLine1 && d.addressLine1.trim()) {
+        propertyData.push({
+          companyId,
+          customerId: id,
+          addressLine1: d.addressLine1.trim(),
+          addressLine2: d.addressLine2 ? d.addressLine2.trim() : null,
+          city: d.city?.trim() ?? "",
+          state: d.state?.trim() ?? "",
+          zip: d.zip?.trim() ?? "",
         });
+      }
+    });
 
-        if (customerData.length > 0) {
-            await prisma.$transaction([
-                prisma.customer.createMany({ data: customerData }),
-                ...(propertyData.length > 0 ? [prisma.property.createMany({ data: propertyData })] : []),
-            ]);
-        }
+    if (customerData.length > 0) {
+      await prisma.$transaction([
+        prisma.customer.createMany({ data: customerData }),
+        ...(propertyData.length > 0
+          ? [prisma.property.createMany({ data: propertyData })]
+          : []),
+      ]);
+    }
 
-        return {
-            total: rows.length,
-            created: customerData.length,
-            skipped,
-            failed: errors.length,
-            errors,
-        };
-    },
+    return {
+      total: rows.length,
+      created: customerData.length,
+      skipped,
+      failed: errors.length,
+      errors,
+    };
+  },
+
+  /** POPIA access request: everything held about one customer, scoped to the company. */
+  exportData: async (id: string, companyId: string) => {
+    const customer = await prisma.customer.findFirst({
+      where: { id, companyId },
+    });
+    if (!customer)
+      throw new AppError("Customer not found", StatusCodes.NOT_FOUND);
+
+    const [
+      properties,
+      jobs,
+      estimates,
+      invoices,
+      notes,
+      smsThreads,
+      formSubmissions,
+    ] = await Promise.all([
+      prisma.property.findMany({ where: { customerId: id, companyId } }),
+      prisma.job.findMany({
+        where: { customerId: id, companyId },
+        include: { lineItems: true, photos: true, timeline: true },
+      }),
+      prisma.estimate.findMany({ where: { customerId: id, companyId } }),
+      prisma.invoice.findMany({
+        where: { companyId, job: { customerId: id } },
+        include: { payments: true },
+      }),
+      prisma.customerNote.findMany({ where: { customerId: id, companyId } }),
+      prisma.smsThread.findMany({
+        where: { customerId: id, companyId },
+        include: { messages: true },
+      }),
+      prisma.digitalFormSubmission.findMany({
+        where: { customerId: id, companyId },
+      }),
+    ]);
+
+    const photoUrls = jobs.flatMap((j) =>
+      j.photos.map((p) => p.url).filter(Boolean),
+    );
+
+    return {
+      exportedAt: new Date().toISOString(),
+      customer,
+      properties,
+      jobs,
+      estimates,
+      invoices,
+      payments: invoices.flatMap((inv) => inv.payments),
+      notes,
+      messages: smsThreads,
+      formSubmissions,
+      photoUrls,
+    };
+  },
 };

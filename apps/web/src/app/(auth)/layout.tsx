@@ -1,4 +1,5 @@
 import { Zap, CheckCircle2 } from "lucide-react";
+import { LegalLinks } from "@/components/public/legal-links";
 
 export default function AuthLayout({ children }: { children: React.ReactNode }) {
     return (
@@ -54,7 +55,10 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
 
             {/* Form panel */}
             <div className="flex items-center justify-center p-6 sm:p-12">
-                <div className="w-full max-w-sm">{children}</div>
+                <div className="w-full max-w-sm">
+                    {children}
+                    <LegalLinks className="mt-8" />
+                </div>
             </div>
         </div>
     );

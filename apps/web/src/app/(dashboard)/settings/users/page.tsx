@@ -24,8 +24,9 @@ import { Label } from "../../../../components/ui/label";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Plus, X, Wrench, CalendarOff } from "lucide-react";
+import { Plus, X, Wrench, CalendarOff, Send } from "lucide-react";
 import { TimeOffDialog } from "../../../../components/team/time-off-dialog";
+import { useToast } from "../../../../hooks/use-toast";
 
 interface Branch { id: string; name: string }
 
@@ -75,14 +76,23 @@ function HourlyCostInput({ user, onSaved }: { user: User; onSaved: () => void })
     );
 }
 
-const inviteSchema = z.object({
-    firstName: z.string().optional(),
-    lastName: z.string().optional(),
-    email: z.string().email(),
-    password: z.string().min(8),
-    role: z.enum(['ADMIN', 'DISPATCHER', 'OFFICE', 'TECHNICIAN', 'CSR', 'SALES', 'ACCOUNTANT']),
-    branchId: z.string().optional(),
-});
+const inviteSchema = z
+    .object({
+        firstName: z.string().optional(),
+        lastName: z.string().optional(),
+        email: z.string().email(),
+        mode: z.enum(["invite", "password"]),
+        password: z.string().optional(),
+        role: z.enum(['ADMIN', 'DISPATCHER', 'OFFICE', 'TECHNICIAN', 'CSR', 'SALES', 'ACCOUNTANT']),
+        branchId: z.string().optional(),
+    })
+    .refine((v) => v.mode === "invite" || (v.password?.length ?? 0) >= 8, {
+        message: "At least 8 characters",
+        path: ["password"],
+    });
+
+const apiMessage = (e: unknown, fallback: string) =>
+    (e as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
 
 type InviteForm = z.infer<typeof inviteSchema>;
 
@@ -94,6 +104,9 @@ export default function UsersPage() {
     const [skillsUser, setSkillsUser] = useState<User | null>(null);
     const [draftSkills, setDraftSkills] = useState<string[]>([]);
     const [newSkill, setNewSkill] = useState("");
+    const [createError, setCreateError] = useState<string | null>(null);
+    const [resendingId, setResendingId] = useState<string | null>(null);
+    const { toast } = useToast();
 
     const fetchAll = async () => {
         try {
@@ -113,17 +126,45 @@ export default function UsersPage() {
     useEffect(() => { fetchAll(); }, []);
 
     const {
-        register, handleSubmit, reset, formState: { isSubmitting },
+        register, handleSubmit, reset, watch, formState: { isSubmitting, errors },
     } = useForm<InviteForm>({
         resolver: zodResolver(inviteSchema),
-        defaultValues: { role: 'TECHNICIAN' }
+        defaultValues: { role: 'TECHNICIAN', mode: "invite" }
     });
+    const mode = watch("mode");
 
-    const onSubmit = async (data: InviteForm) => {
+    const onSubmit = async ({ mode: createMode, password, ...data }: InviteForm) => {
         try {
-            await api.post("/users", { ...data, branchId: data.branchId || null });
+            setCreateError(null);
+            const res = await api.post("/users", {
+                ...data,
+                branchId: data.branchId || null,
+                ...(createMode === "password" ? { password } : {}),
+            });
             setIsOpen(false); reset(); fetchAll();
-        } catch (e) { console.error(e); }
+            if (createMode === "invite") {
+                toast(res.data.data.inviteSent
+                    ? { title: "Invite sent", description: `${data.email} will get a link to set their password.` }
+                    : { title: "User added, but the invite email failed", description: "Use Resend invite to try again.", variant: "destructive" });
+            }
+        } catch (e) {
+            setCreateError(apiMessage(e, "Could not add this person. Try again."));
+        }
+    };
+
+    const resendInvite = async (u: User) => {
+        setResendingId(u.id);
+        try {
+            const res = await api.post(`/users/${u.id}/resend-invite`);
+            toast(res.data.data.inviteSent
+                ? { title: "Invite sent again", description: `A new link is on its way to ${u.email}. The old link no longer works.` }
+                : { title: "Invite email failed", description: "Check the email settings and try again.", variant: "destructive" });
+        } catch (e) {
+            toast({ title: "Could not resend the invite", description: apiMessage(e, ""), variant: "destructive" });
+            fetchAll();
+        } finally {
+            setResendingId(null);
+        }
     };
 
     const openSkills = (u: User) => {
@@ -173,7 +214,7 @@ export default function UsersPage() {
                         Manage your team access, skills and branch assignments.
                     </p>
                 </div>
-                <Dialog open={isOpen} onOpenChange={setIsOpen}>
+                <Dialog open={isOpen} onOpenChange={(open) => { setIsOpen(open); if (!open) setCreateError(null); }}>
                     <DialogTrigger asChild>
                         <Button>
                             <Plus className="mr-2 h-4 w-4" /> Add Member
@@ -183,7 +224,7 @@ export default function UsersPage() {
                         <DialogHeader>
                             <DialogTitle>Invite Team Member</DialogTitle>
                             <DialogDescription>
-                                Create a new user account for your organization.
+                                Email them an invite to set their own password, or set a password for them yourself.
                             </DialogDescription>
                         </DialogHeader>
                         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
@@ -201,10 +242,34 @@ export default function UsersPage() {
                                 <Label htmlFor="email">Email</Label>
                                 <Input id="email" type="email" {...register("email")} />
                             </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="password">Temporary Password</Label>
-                                <Input id="password" type="password" {...register("password")} />
-                            </div>
+                            <fieldset className="space-y-2">
+                                <legend className="text-sm font-medium leading-none">Account setup</legend>
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                    <label className="flex cursor-pointer items-start gap-2 rounded-md border border-input p-3 text-sm has-[:checked]:border-foreground">
+                                        <input type="radio" value="invite" {...register("mode")} className="mt-0.5 h-4 w-4 accent-slate-900" />
+                                        <span>
+                                            <span className="block font-medium">Invite by email</span>
+                                            <span className="block text-xs text-muted-foreground">They choose their own password</span>
+                                        </span>
+                                    </label>
+                                    <label className="flex cursor-pointer items-start gap-2 rounded-md border border-input p-3 text-sm has-[:checked]:border-foreground">
+                                        <input type="radio" value="password" {...register("mode")} className="mt-0.5 h-4 w-4 accent-slate-900" />
+                                        <span>
+                                            <span className="block font-medium">Set a password</span>
+                                            <span className="block text-xs text-muted-foreground">You pass it on to them</span>
+                                        </span>
+                                    </label>
+                                </div>
+                            </fieldset>
+                            {mode === "password" && (
+                                <div className="space-y-2">
+                                    <Label htmlFor="password">Temporary Password</Label>
+                                    <Input id="password" type="password" autoComplete="new-password" {...register("password")} />
+                                    {errors.password && (
+                                        <p className="text-xs text-destructive">{errors.password.message}</p>
+                                    )}
+                                </div>
+                            )}
                             <div className="grid grid-cols-2 gap-3">
                                 <div className="space-y-2">
                                     <Label htmlFor="role">Role</Label>
@@ -226,8 +291,15 @@ export default function UsersPage() {
                                     </select>
                                 </div>
                             </div>
+                            {createError && (
+                                <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+                                    {createError}
+                                </p>
+                            )}
                             <Button type="submit" disabled={isSubmitting} className="w-full">
-                                {isSubmitting ? "Creating..." : "Create User"}
+                                {isSubmitting
+                                    ? (mode === "invite" ? "Sending invite..." : "Creating...")
+                                    : (mode === "invite" ? "Send invite" : "Create User")}
                             </Button>
                         </form>
                     </DialogContent>
@@ -300,8 +372,27 @@ export default function UsersPage() {
                                         <HourlyCostInput user={user} onSaved={fetchAll} />
                                     </TableCell>
                                 )}
-                                <TableCell>{user.status}</TableCell>
+                                <TableCell>
+                                    {user.status === "INVITED" ? (
+                                        <span className="inline-flex items-center whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30">
+                                            Invite pending
+                                        </span>
+                                    ) : (
+                                        user.status
+                                    )}
+                                </TableCell>
                                 <TableCell className="text-right">
+                                    {user.status === "INVITED" && (
+                                        <Button
+                                            variant="ghost"
+                                            size="sm"
+                                            disabled={resendingId === user.id}
+                                            onClick={() => resendInvite(user)}
+                                        >
+                                            <Send className="mr-1 h-3 w-3" />
+                                            {resendingId === user.id ? "Sending..." : "Resend invite"}
+                                        </Button>
+                                    )}
                                     <Button
                                         variant="ghost"
                                         size="sm"

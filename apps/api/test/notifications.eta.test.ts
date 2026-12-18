@@ -30,9 +30,13 @@ const original = {
 };
 let fetchMock: ReturnType<typeof vi.fn>;
 
-/** Text bodies of every WhatsApp message posted to the (stubbed) Cloud API. */
+/** Template parameters of every WhatsApp message posted to the (stubbed) Cloud API, joined. */
 const sentWhatsappBodies = (): string[] =>
-    fetchMock.mock.calls.map((c) => JSON.parse(String((c[1] as RequestInit).body)).text.body);
+    fetchMock.mock.calls.map((c) =>
+        JSON.parse(String((c[1] as RequestInit).body))
+            .template.components[0].parameters.map((p: { text: string }) => p.text)
+            .join(' | '),
+    );
 
 beforeEach(() => {
     fakePrisma.$reset();
@@ -57,7 +61,7 @@ describe('JOB_EN_ROUTE ETA on WhatsApp', () => {
         });
 
         const [body] = sentWhatsappBodies();
-        expect(body).toContain('Sipho is on the way! ETA about 15 min.');
+        expect(body).toContain('Sipho | ETA about 15 min.');
         expect(body).toContain(TRACKING);
     });
 

@@ -12,6 +12,8 @@ import {
 import { z } from 'zod';
 import { emailService } from '../../services/notifications/email.service';
 import { pushService } from '../push/push.service';
+import { invalidateSessionUser } from '../../middleware/auth';
+import { config } from '../../config/env';
 
 const BCRYPT_ROUNDS = 12;
 
@@ -57,7 +59,17 @@ const changePasswordSchema = z.object({
     newPassword: passwordRule,
 });
 
+const acceptInviteSchema = z.object({
+    token: z.string().min(32),
+    password: passwordRule,
+});
+
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
+const INVITE_TTL_DAYS = 7;
+const INVITE_TOKEN_TTL_MS = INVITE_TTL_DAYS * 24 * 60 * 60 * 1000;
+
+const INVALID_INVITE_MESSAGE =
+    'This invite link is invalid or has expired. Ask your administrator to send a new one.';
 
 function hashToken(token: string): string {
     return crypto.createHash('sha256').update(token).digest('hex');
@@ -102,6 +114,23 @@ export const authService = {
         });
         // Every session revoked (password reset/change): drop this user's push devices too.
         await pushService.removeAllForUser(userId);
+    },
+
+    /**
+     * Ends every session and voids any outstanding reset/invite link. Used when
+     * an admin deactivates someone; push devices are removed by the caller.
+     */
+    revokeUserAccess: async (userId: string) => {
+        const now = new Date();
+        await prisma.refreshToken.updateMany({
+            where: { userId, revokedAt: null },
+            data: { revokedAt: now },
+        });
+        await prisma.passwordResetToken.updateMany({
+            where: { userId, usedAt: null },
+            data: { usedAt: now },
+        });
+        invalidateSessionUser(userId);
     },
 
     validateStoredRefreshToken: async (rawToken: string): Promise<boolean> => {
@@ -232,7 +261,13 @@ export const authService = {
             where: { email },
             include: { company: true },
         });
-        if (!user || user.status !== 'ACTIVE') return;
+        if (!user) return;
+        // Someone who lost their invite email usually tries "forgot password".
+        if (user.status === 'INVITED') {
+            await authService.sendInvite(user.id);
+            return;
+        }
+        if (user.status !== 'ACTIVE') return;
 
         // Only one live reset link at a time, so an old email can't be replayed.
         await prisma.passwordResetToken.updateMany({
@@ -265,7 +300,9 @@ export const authService = {
             include: { user: true },
         });
 
-        if (!stored || stored.usedAt || stored.expiresAt < new Date()) {
+        // Invite links share this table and belong to INVITED users, so they must
+        // go through accept-invite; a deactivated user's old link must not work.
+        if (!stored || stored.usedAt || stored.expiresAt < new Date() || stored.user.status !== 'ACTIVE') {
             throw new AppError('This reset link is invalid or has expired', StatusCodes.BAD_REQUEST);
         }
 
@@ -284,6 +321,95 @@ export const authService = {
         // A reset usually means the old password leaked or was forgotten on a
         // device that still holds a session, so drop every existing session.
         await authService.revokeAllUserTokens(stored.userId);
+    },
+
+    /**
+     * Emails a single-use set-your-password link to an INVITED user, voiding any
+     * earlier link. Returns whether the email provider accepted the message.
+     */
+    sendInvite: async (userId: string): Promise<{ sent: boolean }> => {
+        const user = await prisma.user.findUnique({
+            where: { id: userId },
+            include: { company: true },
+        });
+        if (!user || user.status !== 'INVITED') {
+            throw new AppError('Only invited users can be sent an invite', StatusCodes.CONFLICT);
+        }
+
+        await prisma.passwordResetToken.updateMany({
+            where: { userId: user.id, usedAt: null },
+            data: { usedAt: new Date() },
+        });
+
+        const rawToken = crypto.randomBytes(32).toString('hex');
+        await prisma.passwordResetToken.create({
+            data: {
+                userId: user.id,
+                tokenHash: hashToken(rawToken),
+                expiresAt: new Date(Date.now() + INVITE_TOKEN_TTL_MS),
+            },
+        });
+
+        const link = `${config.WEB_URL}/accept-invite?token=${encodeURIComponent(rawToken)}`;
+        const result = await emailService.sendRaw(
+            user.email,
+            `You're invited to ${user.company.name} on Fieldio`,
+            [
+                `Hi ${user.firstName || user.email},`,
+                '',
+                `You've been added to ${user.company.name} on Fieldio.`,
+                'Open the link below to choose your password and sign in:',
+                '',
+                link,
+                '',
+                `The link works once and expires in ${INVITE_TTL_DAYS} days.`,
+                "If you weren't expecting this, you can ignore this email.",
+            ].join('\n'),
+            user.companyId
+        );
+        return { sent: result.ok };
+    },
+
+    acceptInvite: async (raw: unknown) => {
+        const { token, password } = acceptInviteSchema.parse(raw);
+
+        const stored = await prisma.passwordResetToken.findUnique({
+            where: { tokenHash: hashToken(token) },
+            include: { user: true },
+        });
+        if (!stored || stored.usedAt || stored.expiresAt < new Date() || stored.user.status !== 'INVITED') {
+            throw new AppError(INVALID_INVITE_MESSAGE, StatusCodes.BAD_REQUEST);
+        }
+
+        const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+        const now = new Date();
+        // Conditional updates keep the link single-use even if it is submitted twice at once.
+        await prisma.$transaction(async (tx) => {
+            const claimed = await tx.passwordResetToken.updateMany({
+                where: { id: stored.id, usedAt: null },
+                data: { usedAt: now },
+            });
+            const activated = await tx.user.updateMany({
+                where: { id: stored.userId, status: 'INVITED' },
+                data: { passwordHash, status: 'ACTIVE' },
+            });
+            if (claimed.count !== 1 || activated.count !== 1) {
+                throw new AppError(INVALID_INVITE_MESSAGE, StatusCodes.BAD_REQUEST);
+            }
+        });
+        invalidateSessionUser(stored.userId);
+
+        const user = await prisma.user.findUnique({
+            where: { id: stored.userId },
+            include: { company: true },
+        });
+        if (!user) throw new AppError(INVALID_INVITE_MESSAGE, StatusCodes.BAD_REQUEST);
+
+        const payload = authService.buildSessionPayload(user);
+        const tokens = authService.createSessionTokens(payload);
+        await authService.storeRefreshToken(user.id, user.companyId, tokens.refreshToken);
+
+        return { user, ...tokens };
     },
 
     changePassword: async (userId: string, raw: unknown) => {

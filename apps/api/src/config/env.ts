@@ -98,6 +98,10 @@ export const envSchema = z.object({
     WHATSAPP_API_TOKEN: z.string().optional(),
     WHATSAPP_PHONE_NUMBER_ID: z.string().optional(),
     WHATSAPP_VERIFY_TOKEN: z.string().optional(),
+    // Meta app secret: verifies X-Hub-Signature-256 on the delivery-status webhook.
+    WHATSAPP_APP_SECRET: z.preprocess(blankToUndefined, z.string().optional()),
+    WHATSAPP_API_VERSION: z.preprocess(blankToUndefined, z.string().default('v23.0')),
+    WHATSAPP_TEMPLATE_LANG: z.preprocess(blankToUndefined, z.string().default('en')),
 
     // Google Reviews
     GOOGLE_REVIEW_DELAY_HOURS: z.coerce.number().default(2),

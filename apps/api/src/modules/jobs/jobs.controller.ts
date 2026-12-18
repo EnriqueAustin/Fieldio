@@ -132,9 +132,11 @@ export const jobsController = {
     },
 
     cancel: async (req: Request, res: Response) => {
-        const { reason } = z.object({ reason: z.string().min(3).max(500) }).parse(req.body);
+        const { reason, notifyCustomer } = z
+            .object({ reason: z.string().min(3).max(500), notifyCustomer: z.boolean().optional().default(true) })
+            .parse(req.body);
         const job = await jobsService.cancel(
-            req.params.id, req.user!.companyId, req.user!.userId, reason
+            req.params.id, req.user!.companyId, req.user!.userId, reason, { notifyCustomer }
         );
         res.status(StatusCodes.OK).json({ status: 'success', data: { job } });
     },

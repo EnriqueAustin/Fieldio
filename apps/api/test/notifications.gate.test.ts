@@ -50,7 +50,7 @@ beforeEach(() => {
     smsCompleted = vi.spyOn(smsService, 'sendJobCompleted');
     smsReminder = vi.spyOn(smsService, 'sendAppointmentReminder');
     smsText = vi.spyOn(smsService, 'sendText');
-    waText = vi.spyOn(whatsappService, 'sendText');
+    waText = vi.spyOn(whatsappService, 'sendUpdate');
     waEnRoute = vi.spyOn(whatsappService, 'sendJobEnRoute');
     emailRaw = vi.spyOn(emailService, 'sendRaw');
     vi.spyOn(whatsappService, 'isConfigured').mockReturnValue(false);

@@ -25,6 +25,7 @@ import { LineAreaChart, type LineAreaPoint } from "../../components/dashboard/ch
 import { StackedBarChart } from "../../components/dashboard/charts/stacked-bar-chart";
 import { FunnelChart } from "../../components/dashboard/charts/funnel-chart";
 import { EmptyState, SkeletonShell, StatCard, StatusPill, formatMoney } from "../../components/dashboard/shared";
+import { AgedDebtorsCard } from "../../components/invoices/aged-debtors";
 
 const JOB_STATUS_SERIES = [
     { key: "COMPLETED", label: "Completed", color: "#059669" },
@@ -215,6 +216,8 @@ export default function DashboardPage() {
                     />
                 </Link>
             </div>
+
+            <AgedDebtorsCard />
 
             <div className="grid gap-6 lg:grid-cols-3">
                 <div className="surface-card p-5 lg:col-span-2">

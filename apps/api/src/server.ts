@@ -34,6 +34,8 @@ import { jobRouter } from './routes/jobs';
 import { financeRouter } from './routes/finance';
 import { operationsRouter } from './routes/operations';
 import { analyticsRouter } from './routes/analytics';
+import { catchAsync } from './utils/catchAsync';
+import { whatsappWebhookReceive, whatsappWebhookVerify } from './modules/messaging/whatsapp-webhook';
 import { paymentsRouter, publicPaymentsRouter, stripeWebhookHandler } from './routes/payments';
 import { jobPhotosRouter } from './routes/jobPhotos';
 import { trackingRouter } from './routes/tracking';
@@ -119,6 +121,10 @@ app.post(
   express.raw({ type: 'application/json' }),
   stripeWebhookHandler
 );
+
+// Meta signs the raw body too, so the WhatsApp status webhook also comes before express.json().
+app.get('/webhooks/whatsapp', webhookLimiter, whatsappWebhookVerify);
+app.post('/webhooks/whatsapp', webhookLimiter, express.raw({ type: 'application/json' }), catchAsync(whatsappWebhookReceive));
 
 // Rate limiting
 app.use('/public/payments', publicEndpointLimiter);

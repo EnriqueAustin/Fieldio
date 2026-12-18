@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { TurnstileWidget } from '@/components/public/turnstile-widget';
+import { LegalLinks } from '@/components/public/legal-links';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
@@ -325,6 +326,7 @@ export default function BookPage() {
                         {submitting ? 'Sending…' : chosen ? 'Request this time' : 'Send request'}
                     </button>
                 </form>
+                <LegalLinks className="mt-4" />
             </div>
         </div>
     );

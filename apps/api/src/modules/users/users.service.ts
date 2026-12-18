@@ -1,13 +1,17 @@
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 import { pushService } from '../push/push.service';
+import { authService } from '../auth/auth.service';
+import { invalidateSessionUser } from '../../middleware/auth';
 
 const createUserSchema = z.object({
     email: z.string().email(),
-    password: z.string().min(8),
+    // Leave out to invite by email: the person sets their own password.
+    password: z.string().min(8).optional(),
     role: z.enum(['ADMIN', 'DISPATCHER', 'OFFICE', 'TECHNICIAN', 'CSR', 'SALES', 'ACCOUNTANT']),
     firstName: z.string().optional(),
     lastName: z.string().optional(),
@@ -76,9 +80,11 @@ export const userService = {
             throw new AppError('Email already in use', StatusCodes.CONFLICT);
         }
 
-        const hashedPassword = await bcrypt.hash(input.password, 12);
+        const invite = !input.password;
+        // An invited user gets an unguessable placeholder hash until they accept.
+        const hashedPassword = await bcrypt.hash(input.password ?? crypto.randomBytes(32).toString('hex'), 12);
 
-        return prisma.user.create({
+        const user = await prisma.user.create({
             data: {
                 email: input.email,
                 passwordHash: hashedPassword,
@@ -88,10 +94,24 @@ export const userService = {
                 companyId,
                 branchId: input.branchId ?? null,
                 skills: input.skills ?? [],
-                status: 'ACTIVE',
+                status: invite ? 'INVITED' : 'ACTIVE',
             },
             select: userSummarySelect,
         });
+
+        if (!invite) return { user, inviteSent: false };
+        const { sent } = await authService.sendInvite(user.id);
+        return { user, inviteSent: sent };
+    },
+
+    resendInvite: async (userId: string, companyId: string) => {
+        const user = await prisma.user.findFirst({ where: { id: userId, companyId } });
+        if (!user) throw new AppError('User not found', StatusCodes.NOT_FOUND);
+        if (user.status !== 'INVITED') {
+            throw new AppError('This person has already accepted their invite', StatusCodes.CONFLICT);
+        }
+        const { sent } = await authService.sendInvite(user.id);
+        return { inviteSent: sent };
     },
 
     update: async (userId: string, companyId: string, raw: unknown) => {
@@ -118,8 +138,12 @@ export const userService = {
             data,
             select: userSummarySelect,
         });
-        // A deactivated user's phones must stop getting job alerts.
-        if (data.status === 'INACTIVE') await pushService.removeAllForUser(userId, companyId);
+        if (data.status === 'INACTIVE') {
+            await authService.revokeUserAccess(userId);
+            // A deactivated user's phones must stop getting job alerts.
+            await pushService.removeAllForUser(userId, companyId);
+        }
+        invalidateSessionUser(userId);
         return updated;
     },
 
@@ -162,6 +186,7 @@ export const userService = {
             where: { id: userId },
             data: { status: 'INACTIVE' },
         });
+        await authService.revokeUserAccess(userId);
         await pushService.removeAllForUser(userId, companyId);
         return deactivated;
     },

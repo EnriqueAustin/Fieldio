@@ -100,6 +100,20 @@ export const authController = {
         });
     },
 
+    acceptInvite: async (req: Request, res: Response) => {
+        const { user, accessToken, refreshToken } = await authService.acceptInvite(req.body);
+
+        res.cookie('refreshToken', refreshToken, COOKIE_OPTIONS);
+
+        res.status(StatusCodes.OK).json({
+            status: 'success',
+            data: {
+                accessToken,
+                user: toSessionUser(user),
+            },
+        });
+    },
+
     changePassword: async (req: Request, res: Response) => {
         await authService.changePassword(req.user!.userId, req.body);
         res.status(StatusCodes.OK).json({ status: 'success', message: 'Password updated.' });

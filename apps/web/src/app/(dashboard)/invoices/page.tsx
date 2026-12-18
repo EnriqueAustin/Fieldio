@@ -11,6 +11,7 @@ import { downloadCsv, csvMoney, csvDate, csvSlug, type CsvColumn } from "../../.
 import { toast } from "../../../components/ui/use-toast";
 import { Button } from "../../../components/ui/button";
 import { EftBatchDialog } from "../../../components/finance/eft-batch-dialog";
+import { AgedDebtorsCard } from "../../../components/invoices/aged-debtors";
 import { BulkGenerateInvoicesDialog } from "../../../components/finance/bulk-generate-invoices-dialog";
 import {
     Dialog,
@@ -185,6 +186,8 @@ export default function InvoicesPage() {
                     </button>
                 </div>
             </div>
+
+            <AgedDebtorsCard />
 
             <div className="flex flex-wrap items-center gap-2">
                 {STATUS_TABS.map((s) => (

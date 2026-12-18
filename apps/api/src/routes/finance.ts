@@ -37,6 +37,7 @@ financeRouter.post('/jobs/:jobId/invoice', restrictTo('ADMIN', 'OFFICE'), idempo
 // pay link on site. Assignment + price-stripping are enforced in the service/controller.
 financeRouter.post('/jobs/:jobId/field-invoice', restrictTo('ADMIN', 'OFFICE', 'TECHNICIAN'), idempotency, catchAsync(invoiceController.sendFieldInvoice));
 financeRouter.get('/invoices', officeRead, catchAsync(invoiceController.getAll));
+financeRouter.get('/invoices/aging', officeRead, catchAsync(invoiceController.aging));
 financeRouter.get('/invoices/overdue', officeRead, catchAsync(invoiceController.getOverdue));
 financeRouter.get('/invoices/uninvoiced-jobs', restrictTo('ADMIN', 'OFFICE'), catchAsync(invoiceController.getUninvoicedJobs));
 // Bulk invoice generation from selected completed-uninvoiced jobs.

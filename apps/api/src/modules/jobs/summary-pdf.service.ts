@@ -270,8 +270,10 @@ export const jobSummaryService = {
                 const body = pdfUrl
                     ? `Hi ${job.customer.name}, thanks for choosing ${company.name}. Your service summary for "${job.title}" is ready:\n${pdfUrl}`
                     : `Hi ${job.customer.name}, thanks for choosing ${company.name}. Your service summary for "${job.title}" is ready in your customer portal.`;
-                const sent = await whatsappService.sendText(job.customer.phone, body + certificateLines, companyId);
-                if (sent?.ok) sentChannels.push('whatsapp');
+                const sent = await whatsappService.sendUpdate(job.customer.phone, {
+                    companyName: company.name, body: body + certificateLines, companyId, template: 'job_summary',
+                });
+                if (sent?.ok) sentChannels.push(sent.channel === 'SMS' ? 'sms' : 'whatsapp');
             } catch (err: any) {
                 logger.warn({ jobId, err: err.message }, 'Summary WhatsApp failed');
             }

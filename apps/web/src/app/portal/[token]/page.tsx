@@ -8,6 +8,15 @@ import { API_BASE, rand, telHref } from "./portal-shared";
 import { FinancingSheet, FinancingStatusNote, lowestMonthly } from "./financing-sheet";
 import type { FinancingApplicationSummary, FinancingOffer } from "./financing-sheet";
 import { RescheduleSheet, formatWindow } from "./reschedule-sheet";
+import { LegalLinks } from '@/components/public/legal-links';
+
+const DECLINE_REASONS = [
+    { value: "TOO_EXPENSIVE", label: "Too expensive" },
+    { value: "CHOSE_SOMEONE_ELSE", label: "Went with someone else" },
+    { value: "NOT_NEEDED", label: "No longer needed" },
+    { value: "TIMING", label: "Bad timing" },
+    { value: "OTHER", label: "Other reason" },
+];
 
 /** Lightweight finger/mouse signature pad for the public portal (no app deps). */
 function PortalSignaturePad({ onChange }: { onChange: (value: string | null) => void }) {
@@ -151,6 +160,10 @@ export default function CustomerPortalPage() {
     const [financingId, setFinancingId] = useState<string | null>(null);
     const [rescheduleId, setRescheduleId] = useState<string | null>(null);
 
+    const [decliningId, setDecliningId] = useState<string | null>(null);
+    const [declineReason, setDeclineReason] = useState("");
+    const [declineNote, setDeclineNote] = useState("");
+
     const load = useCallback(() => {
         fetch(`${API_BASE}/public/portal/${token}`)
             .then(r => { if (!r.ok) throw new Error("Invalid or expired link"); return r.json(); })
@@ -187,14 +200,30 @@ export default function CustomerPortalPage() {
         }
     };
 
-    const declineEstimate = async (id: string) => {
-        if (!confirm("Decline this quote? The team will be notified.")) return;
+    const closeDecline = () => {
+        setDecliningId(null);
+        setDeclineReason("");
+        setDeclineNote("");
+        setActionError(null);
+    };
+
+    const submitDecline = async () => {
+        if (!decliningId) return;
+        setSubmitting(true);
+        setActionError(null);
         try {
-            const r = await fetch(`${API_BASE}/public/portal/${token}/estimates/${id}/decline`, { method: "POST" });
-            if (!r.ok) throw new Error("Could not decline quote");
+            const r = await fetch(`${API_BASE}/public/portal/${token}/estimates/${decliningId}/decline`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ reason: declineReason || undefined, note: declineNote.trim() || undefined }),
+            });
+            if (!r.ok) throw new Error((await r.json().catch(() => null))?.message || "Could not decline quote");
+            closeDecline();
             load();
-        } catch {
-            /* surfaced via reload — non-blocking */
+        } catch (e: any) {
+            setActionError(e.message);
+        } finally {
+            setSubmitting(false);
         }
     };
 
@@ -366,7 +395,7 @@ export default function CustomerPortalPage() {
                                             <CheckCircle2 className="h-4 w-4" /> Approve quote
                                         </button>
                                         <button
-                                            onClick={() => declineEstimate(est.id)}
+                                            onClick={() => setDecliningId(est.id)}
                                             className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50 transition"
                                         >
                                             <XCircle className="h-4 w-4" /> Decline
@@ -451,6 +480,54 @@ export default function CustomerPortalPage() {
                     </div>
                 </div>
             )}
+
+            {decliningId && (
+                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-4" onClick={closeDecline}>
+                    <div className="w-full max-w-lg rounded-2xl bg-white p-6 space-y-4" onClick={e => e.stopPropagation()}>
+                        <div>
+                            <h2 className="text-lg font-semibold">Decline quote</h2>
+                            <p className="text-sm text-muted-foreground mt-1">The team will be notified. Telling them why is optional, but it helps.</p>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-label="Reason">
+                            {DECLINE_REASONS.map(r => (
+                                <button
+                                    key={r.value}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={declineReason === r.value}
+                                    onClick={() => setDeclineReason(declineReason === r.value ? "" : r.value)}
+                                    className={`rounded-lg border px-3 py-2.5 text-left text-sm transition ${declineReason === r.value ? "border-slate-900 bg-slate-900 text-white" : "border-border hover:bg-slate-50"}`}
+                                >
+                                    {r.label}
+                                </button>
+                            ))}
+                        </div>
+                        <div className="space-y-2">
+                            <label htmlFor="decline-note" className="text-sm font-medium">Anything else? <span className="font-normal text-muted-foreground">(optional)</span></label>
+                            <textarea
+                                id="decline-note"
+                                value={declineNote}
+                                onChange={e => setDeclineNote(e.target.value)}
+                                maxLength={500}
+                                rows={3}
+                                className="w-full rounded-lg border border-border px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                            />
+                        </div>
+                        {actionError && <p className="text-sm text-rose-600">{actionError}</p>}
+                        <div className="flex gap-2 justify-end pt-2">
+                            <button onClick={closeDecline} className="rounded-lg border border-border px-4 py-2.5 text-sm font-medium hover:bg-slate-50">Cancel</button>
+                            <button
+                                onClick={submitDecline}
+                                disabled={submitting}
+                                className="rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+                            >
+                                {submitting ? "Declining…" : "Decline quote"}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+            <LegalLinks className="py-6" />
         </div>
     );
 }

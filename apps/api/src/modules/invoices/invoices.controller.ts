@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
+import { getAgedDebtors } from './aging';
 import { z } from 'zod';
 import { invoiceService } from './invoices.service';
 import { invoicePdfService } from './invoice-pdf.service';
@@ -118,6 +119,11 @@ export const invoiceController = {
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', `inline; filename="${invoiceNumber}.pdf"`);
         res.status(StatusCodes.OK).send(buffer);
+    },
+
+    aging: async (req: Request, res: Response) => {
+        const data = await getAgedDebtors(req.user!.companyId);
+        res.status(StatusCodes.OK).json({ status: 'success', data });
     },
 
     getOverdue: async (req: Request, res: Response) => {

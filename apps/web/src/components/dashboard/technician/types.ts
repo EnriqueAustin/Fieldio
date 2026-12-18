@@ -23,6 +23,8 @@ export interface JobPhoto {
     url: string;
     thumbnailUrl?: string | null;
     caption?: string | null;
+    tag?: "BEFORE" | "AFTER" | null;
+    markedUpFromId?: string | null;
     createdAt: string;
 }
 

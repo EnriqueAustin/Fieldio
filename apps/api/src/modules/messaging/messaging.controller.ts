@@ -2,7 +2,11 @@ import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { messagingService } from './messaging.service';
 import { resolveCompanyForInboundNumber } from './twilio-webhook';
+import { applyOptKeyword } from './opt-out-keywords';
 import { logger } from '../../utils/logger';
+
+const escapeXml = (s: string) =>
+    s.replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]!);
 
 export const messagingController = {
     listThreads: async (req: Request, res: Response) => {
@@ -41,6 +45,8 @@ export const messagingController = {
             const u = req.body[`MediaUrl${i}`];
             if (u) mediaUrls.push(u);
         }
+        // Opt-out first: it must land even if recording the message fails.
+        const opt = phone ? await applyOptKeyword({ companyId, phone, body }) : null;
         if (phone && body) {
             await messagingService.receiveInbound({
                 companyId,
@@ -51,6 +57,10 @@ export const messagingController = {
                 mediaUrls,
             });
         }
-        res.status(StatusCodes.OK).type('text/xml').send('<Response/>');
+        // The TwiML reply goes back on the channel and number the customer used.
+        const reply = opt?.confirmation
+            ? `<Response><Message>${escapeXml(opt.confirmation)}</Message></Response>`
+            : '<Response/>';
+        res.status(StatusCodes.OK).type('text/xml').send(reply);
     },
 };

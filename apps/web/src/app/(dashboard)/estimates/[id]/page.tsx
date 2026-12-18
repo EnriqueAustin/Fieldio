@@ -29,6 +29,7 @@ import {
 import { EstimateOptionsPanel } from "../../../../components/estimates/estimate-options-panel";
 import { CreateEstimateDialog } from "../../../../components/estimates/create-estimate-dialog";
 import { useToast } from "../../../../hooks/use-toast";
+import { DeclineQuoteDialog, QuoteViewedNote, declineReasonLabel } from "../../../../components/estimates/quote-engagement";
 
 interface LineItem {
     name: string;
@@ -53,6 +54,11 @@ interface Estimate {
     signerName: string | null;
     signedAt: string | null;
     jobId: string | null;
+    firstViewedAt: string | null;
+    lastViewedAt: string | null;
+    viewCount: number;
+    declineReason: string | null;
+    declineNote: string | null;
     customer: { id: string; name: string; email: string | null; phone: string | null };
 }
 
@@ -71,6 +77,7 @@ export default function EstimateDetailPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
     const [approving, setApproving] = useState(false);
+    const [declining, setDeclining] = useState(false);
     const [editing, setEditing] = useState(false);
     const [signerName, setSignerName] = useState("");
 
@@ -149,8 +156,9 @@ export default function EstimateDetailPage() {
     });
 
     const decline = useMutation({
-        mutationFn: () => api.post(`/finance/estimates/${id}/decline`),
+        mutationFn: (why: { reason?: string; note?: string }) => api.post(`/finance/estimates/${id}/decline`, why),
         onSuccess: () => {
+            setDeclining(false);
             invalidate();
             toast({ title: "Quote declined" });
         },
@@ -271,8 +279,7 @@ export default function EstimateDetailPage() {
                     {!isTerminal && (
                         <Button
                             variant="ghost"
-                            onClick={() => decline.mutate()}
-                            disabled={decline.isPending}
+                            onClick={() => setDeclining(true)}
                             className="gap-1.5 text-rose-600 hover:text-rose-700"
                         >
                             <XCircle className="h-4 w-4" />
@@ -296,10 +303,17 @@ export default function EstimateDetailPage() {
                     <div className="text-xs text-muted-foreground mt-0.5">
                         {data.sentAt ? `Sent ${formatDate(data.sentAt)}` : "Not sent yet"}
                     </div>
+                    <QuoteViewedNote quote={data} className="mt-1 text-xs" />
                 </div>
                 <div className="surface-card p-4">
                     <div className="text-xs text-muted-foreground">Valid until</div>
                     <div className="text-sm font-medium mt-1">{formatDate(data.validUntil)}</div>
+                    {data.status === "DECLINED" && (declineReasonLabel(data.declineReason) || data.declineNote) && (
+                        <div className="text-xs text-rose-700 mt-0.5">
+                            Declined{declineReasonLabel(data.declineReason) ? `: ${declineReasonLabel(data.declineReason)!.toLowerCase()}` : ""}
+                            {data.declineNote && <span className="block text-muted-foreground">“{data.declineNote}”</span>}
+                        </div>
+                    )}
                     {data.signerName && (
                         <div className="text-xs text-emerald-600 mt-0.5 inline-flex items-center gap-1">
                             <CheckCircle2 className="h-3 w-3" /> Signed by {data.signerName}
@@ -385,7 +399,13 @@ export default function EstimateDetailPage() {
                 <EstimateOptionsPanel estimateId={data.id} />
             </div>
 
-            {/* Approve dialog */}
+            <DeclineQuoteDialog
+                open={declining}
+                onOpenChange={setDeclining}
+                pending={decline.isPending}
+                onConfirm={(why) => decline.mutate(why)}
+            />
+
             <Dialog open={approving} onOpenChange={setApproving}>
                 <DialogContent>
                     <DialogHeader>

@@ -261,16 +261,15 @@ export async function acknowledgeBooking(
       const useWhatsapp =
         settings.integrations?.whatsapp?.enabled &&
         whatsappService.isConfigured();
-      const wa = useWhatsapp
-        ? await whatsappService.sendText(
-            phone,
-            text,
-            company.id,
-            "booking_received",
-          )
-        : null;
-      // Free-form WhatsApp only reaches people who messaged first; fall back to SMS.
-      if (!wa || (wa as { ok?: boolean }).ok === false) {
+      // The WhatsApp template falls back to SMS by itself.
+      if (useWhatsapp) {
+        await whatsappService.sendUpdate(phone, {
+          companyName: company.name,
+          body: text,
+          companyId: company.id,
+          template: "booking_received",
+        });
+      } else {
         await smsService.sendText(phone, text, company.id, "booking_received");
       }
     }

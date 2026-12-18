@@ -3,6 +3,7 @@ import { prisma } from '@fieldio/database';
 import { config } from '../../config/env';
 import { logger } from '../../utils/logger';
 import { handleUnconfiguredProvider } from './provider-stub';
+import { isPhoneOptedOut, OPT_OUT_FOOTER } from './opt-out';
 
 let twilioClient: ReturnType<typeof twilio> | null = null;
 
@@ -22,7 +23,24 @@ const send = async (params: {
     template: string;
     companyId?: string;
     payload?: Record<string, unknown>;
+    /** Only for the STOP/START confirmation itself. */
+    ignoreOptOut?: boolean;
 }) => {
+    if (!params.ignoreOptOut && (await isPhoneOptedOut(params.companyId, params.to))) {
+        await prisma.notificationLog.create({
+            data: {
+                companyId: params.companyId ?? '',
+                channel: 'SMS',
+                toAddress: params.to,
+                template: params.template,
+                status: 'SKIPPED',
+                error: 'Recipient opted out (STOP)',
+            },
+        }).catch(() => null);
+        logger.info({ companyId: params.companyId, template: params.template }, 'SMS skipped: recipient opted out');
+        return { ok: false, optedOut: true, error: 'Recipient opted out of SMS/WhatsApp' };
+    }
+
     const log = await prisma.notificationLog.create({
         data: {
             companyId: params.companyId ?? '',
@@ -82,9 +100,15 @@ export const buildEnRouteText = (
     );
 };
 
+// Reminders and chasers, not replies to something the customer just did.
+const OPT_OUT_FOOTER_TEMPLATES = new Set(['appointment_reminder', 'dunning_reminder', 'review_request']);
+
+export const withOptOutFooter = (template: string, body: string) =>
+    OPT_OUT_FOOTER_TEMPLATES.has(template) && !body.includes(OPT_OUT_FOOTER) ? `${body} ${OPT_OUT_FOOTER}` : body;
+
 export const smsService = {
     sendText: (phone: string, body: string, companyId?: string, template = 'inbox_reply') =>
-        send({ to: phone, template, companyId, body }),
+        send({ to: phone, template, companyId, body: withOptOutFooter(template, body) }),
 
     sendJobEnRoute: (
         phone: string,
@@ -120,7 +144,7 @@ export const smsService = {
             to: phone,
             template: 'appointment_reminder',
             companyId,
-            body: `Reminder: your appointment is scheduled for ${when}.`,
+            body: withOptOutFooter('appointment_reminder', `Reminder: your appointment is scheduled for ${when}.`),
         }),
 
     sendEstimate: (phone: string, total: string, viewUrl: string, companyId?: string) =>
@@ -130,4 +154,7 @@ export const smsService = {
             companyId,
             body: `Your estimate for ${total} is ready. Approve or decline here: ${viewUrl}`,
         }),
+
+    sendOptOutConfirmation: (phone: string, body: string, companyId: string) =>
+        send({ to: phone, template: 'opt_out_confirmation', companyId, body, ignoreOptOut: true }),
 };

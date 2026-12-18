@@ -15,13 +15,13 @@ datasource db {
 // -----------------------------------------------------------------------------
 
 model Company {
-  id        String   @id @default(uuid())
-  name      String
-  settings  Json? // Branding, Modules, Localization
+  id              String   @id @default(uuid())
+  name            String
+  settings        Json? // Branding, Modules, Localization
   // Last tax invoice number issued (SARS: sequential, never reused). Bumped atomically.
-  invoiceSequence Int @default(0)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  invoiceSequence Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   users                 User[]
   customers             Customer[]
@@ -126,8 +126,8 @@ model User {
   locationPings         UserLocationPing[]
   DigitalFormSubmission DigitalFormSubmission[]
   TimeEntry             TimeEntry[]
-  timeOff               TimeOff[]           @relation("TimeOffUser")
-  timeOffCreated        TimeOff[]           @relation("TimeOffCreatedBy")
+  timeOff               TimeOff[]               @relation("TimeOffUser")
+  timeOffCreated        TimeOff[]               @relation("TimeOffCreatedBy")
   InventoryTransfer     InventoryTransfer[]
   TechCertification     TechCertification[]
   CustomerNote          CustomerNote[]
@@ -204,28 +204,30 @@ enum LeadStage {
 }
 
 model Customer {
-  id           String         @id @default(uuid())
-  companyId    String
-  branchId     String?
-  name         String
-  email        String?
-  phone        String?
+  id             String         @id @default(uuid())
+  companyId      String
+  branchId       String?
+  name           String
+  email          String?
+  phone          String?
   // Tax invoice fields: SARS needs the buyer VAT number + address on invoices over R5,000.
   vatNumber      String?
   billingAddress String?
-  notes        String?
-  status       CustomerStatus @default(ACTIVE)
+  notes          String?
+  status         CustomerStatus @default(ACTIVE)
   // CRM / lead pipeline fields
-  leadStage    LeadStage      @default(NEW)
-  leadSourceId String?
-  leadValue    Decimal?
-  lostReason   String?
-  wonAt        DateTime?
-  lostAt       DateTime?
-  tags         String[]       @default([])
-  deletedAt    DateTime?
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
+  leadStage      LeadStage      @default(NEW)
+  leadSourceId   String?
+  leadValue      Decimal?
+  lostReason     String?
+  wonAt          DateTime?
+  lostAt         DateTime?
+  tags           String[]       @default([])
+  // Set when the customer replies STOP; no SMS or WhatsApp goes to their number until START.
+  messagingOptOutAt DateTime?
+  deletedAt      DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
 
   company               Company                 @relation(fields: [companyId], references: [id])
   branch                Branch?                 @relation(fields: [branchId], references: [id])
@@ -399,14 +401,18 @@ model Job {
 }
 
 model JobPhoto {
-  id           String   @id @default(uuid())
-  jobId        String
-  companyId    String
-  url          String
-  thumbnailUrl String?
-  caption      String?
-  uploadedById String?
-  createdAt    DateTime @default(now())
+  id             String   @id @default(uuid())
+  jobId          String
+  companyId      String
+  url            String
+  thumbnailUrl   String?
+  caption        String?
+  // BEFORE / AFTER, or null for an untagged photo.
+  tag            String?
+  // A marked-up copy points at the photo it was drawn on.
+  markedUpFromId String?
+  uploadedById   String?
+  createdAt      DateTime @default(now())
 
   job     Job     @relation(fields: [jobId], references: [id])
   company Company @relation(fields: [companyId], references: [id])
@@ -435,14 +441,14 @@ enum LineItemType {
 }
 
 model JobLineItem {
-  id          String       @id @default(uuid())
-  jobId       String
-  name        String
-  description String?
-  quantity    Float
-  unitPrice   Decimal
-  total       Decimal
-  type        LineItemType @default(SERVICE)
+  id              String       @id @default(uuid())
+  jobId           String
+  name            String
+  description     String?
+  quantity        Float
+  unitPrice       Decimal
+  total           Decimal
+  type            LineItemType @default(SERVICE)
   // What the item cost the company, snapshotted from the price book when it was
   // added (null = unknown). Never sent to technicians.
   unitCost        Decimal?
@@ -505,6 +511,12 @@ model Estimate {
   signedAt           DateTime?
   approvedAt         DateTime?
   declinedAt         DateTime?
+  declineReason      String?
+  declineNote        String?
+  // Set when the customer opens a portal that shows this quote while it is SENT.
+  firstViewedAt      DateTime?
+  lastViewedAt       DateTime?
+  viewCount          Int            @default(0)
   // Followup automation state
   followupLastSentAt DateTime?
   followupCount      Int            @default(0)
@@ -734,20 +746,20 @@ enum ExpenseCategory {
 }
 
 model Expense {
-  id          String          @id @default(uuid())
-  companyId   String
-  jobId       String
-  userId      String?
-  description String
-  amount      Decimal
-  receiptUrl  String?
-  category    ExpenseCategory @default(OTHER)
-  date        DateTime        @default(now())
+  id            String          @id @default(uuid())
+  companyId     String
+  jobId         String
+  userId        String?
+  description   String
+  amount        Decimal
+  receiptUrl    String?
+  category      ExpenseCategory @default(OTHER)
+  date          DateTime        @default(now())
   // Sage export tracking (G-5): stamped when the expense is included in a Sage CSV export.
-  exportedAt  DateTime?
+  exportedAt    DateTime?
   exportBatchId String?
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
 
   company Company @relation(fields: [companyId], references: [id])
   job     Job     @relation(fields: [jobId], references: [id])
@@ -771,6 +783,7 @@ enum NotificationDeliveryStatus {
   SENT
   DELIVERED
   FAILED
+  SKIPPED
 }
 
 model NotificationLog {
@@ -789,6 +802,7 @@ model NotificationLog {
   company Company @relation(fields: [companyId], references: [id])
 
   @@index([companyId, createdAt])
+  @@index([providerId])
 }
 
 // -----------------------------------------------------------------------------
@@ -1621,17 +1635,17 @@ enum VanServiceLogType {
 }
 
 model VanServiceLog {
-  id           String            @id @default(uuid())
-  companyId    String
-  vanId        String
-  userId       String?
-  type         VanServiceLogType @default(SERVICE)
-  odometerKm   Int?
-  cost         Decimal?
-  description  String?
+  id            String            @id @default(uuid())
+  companyId     String
+  vanId         String
+  userId        String?
+  type          VanServiceLogType @default(SERVICE)
+  odometerKm    Int?
+  cost          Decimal?
+  description   String?
   nextServiceKm Int?
   nextServiceAt DateTime?
-  createdAt    DateTime          @default(now())
+  createdAt     DateTime          @default(now())
 
   van Van @relation(fields: [vanId], references: [id], onDelete: Cascade)
 
@@ -1810,22 +1824,25 @@ enum CallStatus {
 }
 
 model CallLog {
-  id           String        @id @default(uuid())
-  companyId    String
-  customerId   String?
-  jobId        String?
-  userId       String? // staff who answered
-  direction    CallDirection
-  fromNumber   String
-  toNumber     String
-  status       CallStatus    @default(COMPLETED)
-  durationSec  Int           @default(0)
-  recordingUrl String?
-  providerId   String?
-  startedAt    DateTime      @default(now())
-  endedAt      DateTime?
-  notes        String?
-  createdAt    DateTime      @default(now())
+  id               String        @id @default(uuid())
+  companyId        String
+  customerId       String?
+  jobId            String?
+  userId           String? // staff who answered
+  direction        CallDirection
+  fromNumber       String
+  toNumber         String
+  status           CallStatus    @default(COMPLETED)
+  durationSec      Int           @default(0)
+  recordingUrl     String?
+  providerId       String?
+  startedAt        DateTime      @default(now())
+  endedAt          DateTime?
+  notes            String?
+  // A missed call stays on the office call-back list until someone marks it done.
+  callbackDoneAt   DateTime?
+  callbackDoneById String?
+  createdAt        DateTime      @default(now())
 
   company  Company   @relation(fields: [companyId], references: [id])
   customer Customer? @relation(fields: [customerId], references: [id])
@@ -1995,19 +2012,21 @@ enum DocumentEntityType {
 }
 
 model DocumentFile {
-  id           String             @id @default(uuid())
-  companyId    String
-  entityType   DocumentEntityType
-  entityId     String
-  customerId   String?
-  jobId        String?
-  uploadedById String?
-  name         String
-  url          String
-  contentType  String?
-  sizeBytes    Int?
-  category     String?
-  createdAt    DateTime           @default(now())
+  id            String             @id @default(uuid())
+  companyId     String
+  entityType    DocumentEntityType
+  entityId      String
+  customerId    String?
+  jobId         String?
+  uploadedById  String?
+  name          String
+  url           String
+  contentType   String?
+  sizeBytes     Int?
+  category      String?
+  // Job files only: whether the assigned tech sees it in the field app.
+  visibleToTech Boolean            @default(true)
+  createdAt     DateTime           @default(now())
 
   company  Company   @relation(fields: [companyId], references: [id])
   customer Customer? @relation(fields: [customerId], references: [id])

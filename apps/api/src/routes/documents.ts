@@ -1,4 +1,6 @@
 import { Router, Request, Response } from 'express';
+import multer from 'multer';
+import { z } from 'zod';
 import { StatusCodes } from 'http-status-codes';
 import { documentsService } from '../modules/documents/documents.service';
 import { requireUser, restrictTo } from '../middleware/auth';
@@ -18,6 +20,29 @@ documentsRouter.get('/', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SAL
     }
     const documents = await documentsService.list(req.user!.companyId, entityType, entityId);
     res.status(StatusCodes.OK).json({ status: 'success', data: { documents } });
+}));
+
+const OFFICE_WRITE = ['ADMIN', 'OFFICE', 'DISPATCHER', 'CSR'] as const;
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024, files: 1 } });
+
+documentsRouter.get('/jobs/:jobId', catchAsync(async (req: Request, res: Response) => {
+    const documents = await documentsService.listForJob(req.user!.companyId, req.params.jobId, req.user!);
+    res.status(StatusCodes.OK).json({ status: 'success', data: { documents } });
+}));
+
+documentsRouter.post('/jobs/:jobId', restrictTo(...OFFICE_WRITE), upload.single('file'), catchAsync(async (req: Request, res: Response) => {
+    const opts = z.object({
+        name: z.string().max(200).optional(),
+        visibleToTech: z.enum(['true', 'false']).optional().transform((v) => (v === undefined ? undefined : v === 'true')),
+    }).parse(req.body ?? {});
+    const document = await documentsService.uploadJobFile(req.user!.companyId, req.user!.userId, req.params.jobId, req.file, opts);
+    res.status(StatusCodes.CREATED).json({ status: 'success', data: { document } });
+}));
+
+documentsRouter.patch('/:id', restrictTo(...OFFICE_WRITE), catchAsync(async (req: Request, res: Response) => {
+    const { visibleToTech } = z.object({ visibleToTech: z.boolean() }).parse(req.body ?? {});
+    const document = await documentsService.setVisibleToTech(req.user!.companyId, req.params.id, visibleToTech);
+    res.status(StatusCodes.OK).json({ status: 'success', data: { document } });
 }));
 
 documentsRouter.post('/', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'TECHNICIAN', 'CSR', 'SALES', 'ACCOUNTANT'), catchAsync(async (req: Request, res: Response) => {

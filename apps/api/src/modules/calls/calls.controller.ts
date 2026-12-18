@@ -9,6 +9,20 @@ export const callsController = {
         res.status(StatusCodes.OK).json({ status: 'success', data: { calls } });
     },
 
+    callbacks: async (req: Request, res: Response) => {
+        const callbacks = await callsService.callbacks(req.user!.companyId);
+        res.status(StatusCodes.OK).json({ status: 'success', data: { callbacks } });
+    },
+
+    callbackDone: async (req: Request, res: Response) => {
+        const result = await callsService.markCallbackDone(req.user!.companyId, req.params.id, req.user!.userId);
+        if (!result) {
+            res.status(StatusCodes.NOT_FOUND).json({ status: 'fail', message: 'Call not found' });
+            return;
+        }
+        res.status(StatusCodes.OK).json({ status: 'success', data: result });
+    },
+
     create: async (req: Request, res: Response) => {
         const result = await callsService.log({ companyId: req.user!.companyId, userId: req.user!.userId, ...req.body });
         res.status(StatusCodes.CREATED).json({ status: 'success', data: result });

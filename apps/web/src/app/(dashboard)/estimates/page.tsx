@@ -8,6 +8,7 @@ import api from "../../../lib/api";
 import { FileSignature, Plus, Search, ArrowUpRight } from "lucide-react";
 import { StatusPill } from "../../../components/ui/status-pill";
 import { CreateEstimateDialog } from "../../../components/estimates/create-estimate-dialog";
+import { QuoteViewedNote, declineReasonLabel } from "../../../components/estimates/quote-engagement";
 
 interface EstimateRow {
     id: string;
@@ -15,6 +16,11 @@ interface EstimateRow {
     total: string;
     validUntil: string | null;
     createdAt: string;
+    sentAt: string | null;
+    firstViewedAt: string | null;
+    lastViewedAt: string | null;
+    viewCount: number;
+    declineReason: string | null;
     customer: { name: string } | null;
 }
 
@@ -178,6 +184,10 @@ function EstimatesPageInner() {
                                         #{e.id.slice(0, 8)} · created {formatDate(e.createdAt)}
                                         {e.validUntil ? ` · valid until ${formatDate(e.validUntil)}` : ""}
                                     </div>
+                                    {e.status === "SENT" && <QuoteViewedNote quote={e} className="mt-0.5 text-[11px]" />}
+                                    {e.status === "DECLINED" && declineReasonLabel(e.declineReason) && (
+                                        <div className="mt-0.5 text-[11px] text-rose-700">{declineReasonLabel(e.declineReason)}</div>
+                                    )}
                                 </div>
                                 <div className="text-right shrink-0">
                                     <div className="font-semibold text-sm">{formatCurrency(Number(e.total))}</div>

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
+import { declineBodySchema } from '../estimates/quote-tracking';
 import { z } from 'zod';
 import { portalService } from './portal.service';
 
@@ -31,8 +32,9 @@ export const portalController = {
     },
 
     declineEstimate: async (req: Request, res: Response) => {
+        const why = declineBodySchema.parse(req.body ?? {});
         const estimate = await portalService.declineEstimateViaPortal(
-            req.params.token, req.params.estimateId
+            req.params.token, req.params.estimateId, why
         );
         res.status(StatusCodes.OK).json({ status: 'success', data: { estimate } });
     },

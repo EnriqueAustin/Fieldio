@@ -22,4 +22,6 @@ jobPhotosRouter.post(
     upload.single('photo'),
     catchAsync(jobPhotosController.upload)
 );
+jobPhotosRouter.patch('/photos/:photoId', catchAsync(jobPhotosController.setTag));
+jobPhotosRouter.post('/photos/:photoId/markup', catchAsync(jobPhotosController.markup));
 jobPhotosRouter.delete('/photos/:photoId', catchAsync(jobPhotosController.remove));

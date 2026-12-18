@@ -7,6 +7,7 @@ import api from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
     Dialog,
@@ -70,6 +71,7 @@ export function JobOfficeControls({
         notes: "",
     });
     const [cancelReason, setCancelReason] = useState("");
+    const [cancelNotifyCustomer, setCancelNotifyCustomer] = useState(true);
     const [reopenReason, setReopenReason] = useState("");
     const [completeNote, setCompleteNote] = useState("");
 
@@ -133,11 +135,16 @@ export function JobOfficeControls({
     });
 
     const cancelJob = useMutation({
-        mutationFn: () => api.post(`/jobs/${job.id}/cancel`, { reason: cancelReason.trim() }),
+        mutationFn: () =>
+            api.post(`/jobs/${job.id}/cancel`, {
+                reason: cancelReason.trim(),
+                notifyCustomer: cancelNotifyCustomer,
+            }),
         onSuccess: () => {
             toast({ title: "Job cancelled" });
             setCancelOpen(false);
             setCancelReason("");
+            setCancelNotifyCustomer(true);
             invalidate();
         },
         onError: (err: any) =>
@@ -322,6 +329,20 @@ export function JobOfficeControls({
                                 placeholder="e.g. Customer rescheduled / duplicate booking"
                                 value={cancelReason}
                                 onChange={(e) => setCancelReason(e.target.value)}
+                            />
+                        </div>
+                        <div className="flex items-start justify-between gap-4 rounded-md border p-3">
+                            <div className="space-y-0.5">
+                                <Label htmlFor="cancel-notify-customer">Tell the customer</Label>
+                                <p className="text-xs text-muted-foreground">
+                                    Sends a cancellation message when customer notifications are
+                                    on in Settings. The assigned technician and crew are always told.
+                                </p>
+                            </div>
+                            <Switch
+                                id="cancel-notify-customer"
+                                checked={cancelNotifyCustomer}
+                                onCheckedChange={setCancelNotifyCustomer}
                             />
                         </div>
                     </div>

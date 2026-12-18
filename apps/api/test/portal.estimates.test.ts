@@ -121,6 +121,51 @@ describe('POST /public/portal/:token/estimates/:id/decline', () => {
             .send({});
         expect(res.status).toBe(404);
     });
+    it('keeps the reason and note the customer gave', async () => {
+        const res = await request(app)
+            .post('/public/portal/valid-token-A/estimates/estA_sent/decline')
+            .send({ reason: 'TOO_EXPENSIVE', note: '  Got a cheaper quote  ' });
+        expect(res.status).toBe(200);
+        const row = fakePrisma.estimate.rows.find((e: any) => e.id === 'estA_sent');
+        expect(row).toMatchObject({ declineReason: 'TOO_EXPENSIVE', declineNote: 'Got a cheaper quote' });
+    });
+
+    it('refuses a reason outside the list', async () => {
+        const res = await request(app)
+            .post('/public/portal/valid-token-A/estimates/estA_sent/decline')
+            .send({ reason: 'SPAM' });
+        expect(res.status).toBe(400);
+        expect(fakePrisma.estimate.rows.find((e: any) => e.id === 'estA_sent').status).toBe('SENT');
+    });
+});
+
+describe('GET /public/portal/:token quote views', () => {
+    beforeEach(() => {
+        fakePrisma.company.seed([
+            { id: CO_A, name: 'A Co', settings: {} },
+            { id: CO_B, name: 'B Co', settings: {} },
+        ]);
+        const token = fakePrisma.customerPortalToken.rows.find((t: any) => t.id === 'tokrowA');
+        token.customer = { id: 'custA', name: 'Alice', email: null, phone: null };
+    });
+
+    it('counts a view on quotes awaiting a reply, and keeps the first view time', async () => {
+        await request(app).get('/public/portal/valid-token-A').expect(200);
+        const first = fakePrisma.estimate.rows.find((e: any) => e.id === 'estA_sent');
+        expect(first.viewCount).toBe(1);
+        const firstSeen = first.firstViewedAt;
+        expect(firstSeen).toBeInstanceOf(Date);
+
+        await request(app).get('/public/portal/valid-token-A').expect(200);
+        const again = fakePrisma.estimate.rows.find((e: any) => e.id === 'estA_sent');
+        expect(again.viewCount).toBe(2);
+        expect(again.firstViewedAt).toBe(firstSeen);
+
+        const approved = fakePrisma.estimate.rows.find((e: any) => e.id === 'estA_approved');
+        expect(approved.viewCount ?? 0).toBe(0);
+        // Another customer's portal never touches company B's quote counts and vice versa.
+        expect(fakePrisma.estimate.rows.find((e: any) => e.id === 'estB_sent').viewCount ?? 0).toBe(0);
+    });
 });
 
 describe('portal approval of changed quotes', () => {

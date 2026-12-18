@@ -17,6 +17,7 @@ import api from "../../lib/api";
 import type { User } from "../../store/auth";
 import { cn, displayName, firstNameOf } from "../../lib/utils";
 import { EmptyState, StatCard, StatusPill } from "./shared";
+import { CallbacksCard, QuotesWaitingCard, TechStatusStrip } from "./today-panels";
 
 const PRIORITY_STYLES: Record<string, string> = {
     EMERGENCY: "bg-rose-50 text-rose-700 ring-rose-200",
@@ -103,6 +104,9 @@ export function DispatchView({
         queryFn: () => api.get("/bookings").then((r) => r.data.data.bookings),
         refetchInterval: 60_000,
     });
+
+    // Mirrors the /calls route guard; accountants don't work the phones.
+    const canCallBack = user.role !== "ACCOUNTANT";
 
     const jobs: any[] = jobsData?.items ?? [];
     const todaysJobs: any[] = (todayData?.items ?? jobs.filter((j) => isToday(j.scheduledStart))).filter(
@@ -200,6 +204,8 @@ export function DispatchView({
                     />
                 </Link>
             </div>
+
+            <TechStatusStrip techs={activeTechs ?? []} todaysJobs={todaysJobs} liveJobs={inFlight} />
 
             {emergencies.length > 0 && (
                 <div className="surface-card border-rose-200 bg-rose-50/60 p-5">
@@ -337,6 +343,11 @@ export function DispatchView({
                         )}
                     </div>
                 </div>
+            </div>
+
+            <div className={cn("grid gap-6", canCallBack && "xl:grid-cols-2")}>
+                {canCallBack && <CallbacksCard />}
+                <QuotesWaitingCard />
             </div>
 
             {canInvoice && (

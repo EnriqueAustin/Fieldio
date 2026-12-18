@@ -24,7 +24,8 @@ type CustomerType =
     | 'PAYMENT_RECEIPT'
     | 'APPOINTMENT_REMINDER'
     | 'ESTIMATE_SENT'
-    | 'REVIEW_REQUEST';
+    | 'REVIEW_REQUEST'
+    | 'JOB_CANCELED';
 
 // Customer message type -> the template event that governs it. Types without an
 // entry (JOB_STARTED, plain reminders) are only subject to the master gate;
@@ -35,7 +36,7 @@ const EVENT_FOR_TYPE: Partial<Record<CustomerType, NotificationEvent>> = {
     INVOICE_SENT: 'INVOICE_SENT',
     ESTIMATE_SENT: 'QUOTE_SENT',
 };
-const MASTER_GATED_TYPES: CustomerType[] = ['JOB_STARTED', 'APPOINTMENT_REMINDER'];
+const MASTER_GATED_TYPES: CustomerType[] = ['JOB_STARTED', 'APPOINTMENT_REMINDER', 'JOB_CANCELED'];
 
 type GateResult =
     | { send: false }
@@ -126,18 +127,18 @@ const buildTemplateVars = (
 const deliverCustom = async (
     customer: { email: string | null; phone: string | null },
     companyId: string,
+    companyName: string,
     channel: 'EMAIL' | 'SMS' | 'WHATSAPP',
     subject: string,
     body: string,
     waEnabled: boolean,
-    event: NotificationEvent
+    template: string
 ) => {
-    const template = `custom_${event.toLowerCase()}`;
     const viaPhone = async () => {
         if (!customer.phone) return false;
         // WhatsApp when the company has it live and didn't pick SMS; SMS otherwise.
         if (waEnabled && channel !== 'SMS') {
-            await whatsappService.sendText(customer.phone, body, companyId, template);
+            await whatsappService.sendUpdate(customer.phone, { companyName, body, companyId, template });
         } else {
             await smsService.sendText(customer.phone, body, companyId, template);
         }
@@ -153,6 +154,13 @@ const deliverCustom = async (
     } else if (!(await viaPhone())) {
         await viaEmail();
     }
+};
+
+const DECLINE_LABELS: Record<string, string> = {
+    TOO_EXPENSIVE: 'too expensive',
+    CHOSE_SOMEONE_ELSE: 'chose someone else',
+    NOT_NEEDED: 'no longer needed',
+    TIMING: 'bad timing',
 };
 
 export const notificationService = {
@@ -208,7 +216,7 @@ export const notificationService = {
     notifyStaffEstimateDecision: async (
         companyId: string,
         decision: 'APPROVED' | 'DECLINED',
-        payload: { estimateId: string; customerName?: string; total?: number; signerName?: string }
+        payload: { estimateId: string; customerName?: string; total?: number; signerName?: string; declineReason?: string }
     ) => {
         const staff = await prisma.user.findMany({
             where: {
@@ -228,7 +236,7 @@ export const notificationService = {
         const describe = (withAmount: string) =>
             decision === 'APPROVED'
                 ? `${who} approved quote #${shortId}${withAmount}${payload.signerName ? `, signed by ${payload.signerName}` : ''}.`
-                : `${who} declined quote #${shortId}${withAmount}.`;
+                : `${who} declined quote #${shortId}${withAmount}${payload.declineReason ? ` (${DECLINE_LABELS[payload.declineReason] ?? 'other reason'})` : ''}.`;
         const message = describe(amount);
         // The phone notification can sit on a lock screen: same text, no amount.
         const pushBody = describe('');
@@ -246,11 +254,16 @@ export const notificationService = {
         type: CustomerType,
         payload: any = {}
     ) => {
-        const [customer, company] = await Promise.all([
+        const [customerRow, company] = await Promise.all([
             prisma.customer.findFirst({ where: { id: customerId, companyId } }),
             prisma.company.findFirst({ where: { id: companyId } }),
         ]);
-        if (!customer || !company) return;
+        if (!customerRow || !company) return;
+        // A customer who replied STOP gets email only; dropping the phone makes every branch below skip SMS/WhatsApp.
+        const customer = customerRow.messagingOptOutAt ? { ...customerRow, phone: null } : customerRow;
+        if (customerRow.messagingOptOutAt && customerRow.phone) {
+            logger.info({ companyId, type }, 'Customer opted out of SMS/WhatsApp; phone channels skipped');
+        }
 
         const settings = normalizeCompanySettings(company.settings);
         const waEnabled = settings.integrations.whatsapp.enabled && whatsappService.isConfigured();
@@ -300,7 +313,10 @@ export const notificationService = {
                 gate.event === 'TECH_EN_ROUTE' && trackingUrl && !rendered.body.includes(trackingUrl)
                     ? `${rendered.body}\nTrack live: ${trackingUrl}`
                     : rendered.body;
-            await deliverCustom(customer, companyId, rendered.channel, rendered.subject, body, waEnabled, gate.event);
+            await deliverCustom(
+                customer, companyId, company.name, rendered.channel, rendered.subject, body, waEnabled,
+                `custom_${gate.event.toLowerCase()}`
+            );
             return;
         }
 
@@ -309,9 +325,9 @@ export const notificationService = {
                 const techName = payload.techName ?? 'Your technician';
                 const trackingUrl = payload.trackingUrl || undefined;
                 if (customer.phone && waEnabled) {
-                    await whatsappService.sendJobEnRoute(
-                        customer.phone, techName, trackingUrl, companyId, company.name, payload.eta || undefined
-                    );
+                    await whatsappService.sendJobEnRoute(customer.phone, {
+                        techName, companyName: company.name, trackingUrl, eta: payload.eta || undefined, companyId,
+                    });
                 } else if (customer.phone) {
                     await smsService.sendJobEnRoute(
                         customer.phone,
@@ -333,7 +349,7 @@ export const notificationService = {
 
             case 'JOB_COMPLETED':
                 if (customer.phone && waEnabled) {
-                    await whatsappService.sendJobCompleted(customer.phone, payload.jobTitle ?? 'Service', companyId);
+                    await whatsappService.sendJobCompleted(customer.phone, payload.jobTitle ?? 'Service', company.name, companyId);
                 } else if (customer.phone) {
                     await smsService.sendJobCompleted(customer.phone, payload.jobTitle ?? 'Service', companyId);
                 }
@@ -349,11 +365,10 @@ export const notificationService = {
                     );
                     if (customer.phone && waEnabled) {
                         const total = formatMoney(payload.total);
-                        await whatsappService.sendInvoice(
-                            customer.phone,
-                            payload.invoiceNumber ?? payload.invoiceId.slice(0, 8),
-                            total, payUrl, companyId
-                        );
+                        await whatsappService.sendInvoice(customer.phone, {
+                            invoiceNumber: payload.invoiceNumber ?? payload.invoiceId.slice(0, 8),
+                            total, payUrl, companyName: company.name, companyId,
+                        });
                     }
                 }
                 break;
@@ -369,7 +384,7 @@ export const notificationService = {
 
             case 'APPOINTMENT_REMINDER':
                 if (customer.phone && waEnabled) {
-                    await whatsappService.sendAppointmentReminder(customer.phone, payload.when, companyId);
+                    await whatsappService.sendAppointmentReminder(customer.phone, payload.when, company.name, companyId);
                 } else if (customer.phone) {
                     await smsService.sendAppointmentReminder(customer.phone, payload.when, companyId);
                 }
@@ -387,11 +402,22 @@ export const notificationService = {
                     // Prefer WhatsApp when configured, otherwise fall back to SMS so the
                     // approval link always reaches the customer on some channel.
                     if (waEnabled) {
-                        await whatsappService.sendEstimate(customer.phone, total, payload.viewUrl ?? '', companyId);
+                        await whatsappService.sendEstimate(customer.phone, {
+                            total, viewUrl: payload.viewUrl ?? '', companyName: company.name, companyId,
+                        });
                     } else {
                         await smsService.sendEstimate(customer.phone, total, payload.viewUrl ?? '', companyId);
                     }
                 }
+                break;
+            }
+
+            case 'JOB_CANCELED': {
+                const when = payload.when ? ` on ${payload.when}` : '';
+                const body =
+                    `${company.name}: your appointment${when} for "${payload.jobTitle ?? 'your job'}" has been cancelled. ` +
+                    'Please contact us if you would like to rebook.';
+                await deliverCustom(customer, companyId, company.name, 'SMS', 'Appointment cancelled', body, waEnabled, 'job_canceled');
                 break;
             }
 

@@ -10,6 +10,8 @@ const STAFF = ['ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES'] as const;
 export const callsRouter = Router();
 callsRouter.use(requireUser);
 callsRouter.get('/', restrictTo(...STAFF), catchAsync(callsController.list));
+callsRouter.get('/callbacks', restrictTo(...STAFF), catchAsync(callsController.callbacks));
+callsRouter.post('/:id/callback-done', restrictTo(...STAFF), catchAsync(callsController.callbackDone));
 callsRouter.post('/', restrictTo('ADMIN', 'OFFICE', 'CSR', 'DISPATCHER'), catchAsync(callsController.create));
 
 // Public webhooks (Twilio sends form-urlencoded and signs every request).

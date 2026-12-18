@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
+import { LegalLinks } from '@/components/public/legal-links';
 import { defaultCompanySettings, formatCurrency, normalizeCompanySettings } from '@/lib/company-settings';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
@@ -306,6 +307,7 @@ export default function PayPage() {
                 </div>
             </aside>
             </div>
+            <LegalLinks className="mt-6" />
         </div>
     );
 }

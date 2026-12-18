@@ -1,7 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
 import { StatusCodes } from 'http-status-codes';
+import { prisma } from '@fieldio/database';
 import { AppError } from './error';
 import { verifyAccessToken } from '../utils/jwt';
+import { config } from '../config/env';
 
 // Extend Express Request
 declare global {
@@ -18,7 +20,45 @@ declare global {
     }
 }
 
-export const deserializeUser = (
+type SessionUserState = { status: string; role: string; companyId: string } | null;
+
+// Access tokens live 15 minutes, so the user's status is re-checked per request.
+// The cache is per-process: another API instance sees a change within the TTL.
+const SESSION_CACHE_TTL_MS = 30 * 1000;
+const SESSION_CACHE_MAX = 5000;
+const sessionCache = new Map<string, { state: SessionUserState; expiresAt: number }>();
+
+/** Call whenever a user's status, role or company changes so the next request re-reads it. */
+export const invalidateSessionUser = (userId: string) => {
+    sessionCache.delete(userId);
+};
+
+const loadSessionUser = async (userId: string): Promise<SessionUserState> => {
+    const cached = sessionCache.get(userId);
+    if (cached && cached.expiresAt > Date.now()) return cached.state;
+
+    const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { status: true, role: true, companyId: true },
+    });
+    if (sessionCache.size >= SESSION_CACHE_MAX) sessionCache.clear();
+    sessionCache.set(userId, { state: user, expiresAt: Date.now() + SESSION_CACHE_TTL_MS });
+    return user;
+};
+
+// Route tests mint tokens for users their mocked DB lacks, so the check is off in a
+// process booted as NODE_ENV=test (boot-time config, not process.env, which some
+// tests flip) unless FIELDIO_SESSION_CHECK=on.
+const sessionCheckEnabled = () =>
+    config.NODE_ENV !== 'test' || process.env.FIELDIO_SESSION_CHECK === 'on';
+
+/**
+ * Attaches req.user for a valid, still-current session. A token whose user was
+ * deactivated or deleted, or whose role/company no longer matches the DB, is
+ * treated as anonymous: protected routes 401 and the client refreshes, which
+ * either issues a token with the new role or signs an inactive user out.
+ */
+export const deserializeUser = async (
     req: Request,
     res: Response,
     next: NextFunction
@@ -35,12 +75,29 @@ export const deserializeUser = (
     }
 
     const decoded = verifyAccessToken(token);
-
-    if (decoded) {
-        req.user = decoded;
+    if (!decoded) {
+        return next();
     }
 
-    next();
+    if (!sessionCheckEnabled()) {
+        req.user = decoded;
+        return next();
+    }
+
+    try {
+        const current = await loadSessionUser(decoded.userId);
+        if (
+            current &&
+            current.status === 'ACTIVE' &&
+            current.role === decoded.role &&
+            current.companyId === decoded.companyId
+        ) {
+            req.user = decoded;
+        }
+        next();
+    } catch (err) {
+        next(err);
+    }
 };
 
 export const requireUser = (

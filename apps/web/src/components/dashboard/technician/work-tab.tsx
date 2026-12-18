@@ -3,6 +3,7 @@
 import { ChecklistCard } from "./checklist-card";
 import { FormsCard } from "./forms-card";
 import { SiteHistoryCard } from "./site-history-card";
+import { TechJobDocumentsCard } from "../../jobs/job-documents";
 import { LineItemsCard } from "./line-items-card";
 import { QuoteCard } from "./quote-card";
 import { ExpensesCard } from "./expenses-card";
@@ -38,6 +39,8 @@ export function WorkTab({
     return (
         <>
             <SiteHistoryCard job={job} />
+
+            <TechJobDocumentsCard jobId={job.id} />
 
             <ChecklistCard job={job} onToggle={onToggleChecklist} />
 

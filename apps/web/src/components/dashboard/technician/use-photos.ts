@@ -59,6 +59,7 @@ export function useJobPhotos() {
     const queryClient = useQueryClient();
     const [photoFile, setPhotoFile] = useState<File | null>(null);
     const [photoCaption, setPhotoCaption] = useState("");
+    const [photoTag, setPhotoTag] = useState<"BEFORE" | "AFTER" | null>(null);
     const [queuedUploads, setQueuedUploads] = useState<QueuedUpload[]>([]);
 
     // Object URLs we created, so we can revoke them on refresh/unmount.
@@ -105,6 +106,7 @@ export function useJobPhotos() {
         const formData = new FormData();
         formData.append("photo", photo.blob, photo.fileName);
         if (photo.caption?.trim()) formData.append("caption", photo.caption.trim());
+        if (photo.tag) formData.append("tag", photo.tag);
         await api.post(`/media/jobs/${photo.jobId}/photos`, formData, {
             // Phone uploads over patchy cellular can exceed the default 20s.
             timeout: 120000,
@@ -177,7 +179,7 @@ export function useJobPhotos() {
 
     /** Resize on-device, persist the bytes to IndexedDB, then queue the upload so
      *  it survives reconnect and reload even with no signal. */
-    const queuePhotoUpload = async (jobId: string, file: File, caption: string) => {
+    const queuePhotoUpload = async (jobId: string, file: File, caption: string, tag: "BEFORE" | "AFTER" | null = null) => {
         // Refuse to queue past the cap so we fail loudly here, not silently later
         // when IndexedDB starts throwing mid-capture.
         const queuedCount = await countQueuedPhotos();
@@ -211,6 +213,7 @@ export function useJobPhotos() {
             await putPhotoBlob(blobId, {
                 jobId,
                 caption,
+                tag,
                 blob: resized,
                 fileName: resized.name || `${blobId}.jpg`,
                 createdAt: Date.now(),
@@ -258,6 +261,8 @@ export function useJobPhotos() {
         setPhotoFile,
         photoCaption,
         setPhotoCaption,
+        photoTag,
+        setPhotoTag,
         queuePhotoUpload,
         queuedUploads,
         discardQueued,

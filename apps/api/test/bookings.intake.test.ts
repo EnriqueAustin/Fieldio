@@ -29,7 +29,7 @@ vi.mock("../src/services/notifications/sms.service", () => ({
 }));
 vi.mock("../src/services/notifications/whatsapp.service", () => ({
   whatsappService: {
-    sendText: sendWhatsapp,
+    sendUpdate: sendWhatsapp,
     isConfigured: () => waConfigured.value,
   },
 }));
@@ -169,13 +169,12 @@ describe("POST /public/bookings/:companyId", () => {
     expect(sendSms).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back to SMS when WhatsApp does not deliver", async () => {
+  it("sends the WhatsApp update template when WhatsApp is live (it does its own SMS fallback)", async () => {
     fakePrisma.company.rows[0].settings = {
       notifications: { enabled: true },
       integrations: { whatsapp: { enabled: true } },
     };
     waConfigured.value = true;
-    sendWhatsapp.mockResolvedValueOnce({ ok: false });
     await submit({
       name: "Jabu",
       phone: "0821234567",
@@ -183,7 +182,8 @@ describe("POST /public/bookings/:companyId", () => {
     });
     await flush();
     expect(sendWhatsapp).toHaveBeenCalledTimes(1);
-    expect(sendSms).toHaveBeenCalledTimes(1);
+    expect(sendWhatsapp.mock.calls[0][1]).toMatchObject({ companyName: "Mthembu Plumbing", template: "booking_received" });
+    expect(sendSms).not.toHaveBeenCalled();
   });
 
   it("sends nothing when customer messages are switched off, and bounds every field", async () => {

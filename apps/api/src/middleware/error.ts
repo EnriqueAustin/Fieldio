@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { ZodError } from 'zod';
+import { MulterError } from 'multer';
 import { logger } from '../utils/logger';
 import { reportError } from '../instrument';
 
@@ -42,6 +43,15 @@ export const errorHandler = (
                 field: e.path.join('.'),
                 message: e.message,
             })),
+        });
+        return;
+    }
+
+    if (err instanceof MulterError) {
+        const tooBig = err.code === 'LIMIT_FILE_SIZE';
+        res.status(tooBig ? StatusCodes.REQUEST_TOO_LONG : StatusCodes.BAD_REQUEST).json({
+            status: 'error',
+            message: tooBig ? 'That file is too large' : 'The upload could not be read',
         });
         return;
     }

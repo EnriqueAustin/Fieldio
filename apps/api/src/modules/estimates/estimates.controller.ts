@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
+import { declineBodySchema } from './quote-tracking';
 import { estimateService } from './estimates.service';
 
 export const estimateController = {
@@ -34,7 +35,7 @@ export const estimateController = {
     },
 
     decline: async (req: Request, res: Response) => {
-        const estimate = await estimateService.decline(req.params.id, req.user!.companyId);
+        const estimate = await estimateService.decline(req.params.id, req.user!.companyId, declineBodySchema.parse(req.body ?? {}));
         res.status(StatusCodes.OK).json({ status: 'success', data: { estimate } });
     },
 

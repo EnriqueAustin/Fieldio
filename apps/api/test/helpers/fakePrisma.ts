@@ -181,7 +181,14 @@ class Table {
 
     async updateMany(args: any) {
         const affected = this.rows.filter((r) => matchWhere(r, args.where));
-        for (const row of affected) Object.assign(row, args.data);
+        for (const row of affected) {
+            for (const [k, v] of Object.entries<any>(args.data ?? {})) {
+                const op = v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Date) ? v : null;
+                if (op && 'increment' in op) row[k] = Number(row[k] ?? 0) + op.increment;
+                else if (op && 'decrement' in op) row[k] = Number(row[k] ?? 0) - op.decrement;
+                else row[k] = v;
+            }
+        }
         return { count: affected.length };
     }
 
@@ -288,6 +295,7 @@ export function createFakePrisma() {
         smsMessage: table('smsMessage'),
         notificationLog: table('notificationLog'),
         jobTemplate: table('jobTemplate'),
+        callLog: table('callLog'),
         // Web Push devices (push.test.ts); endpoint is unique like the real model.
         pushSubscription: table('pushSubscription', [['endpoint']]),
         // Raw SQL is not modelled; analytics uses it only for a top-techs

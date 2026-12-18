@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { logger } from '../../utils/logger';
 
 // Automated customer notifications. One template per lifecycle event. Stored on
 // company settings (company.settings.notifications) — no dedicated table.
@@ -108,7 +109,7 @@ const templatesShape = NOTIFICATION_EVENTS.reduce(
         acc[event] = templateSchema.default(defaultNotificationTemplates[event]);
         return acc;
     },
-    {} as Record<NotificationEvent, z.ZodDefault<typeof templateSchema>>
+    {} as Record<NotificationEvent, z.ZodDefault<typeof templateSchema>>,
 );
 
 export const notificationSettingsSchema = z
@@ -126,10 +127,29 @@ export const defaultNotificationSettings: NotificationSettings = {
     templates: defaultNotificationTemplates,
 };
 
-// Same interpolation the dunning templates use: {{token}} replaced from vars,
-// unknown tokens collapse to empty string.
-const interpolate = (s: string, vars: Record<string, string | number>) =>
-    s.replace(/\{\{(\w+)\}\}/g, (_, k) => String(vars[k] ?? ''));
+const lookupTag = (vars: Record<string, unknown>, key: string): unknown => {
+    if (key in vars) return vars[key];
+    return key
+        .split('.')
+        .reduce<unknown>(
+            (acc, part) => (acc && typeof acc === 'object' ? (acc as Record<string, unknown>)[part] : undefined),
+            vars,
+        );
+};
+
+/**
+ * Replaces {{token}} and dotted {{customer.name}} tags from vars (flat dotted
+ * keys or nested objects). Unknown tags render empty, never as raw braces.
+ */
+export const interpolate = (s: string, vars: Record<string, unknown>): string =>
+    s.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, k: string) => {
+        const value = lookupTag(vars, k);
+        if (value === undefined || value === null) {
+            logger.warn({ tag: k }, 'Template tag has no value; rendering empty');
+            return '';
+        }
+        return String(value);
+    });
 
 /**
  * Render a single template against supplied variables. Triggers that already
@@ -137,7 +157,7 @@ const interpolate = (s: string, vars: Record<string, string | number>) =>
  */
 export function renderNotificationTemplate(
     template: NotificationTemplate,
-    vars: Record<string, string | number>
+    vars: Record<string, string | number>,
 ): { channel: NotificationChannel; subject: string; body: string } {
     return {
         channel: template.channel,
@@ -154,7 +174,7 @@ export function renderNotificationTemplate(
 export function renderNotificationForEvent(
     settings: NotificationSettings,
     event: NotificationEvent,
-    vars: Record<string, string | number>
+    vars: Record<string, string | number>,
 ): { channel: NotificationChannel; subject: string; body: string } | null {
     if (!settings?.enabled) return null;
     const template = settings.templates?.[event];
@@ -180,12 +200,8 @@ const LEGACY_DEFAULT_BODIES: Partial<Record<NotificationEvent, string[]>> = {
 };
 
 /** True when a stored template is still the shipped default (no company edits). */
-export function isDefaultNotificationTemplate(
-    event: NotificationEvent,
-    template: NotificationTemplate
-): boolean {
+export function isDefaultNotificationTemplate(event: NotificationEvent, template: NotificationTemplate): boolean {
     const def = defaultNotificationTemplates[event];
-    const bodyIsDefault =
-        template.body === def.body || (LEGACY_DEFAULT_BODIES[event] ?? []).includes(template.body);
+    const bodyIsDefault = template.body === def.body || (LEGACY_DEFAULT_BODIES[event] ?? []).includes(template.body);
     return template.channel === def.channel && (template.subject ?? '') === def.subject && bodyIsDefault;
 }

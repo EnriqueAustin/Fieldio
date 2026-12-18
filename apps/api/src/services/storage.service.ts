@@ -34,6 +34,24 @@ const publicUrl = (key: string) => {
     return `https://${config.S3_BUCKET}.s3.${config.S3_REGION}.amazonaws.com/${key}`;
 };
 
+/** Short enough that a leaked link soon dies, long enough to cover a page that stays open. */
+export const READ_URL_TTL_SECONDS = 60 * 60;
+
+/**
+ * The object key inside a stored URL. Read from the path rather than a fixed
+ * prefix so rows written under an earlier S3_PUBLIC_URL or endpoint still resolve.
+ */
+export const objectKeyFromUrl = (url: string): string | null => {
+    let path: string;
+    try {
+        path = new URL(url).pathname;
+    } catch {
+        return null;
+    }
+    const at = path.indexOf('/companies/');
+    return at >= 0 ? decodeURIComponent(path.slice(at + 1)) : null;
+};
+
 export const storageService = {
     /**
      * Upload an image buffer + generate a thumbnail. Strips EXIF.
@@ -85,6 +103,17 @@ export const storageService = {
             new GetObjectCommand({ Bucket: config.S3_BUCKET!, Key: key }),
             { expiresIn: expiresInSeconds }
         );
+    },
+
+    /**
+     * A short-lived signed URL for an object we stored. Without storage configured,
+     * or for a URL outside the company's own prefix, the stored URL is returned as-is.
+     */
+    signedReadUrl: async (storedUrl: string, companyId: string, expiresInSeconds = READ_URL_TTL_SECONDS) => {
+        if (!isStorageConfigured()) return storedUrl;
+        const key = objectKeyFromUrl(storedUrl);
+        if (!key || !key.startsWith(`companies/${companyId}/`)) return storedUrl;
+        return storageService.presignGet(key, expiresInSeconds);
     },
 
     deleteObject: async (key: string) => {

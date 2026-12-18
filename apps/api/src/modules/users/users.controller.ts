@@ -11,8 +11,13 @@ export const userController = {
     },
 
     create: async (req: Request, res: Response) => {
-        const user = await userService.create(req.user!.companyId, req.body);
-        res.status(StatusCodes.CREATED).json({ status: 'success', data: { user } });
+        const { user, inviteSent } = await userService.create(req.user!.companyId, req.body);
+        res.status(StatusCodes.CREATED).json({ status: 'success', data: { user, inviteSent } });
+    },
+
+    resendInvite: async (req: Request, res: Response) => {
+        const { inviteSent } = await userService.resendInvite(req.params.id, req.user!.companyId);
+        res.status(StatusCodes.OK).json({ status: 'success', data: { inviteSent } });
     },
 
     update: async (req: Request, res: Response) => {
