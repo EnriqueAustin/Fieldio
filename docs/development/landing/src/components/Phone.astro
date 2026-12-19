@@ -1,0 +1,24 @@
+---
+import { Image } from "astro:assets";
+import type { ImageMetadata } from "astro";
+interface Props {
+  src: ImageMetadata;
+  alt: string;
+  class?: string;
+  eager?: boolean;
+  sizes?: string;
+  compact?: boolean;
+}
+const { src, alt, class: cls = "", eager = false, sizes = "(min-width: 1024px) 320px, 70vw", compact = false } = Astro.props;
+---
+<div class:list={[compact ? "rounded-[1.4rem] p-1.5" : "rounded-[var(--radius-frame)] p-2.5", "bg-ink shadow-[0_30px_60px_-30px_rgb(15_23_42/0.45)]", cls]}>
+  <Image
+    src={src}
+    alt={alt}
+    widths={compact ? [240, 400] : [360, 540, 720, 1080]}
+    sizes={sizes}
+    loading={eager ? "eager" : "lazy"}
+    fetchpriority={eager ? "high" : "auto"}
+    class:list={["block h-auto w-full bg-white", compact ? "rounded-[1rem]" : "rounded-[calc(var(--radius-frame)-0.6rem)]"]}
+  />
+</div>

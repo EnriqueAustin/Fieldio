@@ -4,7 +4,11 @@
     {
       "name": "web",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["next", "dev", "--turbo"],
+      "runtimeArgs": [
+        "next",
+        "dev",
+        "--turbo"
+      ],
       "port": 3000,
       "autoPort": false,
       "cwd": "apps/web"
@@ -12,7 +16,10 @@
     {
       "name": "api",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
       "port": 3001,
       "autoPort": false,
       "cwd": "apps/api"
@@ -20,20 +27,46 @@
     {
       "name": "web-prod",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["next", "start", "-p", "3010"],
+      "runtimeArgs": [
+        "next",
+        "start",
+        "-p",
+        "3010"
+      ],
       "port": 3010,
       "autoPort": false,
       "cwd": "apps/web",
-      "env": { "NEXT_DIST_DIR": ".next-prod" }
+      "env": {
+        "NEXT_DIST_DIR": ".next-prod"
+      }
     },
     {
       "name": "api-prod-check",
       "runtimeExecutable": "npx",
-      "runtimeArgs": ["tsx", "src/server.ts"],
+      "runtimeArgs": [
+        "tsx",
+        "src/server.ts"
+      ],
       "port": 3011,
       "autoPort": false,
       "cwd": "apps/api",
-      "env": { "PORT": "3011", "WEB_URL": "http://localhost:3010" }
+      "env": {
+        "PORT": "3011",
+        "WEB_URL": "http://localhost:3010"
+      }
+    },
+    {
+      "name": "landing",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "astro",
+        "dev",
+        "--port",
+        "4321"
+      ],
+      "port": 4321,
+      "autoPort": false,
+      "cwd": "docs/development/landing"
     }
   ]
 }

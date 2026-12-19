@@ -1,0 +1,368 @@
+---
+import { Image, getImage } from "astro:assets";
+import Base from "@/layouts/Base.astro";
+import Logo from "@/components/Logo.astro";
+import Phone from "@/components/Phone.astro";
+import WhatsAppButton from "@/components/WhatsAppButton.astro";
+import OfficeTabs, { type OfficeView } from "@/components/OfficeTabs";
+import Faq from "@/components/Faq";
+import { Check, ChevronDown, CloudOff, EyeOff, Lock, MapPin, Timer } from "lucide-react";
+import { faqs, featureGroups, foundingHref, plans, whatsapp } from "@/data/site";
+
+import techToday from "@/assets/phone/phone-tech-today.png";
+import officeJobs from "@/assets/phone/phone-office-jobs-list.png";
+import techWeek from "@/assets/phone/phone-tech-week-schedule.png";
+import techJobCard from "@/assets/phone/phone-tech-job-card.png";
+import techChecklist from "@/assets/phone/phone-tech-checklist.png";
+import techPhotos from "@/assets/phone/phone-tech-photos.png";
+import techLineItems from "@/assets/phone/phone-tech-line-items.png";
+import techSignature from "@/assets/phone/phone-tech-customer-signature.png";
+import techForms from "@/assets/phone/phone-tech-forms-coc.png";
+import officeInvoice from "@/assets/phone/phone-office-invoice-detail.png";
+import officeQuote from "@/assets/phone/phone-office-quote-detail.png";
+import deskToday from "@/assets/desktop/01-dashboard-today.png";
+import deskJobs from "@/assets/desktop/02-jobs-list.png";
+import deskDispatch from "@/assets/desktop/03-dispatch-board.png";
+import deskWeek from "@/assets/desktop/04-dispatch-week.png";
+import deskDebtors from "@/assets/desktop/08-invoices-aged-debtors.png";
+
+const steps = [
+  { title: "Booked", body: "The office logs the call, or the customer books on your online booking page.", img: officeJobs, alt: "Jobs list on a phone with status filters and a burst pipe repair marked urgent." },
+  { title: "Scheduled", body: "Drag the job onto a tech's day. It shows up in their week on their phone.", img: techWeek, alt: "A technician's week schedule with today's jobs listed by time." },
+  { title: "On the way", body: "One tap opens Google Maps or Waze. Another sends the customer a WhatsApp. The job clock starts by itself.", img: techToday, alt: "Today screen showing the next job with Navigate, Waze, Call and WhatsApp buttons." },
+  { title: "On site", body: "The office's checklist is on the job. Required items must be ticked before the job can close.", img: techChecklist, alt: "Service checklist with three of seven items ticked." },
+  { title: "Photos and notes", body: "Before and after photos with captions, markup, notes and voice dictation, all kept on the job.", img: techPhotos, alt: "Job photos screen with before and after tabs and a take photo button." },
+  { title: "Parts and labour", body: "Your tech adds parts and labour from the price book. They see quantities, never your prices.", img: techLineItems, alt: "Line items on the technician app showing parts and quantities with no prices." },
+  { title: "Signed off", body: "The customer signs on the phone before the job is marked done.", img: techSignature, alt: "Customer signature captured on the phone." },
+  { title: "Invoiced", body: "The office emails a VAT invoice with a PayFast or Stripe pay link.", img: officeInvoice, alt: "Paid tax invoice of R5 209,50 on a phone." },
+];
+
+const officeSrc = [
+  { id: "today", label: "Today", img: deskToday, caption: "Who is on site, who is on the way, what is unassigned, emergencies, and jobs ready to invoice.", alt: "Today board for Ridgeway Plumbing & Gas." },
+  { id: "dispatch", label: "Dispatch", img: deskDispatch, caption: "Drag unscheduled jobs onto a tech's day. Ask for a suggested tech, and tick a box to tell the customer when you move a job.", alt: "Dispatch board with technicians in rows and jobs on a timeline." },
+  { id: "week", label: "Week", img: deskWeek, caption: "See the whole team's week and find free slots before you promise a date.", alt: "Week view of the dispatch board." },
+  { id: "jobs", label: "Jobs", img: deskJobs, caption: "Filter by status, tech, date and branch. Act on many jobs at once and export the list.", alt: "Jobs list with filters and status badges." },
+];
+const officeViews: OfficeView[] = await Promise.all(
+  officeSrc.map(async (v) => {
+    const out = await getImage({ src: v.img, widths: [800, 1200, 1800, 2400], format: "webp" });
+    return {
+      id: v.id,
+      label: v.label,
+      caption: v.caption,
+      img: { src: out.src, srcset: out.srcSet.attribute, width: v.img.width, height: v.img.height, alt: v.alt },
+    };
+  }),
+);
+
+const rand = (n: number) => `R${n.toLocaleString("en-ZA").replace(/\s/g, "\u00a0")}`;
+---
+
+<Base>
+  <a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-white focus:px-4 focus:py-2">Skip to content</a>
+
+  <header class="mx-auto flex max-w-[84rem] items-center justify-between gap-4 px-5 pt-5 sm:px-8 sm:pt-7">
+    <a href="/" rel="home" aria-label="Fieldio home" class="inline-flex min-h-11 items-center"><Logo /></a>
+    <nav aria-label="Main" class="flex items-center gap-6 text-base font-medium">
+      <a href="#pricing" class="inline-flex min-h-11 items-center text-ink-soft hover:text-ink">Pricing</a>
+      <a href="#questions" class="hidden min-h-11 items-center text-ink-soft hover:text-ink sm:inline-flex">Questions</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <!-- Opening -->
+    <section id="top" class="mx-auto max-w-[84rem] px-5 pb-12 pt-10 sm:px-8 lg:pb-24 lg:pt-14">
+      <h1 class="wrap-balance text-[clamp(2.25rem,7.4vw,6rem)] font-[720] leading-[0.97] tracking-[-0.032em]">
+        Job management for <span class="lg:block">South African trades</span>
+      </h1>
+      <div class="mt-8 grid gap-10 lg:mt-12 lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-16 xl:grid-cols-[minmax(0,1fr)_24rem]">
+        <div class="flex flex-col gap-7">
+          <p class="wrap-pretty max-w-[40ch] text-[clamp(1.125rem,1.6vw,1.5rem)] leading-normal text-ink-soft">
+            Quotes, scheduling, plumbing CoCs and VAT invoices in rand. Your techs get a phone app that keeps their jobs on hand when the signal drops.
+          </p>
+          <div class="flex flex-col items-start gap-3">
+            <WhatsAppButton />
+            <p class="text-[0.95rem] text-mute">14 days free. We set it up with you on WhatsApp, <span class="whitespace-nowrap tabular">073 859 5637</span>.</p>
+          </div>
+          <p class="max-w-[40ch] rounded-2xl bg-copper-wash px-4 py-3 text-[0.98rem] leading-snug text-ink">
+            <strong class="font-semibold text-copper-deep">Founding offer:</strong> the first 10 firms get Team at <span class="tabular">R499</span> a month, locked for 12 months. <a href="#pricing" class="font-semibold underline decoration-copper/50 underline-offset-4 hover:decoration-copper">See plans</a>
+          </p>
+        </div>
+        <div class="mx-auto w-full max-w-[19rem] sm:max-w-[21rem] lg:max-w-none">
+          <Phone src={techToday} alt="Fieldio technician app: Sipho's next job, a bathroom renovation in Randburg, with Navigate, Waze, Call and WhatsApp buttons." eager sizes="(min-width: 1280px) 24rem, (min-width: 1024px) 22rem, 80vw" />
+        </div>
+      </div>
+    </section>
+
+    <!-- One job, booked to invoiced -->
+    <section id="how" aria-labelledby="how-title" class="border-t border-line bg-white">
+      <div class="mx-auto max-w-[84rem] px-5 py-16 sm:px-8 lg:py-28">
+        <div class="max-w-[40rem]">
+          <h2 id="how-title" class="wrap-balance text-[clamp(2rem,4.2vw,3.6rem)] font-[680] leading-[1.03] tracking-[-0.025em]">One job, from booked to invoiced</h2>
+          <p class="mt-4 text-lg leading-relaxed text-ink-soft">Follow a job through Fieldio. The office and the tech work on the same record, so nothing is retyped.</p>
+        </div>
+
+        <div class="mt-12 lg:mt-20 lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-20 xl:grid-cols-[minmax(0,1fr)_24rem]">
+          <ol data-journey class="relative pl-12 lg:pb-[22vh] lg:pl-14">
+            <span aria-hidden="true" class="absolute bottom-10 left-[15px] top-10 w-0.5 bg-line lg:bottom-[34vh]"></span>
+            {steps.map((s, i) => (
+              <li data-step={i} class="group relative py-6 lg:flex lg:min-h-[44vh] lg:items-center lg:py-0">
+                <span aria-hidden="true" class="absolute -left-12 top-6 grid size-8 place-items-center rounded-full border-2 border-brand bg-white text-sm font-semibold text-brand tabular transition-colors duration-300 motion-reduce:transition-none lg:-left-14 lg:top-1/2 lg:-translate-y-1/2 lg:border-line lg:text-mute lg:group-data-[active]:border-brand lg:group-data-[active]:bg-brand lg:group-data-[active]:text-white">{i + 1}</span>
+                <div class="grid items-start gap-5 sm:grid-cols-[minmax(0,1fr)_8.5rem] lg:block lg:max-w-[32rem]">
+                  <div>
+                    <h3 class="text-[clamp(1.375rem,2.6vw,2.4rem)] font-[680] leading-tight tracking-[-0.02em] transition-colors duration-300 motion-reduce:transition-none lg:text-mute lg:group-data-[active]:text-ink">{s.title}</h3>
+                    <p class="mt-2 text-[1.0625rem] leading-relaxed text-ink-soft lg:mt-3 lg:text-lg">{s.body}</p>
+                  </div>
+                  <div class="max-h-56 overflow-hidden [mask-image:linear-gradient(to_bottom,black_65%,transparent)] sm:max-h-none sm:[mask-image:none] lg:hidden">
+                    <Phone src={s.img} alt={s.alt} compact class="max-w-[13rem] sm:max-w-none" sizes="(min-width: 640px) 8.5rem, 13rem" />
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <div class="hidden lg:block">
+            <div class="sticky top-[max(2rem,calc(50svh-26rem))]">
+              <div class="relative mx-auto w-[min(100%,calc((100svh-6rem)*0.4621))] rounded-[var(--radius-frame)] bg-ink p-2.5 shadow-[0_30px_60px_-30px_rgb(15_23_42/0.45)]">
+                <div class="relative aspect-[1170/2532] overflow-hidden rounded-[calc(var(--radius-frame)-0.6rem)] bg-white">
+                  {steps.map((s, i) => (
+                    <Image
+                      src={s.img}
+                      alt={s.alt}
+                      data-screen={i}
+                      widths={[400, 720]}
+                      sizes="24rem"
+                      class:list={["absolute inset-0 h-full w-full object-cover object-top transition-opacity duration-500 motion-reduce:transition-none", i === 0 ? "opacity-100" : "opacity-0"]}
+                      aria-hidden={i === 0 ? undefined : "true"}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- The office -->
+    <section aria-labelledby="office-title" class="bg-ink text-white">
+      <div class="mx-auto max-w-[84rem] px-5 py-16 sm:px-8 lg:py-28">
+        <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-end">
+          <h2 id="office-title" class="wrap-balance text-[clamp(2rem,4.2vw,3.6rem)] font-[680] leading-[1.03] tracking-[-0.025em]">The office sees every van, every job, every day</h2>
+          <p class="max-w-[46ch] text-lg leading-relaxed text-white/75 lg:justify-self-end">Plan the day on a big screen. Live locations show when your techs share them, and job status updates as they tap through the day.</p>
+        </div>
+        <div class="mt-12">
+          <OfficeTabs client:idle views={officeViews} />
+        </div>
+      </div>
+    </section>
+
+    <!-- The van -->
+    <section aria-labelledby="van-title" class="mx-auto max-w-[84rem] px-5 py-16 sm:px-8 lg:py-28">
+      <div class="grid gap-14 lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] lg:items-center lg:gap-20">
+        <div>
+          <h2 id="van-title" class="wrap-balance text-[clamp(2rem,4.2vw,3.6rem)] font-[680] leading-[1.03] tracking-[-0.025em]">Your techs get the job, not the paperwork</h2>
+          <ul class="mt-10 grid gap-8 sm:grid-cols-2">
+            <li class="flex gap-4">
+              <Timer aria-hidden="true" className="mt-0.5 size-6 shrink-0 text-brand" />
+              <div><h3 class="text-lg font-semibold">No timesheets</h3><p class="mt-1.5 leading-relaxed text-ink-soft">Assigned, on the way, on site, done. The status a tech taps runs the job clock. The office corrects it if needed.</p></div>
+            </li>
+            <li class="flex gap-4">
+              <EyeOff aria-hidden="true" className="mt-0.5 size-6 shrink-0 text-brand" />
+              <div><h3 class="text-lg font-semibold">Prices stay private</h3><p class="mt-1.5 leading-relaxed text-ink-soft">Techs add parts and labour from your price book. They see items and quantities only, never prices or costs.</p></div>
+            </li>
+            <li class="flex gap-4">
+              <CloudOff aria-hidden="true" className="mt-0.5 size-6 shrink-0 text-brand" />
+              <div><h3 class="text-lg font-semibold">Patchy signal is fine</h3><p class="mt-1.5 leading-relaxed text-ink-soft">Loaded jobs stay on the phone. Actions wait and go through when the connection comes back.</p></div>
+            </li>
+            <li class="flex gap-4">
+              <MapPin aria-hidden="true" className="mt-0.5 size-6 shrink-0 text-brand" />
+              <div><h3 class="text-lg font-semibold">Today's route</h3><p class="mt-1.5 leading-relaxed text-ink-soft">The next job first, then the day's stops with driving time, and the week ahead.</p></div>
+            </li>
+          </ul>
+        </div>
+        <div class="grid grid-cols-2 items-start gap-4 sm:gap-6">
+          <Phone src={techJobCard} alt="Job card for a bathroom renovation with status progress and contact buttons." sizes="(min-width: 1024px) 18vw, 45vw" />
+          <Phone src={techLineItems} alt="Line items added by a technician: labour, copper pipe and PVC drain pipe, quantities only." class="mt-16" sizes="(min-width: 1024px) 18vw, 45vw" />
+        </div>
+      </div>
+    </section>
+
+    <!-- Compliance -->
+    <section aria-labelledby="coc-title" class="bg-copper-wash">
+      <div class="mx-auto grid max-w-[84rem] gap-12 px-5 py-16 sm:px-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:items-center lg:gap-20 lg:py-28">
+        <div class="order-2 lg:order-1">
+          <div class="overflow-hidden rounded-3xl bg-white shadow-[0_24px_50px_-30px_rgb(154_85_38/0.5)] ring-1 ring-copper/20">
+            <div class="aspect-[5/4] overflow-hidden">
+              <Image src={techForms} alt="Forms and compliance list on the technician app: Plumbing Certificate of Compliance (PIRB CoC), geyser inspection report, job completion report and site safety assessment." widths={[600, 900, 1170]} sizes="(min-width: 1024px) 40vw, 100vw" class="h-auto w-full -translate-y-[8%] scale-[1.06] origin-top" />
+            </div>
+          </div>
+        </div>
+        <div class="order-1 lg:order-2">
+          <h2 id="coc-title" class="wrap-balance text-[clamp(2rem,4.2vw,3.6rem)] font-[680] leading-[1.03] tracking-[-0.025em]">Plumbing CoCs filled in on site, kept with the job</h2>
+          <p class="mt-5 max-w-[48ch] text-lg leading-relaxed text-ink-soft">Fieldio includes a digital Plumbing Certificate of Compliance (PIRB CoC), plus geyser inspection, job completion and site safety forms. For other trades, the checklists, job completion and site safety forms work the same way.</p>
+          <p class="mt-6 flex max-w-[48ch] gap-3 text-lg leading-relaxed">
+            <Lock aria-hidden="true" className="mt-1 size-5 shrink-0 text-copper-deep" />
+            <span><strong class="font-semibold">Only the people you allow can issue a CoC.</strong></span>
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Getting paid -->
+    <section aria-labelledby="paid-title" class="mx-auto max-w-[84rem] px-5 py-16 sm:px-8 lg:py-28">
+      <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-end">
+        <h2 id="paid-title" class="wrap-balance text-[clamp(2rem,4.2vw,3.6rem)] font-[680] leading-[1.03] tracking-[-0.025em]">Quotes out, invoices out, money in</h2>
+        <p class="max-w-[46ch] text-lg leading-relaxed text-ink-soft lg:justify-self-end">Everything is in rand with 15% VAT, and every invoice links back to the job it came from.</p>
+      </div>
+      <div class="mt-12 grid gap-10 lg:grid-cols-[minmax(0,8fr)_minmax(0,3fr)] lg:gap-12">
+        <figure class="flex flex-col gap-4">
+          <div class="overflow-hidden rounded-2xl bg-white ring-1 ring-line">
+            <Image src={deskDebtors} alt="Invoices screen with aged debtors totals by age bracket." widths={[800, 1200, 1800, 2400]} sizes="(min-width: 1024px) 66vw, 100vw" class="block h-auto w-full" />
+          </div>
+          <figcaption class="text-[0.95rem] text-mute">Aged debtors, overdue reminders, statements and credit notes, on one screen.</figcaption>
+        </figure>
+        <div class="grid gap-8 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)] lg:grid-cols-1">
+          <Phone src={officeQuote} alt="Approved quote for R21 030,00 with line items." class="max-w-[14rem]" sizes="14rem" />
+          <ul class="flex flex-col gap-4 text-[1.0625rem] leading-relaxed text-ink-soft">
+            <li><strong class="font-semibold text-ink">Quotes</strong> from the price book, with good, better and best options, deposits and e-signature approval.</li>
+            <li><strong class="font-semibold text-ink">Tax invoices</strong> as PDFs, emailed with a PayFast or Stripe pay link.</li>
+            <li><strong class="font-semibold text-ink">Sage-ready exports</strong> with a reconciliation report.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Everything else -->
+    <section aria-labelledby="all-title" class="border-y border-line bg-white">
+      <div class="mx-auto max-w-[84rem] px-5 py-16 sm:px-8 lg:py-24">
+        <h2 id="all-title" class="text-[clamp(1.6rem,2.8vw,2.4rem)] font-[680] leading-tight tracking-[-0.02em]">Also in Fieldio</h2>
+        <div class="mt-10 grid gap-x-10 gap-y-12 sm:grid-cols-2 xl:grid-cols-4">
+          {featureGroups.map((g) => (
+            <details data-feature-group open class="group/f">
+              <summary class="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 border-b border-ink pb-3 text-lg font-semibold md:pointer-events-none [&::-webkit-details-marker]:hidden">
+                <h3>{g.title}</h3>
+                <ChevronDown aria-hidden="true" className="size-5 text-brand transition-transform group-open/f:rotate-180 motion-reduce:transition-none md:hidden" />
+              </summary>
+              <ul class="mt-4 flex flex-col gap-3 text-[0.98rem] leading-snug text-ink-soft">
+                {g.items.map((item) => (
+                  <li class="flex gap-2.5"><Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-brand" />{item}</li>
+                ))}
+              </ul>
+            </details>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Pricing -->
+    <section id="pricing" aria-labelledby="pricing-title" class="mx-auto max-w-[84rem] scroll-mt-6 px-5 py-16 sm:px-8 lg:py-28">
+      <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-end">
+        <h2 id="pricing-title" class="wrap-balance text-[clamp(2rem,4.2vw,3.6rem)] font-[680] leading-[1.03] tracking-[-0.025em]">One flat price for your business</h2>
+        <p class="max-w-[46ch] text-lg leading-relaxed text-ink-soft lg:justify-self-end">Not per user. Pick the plan that covers the people who log in.</p>
+      </div>
+
+      <div class="mt-12 grid gap-4 md:grid-cols-3">
+        {plans.map((p) => (
+          <div class:list={["flex min-w-0 flex-col rounded-3xl p-6 sm:p-8", "founding" in p ? "bg-ink text-white" : "bg-white ring-1 ring-line"]}>
+            <h3 class="text-xl font-semibold">{p.name}</h3>
+            <p class:list={["mt-1", "founding" in p ? "text-white/70" : "text-mute"]}>{p.users}</p>
+            <p class="mt-8 flex flex-wrap items-baseline gap-x-1.5">
+              <span class="tabular text-[2.8rem] font-[720] leading-none tracking-[-0.02em]">{rand(p.price)}</span>
+              <span class:list={["founding" in p ? "text-white/70" : "text-mute"]}>per month</span>
+            </p>
+            <p class:list={["mt-5 leading-relaxed", "founding" in p ? "text-white/80" : "text-ink-soft"]}>{p.fit}</p>
+            {"founding" in p && (
+              <p class="mt-6 rounded-2xl bg-copper-deep px-4 py-3.5 leading-snug text-white">
+                <strong class="font-semibold">Founding offer:</strong> the first 10 firms get Team at <span class="tabular font-semibold">{rand(p.founding)}</span> a month, locked for 12 months.
+                <a href={foundingHref} target="_blank" rel="noopener" class="mt-2 inline-flex min-h-11 items-center font-semibold underline decoration-white/60 underline-offset-4 hover:decoration-white">Ask for the founding offer</a>
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
+      <div class="mt-10 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:gap-6">
+        <WhatsAppButton />
+        <p class="text-[0.95rem] text-mute">Every plan starts with 14 days free.</p>
+      </div>
+    </section>
+
+    <!-- Questions -->
+    <section id="questions" aria-labelledby="faq-title" class="border-t border-line bg-white">
+      <div class="mx-auto grid max-w-[84rem] gap-10 px-5 py-16 sm:px-8 lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)] lg:gap-20 lg:py-28">
+        <h2 id="faq-title" class="text-[clamp(2rem,4.2vw,3.6rem)] font-[680] leading-[1.03] tracking-[-0.025em]">Questions</h2>
+        <Faq client:visible items={faqs} />
+      </div>
+    </section>
+
+    <!-- Close -->
+    <section id="start" aria-labelledby="close-title" class="bg-brand text-white">
+      <div class="mx-auto flex max-w-[84rem] flex-col gap-8 px-5 py-20 sm:px-8 lg:flex-row lg:items-end lg:justify-between lg:py-28">
+        <div>
+          <h2 id="close-title" class="wrap-balance text-[clamp(2.2rem,5.6vw,5rem)] font-[720] leading-[1] tracking-[-0.03em]">Try it on next week's jobs</h2>
+          <p class="mt-5 max-w-[44ch] text-lg leading-relaxed text-white">
+            WhatsApp us on <a href={whatsapp.href} target="_blank" rel="noopener" class="font-semibold text-white underline decoration-white/50 underline-offset-4 hover:decoration-white tabular">{whatsapp.display}</a>. We'll set up your company with you, and you get 14 days free.
+          </p>
+        </div>
+        <WhatsAppButton variant="light" class="self-start lg:self-auto" />
+      </div>
+    </section>
+  </main>
+
+  <footer class="bg-ink text-white/70">
+    <div class="mx-auto flex max-w-[84rem] flex-col gap-6 px-5 pb-12 pt-12 sm:px-8 md:flex-row md:items-center md:justify-between lg:pb-12">
+      <Logo dark />
+      <p class="text-[0.95rem]">Job management for South African trades. Screens show the Ridgeway Plumbing &amp; Gas demo company.</p>
+    </div>
+  </footer>
+
+  <!-- Phone-only WhatsApp bar, shown once the opening scrolls away -->
+  <div data-sticky-cta class="fixed inset-x-0 bottom-0 z-40 translate-y-full border-t border-line bg-white/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 backdrop-blur transition-transform duration-300 motion-reduce:transition-none data-[show]:translate-y-0 lg:hidden" aria-hidden="true">
+    <WhatsAppButton class="w-full" tabindex={-1} />
+  </div>
+</Base>
+
+<script>
+  const steps = [...document.querySelectorAll<HTMLElement>("[data-step]")];
+  const screens = [...document.querySelectorAll<HTMLElement>("[data-screen]")];
+  const desktop = window.matchMedia("(min-width: 1024px)");
+
+  const activate = (i: number) => {
+    steps.forEach((s, j) => s.toggleAttribute("data-active", i === j));
+    screens.forEach((img, j) => {
+      img.classList.toggle("opacity-100", i === j);
+      img.classList.toggle("opacity-0", i !== j);
+      if (i === j) img.removeAttribute("aria-hidden");
+      else img.setAttribute("aria-hidden", "true");
+    });
+  };
+  activate(0);
+
+  const journey = new IntersectionObserver(
+    (entries) => {
+      if (!desktop.matches) return;
+      for (const e of entries) if (e.isIntersecting) activate(Number((e.target as HTMLElement).dataset.step));
+    },
+    { rootMargin: "-45% 0px -45% 0px" },
+  );
+  steps.forEach((s) => journey.observe(s));
+
+  if (!window.matchMedia("(min-width: 768px)").matches) {
+    document.querySelectorAll("[data-feature-group]").forEach((d) => d.removeAttribute("open"));
+  }
+
+  const bar = document.querySelector<HTMLElement>("[data-sticky-cta]");
+  const top = document.getElementById("top");
+  const end = document.getElementById("start");
+  if (bar && top && end) {
+    let pastTop = false;
+    let atEnd = false;
+    const sync = () => {
+      const show = pastTop && !atEnd;
+      bar.toggleAttribute("data-show", show);
+      bar.setAttribute("aria-hidden", String(!show));
+      bar.querySelector("a")?.setAttribute("tabindex", show ? "0" : "-1");
+    };
+    new IntersectionObserver(([e]) => { pastTop = !e.isIntersecting; sync(); }).observe(top);
+    new IntersectionObserver(([e]) => { atEnd = e.isIntersecting; sync(); }).observe(end);
+  }
+</script>
