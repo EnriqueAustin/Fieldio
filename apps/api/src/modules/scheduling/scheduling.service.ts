@@ -8,11 +8,11 @@ import { notificationService } from '../../services/notifications/notification.s
 import { config } from '../../config/env';
 import { PUBLIC_USER_SELECT } from '../../utils/publicSelects';
 import { logger } from '../../utils/logger';
-import { formatInTimeZone, getCompanyTimezone } from '../../utils/timezone';
+import { formatInTimeZone, getCompanyTimezone, startOfDayInTimeZone } from '../../utils/timezone';
 import { jobsService } from '../jobs/jobs.service';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { latestFixForJob } from '../tracking/job-location';
-import { estimateEtaMinutes, haversineKm } from '../../utils/eta';
+import { estimateEtaMinutes, haversineKm, type GeoPoint } from '../../utils/eta';
 import { jobPushLink, jobRemovedPushLink } from '../../utils/push-link';
 import { previousAssignees } from '../../utils/reassignment';
 
@@ -25,6 +25,7 @@ const createJobSchema = z.object({
     scheduledEnd: z.string().datetime().or(z.date()),
     techId: z.string().min(1).optional().nullable(),
     vanId: z.string().min(1).optional().nullable(),
+    allowOverlap: z.boolean().optional().default(false),
 });
 
 const updateJobScheduleSchema = z.object({
@@ -34,6 +35,10 @@ const updateJobScheduleSchema = z.object({
     scheduledEnd: z.string().datetime().or(z.date()).optional().nullable(),
     techId: z.string().optional().nullable(),
     vanId: z.string().optional().nullable(),
+    // Book over a clash. The controller restricts this to office roles.
+    allowOverlap: z.boolean().optional().default(false),
+    // Text the customer when the visit time moves; opt-in, ignored for tech-only swaps.
+    notifyCustomer: z.boolean().optional().default(false),
 });
 
 /** Company-scoped assignee checks shared by create + reschedule. */
@@ -61,6 +66,17 @@ async function assertAssigneesInCompany(
 // window matters (conflicts, the tech's week, the board) such a job occupies a
 // default 60-minute slot instead of vanishing or never clashing.
 const DEFAULT_SLOT_MS = 60 * 60 * 1000;
+// suggestTechs scoring weights (points off a perfect 100).
+const SKILL_GAP_PENALTY = 60;
+const CLASH_PENALTY = 50;
+const LEAVE_PENALTY = 1000;
+const DISTANCE_PENALTY_PER_KM = 0.75;
+const DISTANCE_CAP_KM = 40;
+const WORKLOAD_PENALTY_PER_JOB = 2;
+const WORKLOAD_PENALTY_CAP = 10;
+/** A tech's last location ping only counts as "where they are" for this long. */
+const MULTI_DAY_LOOKBACK_MS = 3 * 24 * 60 * 60_000;
+const LIVE_FIX_MAX_AGE_MS = 3 * 60 * 60_000;
 /** The public tracker never shows a fix older than this (e.g. from a previous trip). */
 const TRACKER_FIX_MAX_AGE_MS = 30 * 60_000;
 
@@ -97,17 +113,53 @@ const overlapsWindow = (job: Scheduled, w: TimeWindow) =>
 type BookedStatus = 'ASSIGNED' | 'EN_ROUTE' | 'ON_SITE' | 'PAUSED';
 const BOOKED_STATUSES: BookedStatus[] = ['ASSIGNED', 'EN_ROUTE', 'ON_SITE', 'PAUSED'];
 
+export type ScheduleConflictKind = 'tech' | 'tech_van' | 'van' | 'van_crew';
+
+export interface ScheduleConflict {
+    jobId: string;
+    title: string;
+    start: Date | null;
+    end: Date | null;
+    /** Who holds the clashing job: the tech or the van. */
+    holder: string | null;
+    kind: ScheduleConflictKind;
+}
+
+/**
+ * A double-booking 409 that carries the clashing jobs so the board can offer
+ * "Book anyway". Leave is never overridable.
+ */
+export class ScheduleConflictError extends AppError {
+    constructor(
+        message: string,
+        public readonly conflicts: ScheduleConflict[],
+        public readonly canOverride: boolean,
+    ) {
+        super(message, StatusCodes.CONFLICT);
+    }
+}
+
+const CONFLICT_MESSAGES: Record<ScheduleConflictKind, string> = {
+    tech: 'Tech is already booked',
+    tech_van: "Tech's van is already booked",
+    van: 'Van is already booked',
+    van_crew: 'A van crew member is already booked',
+};
+
 /**
  * Double-booking guard for a job's effective window. A tech is busy when they
  * hold a direct job or a van they crew is booked; a van is busy when it holds a
  * job or one of its crew holds a direct job — the same rule suggestTechs scores.
+ * `allowOverlap` lets an office override book over a clash; leave still blocks.
+ * `onOverride` receives the clashes that were booked over.
  */
 export async function assertNoScheduleConflict(
     companyId: string,
     jobId: string | null, // null for a job not created yet
     w: TimeWindow,
     assignees: { techId: string | null; vanId: string | null },
-) {
+    opts: { allowOverlap?: boolean; onOverride?: (conflicts: ScheduleConflict[]) => void } = {},
+): Promise<void> {
     const { techId, vanId } = assignees;
     if (!techId && !vanId) return;
 
@@ -120,9 +172,10 @@ export async function assertNoScheduleConflict(
         });
         if (leave) {
             const until = leave.end.toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', timeZone: 'Africa/Johannesburg' });
-            throw new AppError(
+            throw new ScheduleConflictError(
                 `Tech is on leave${leave.reason ? ` (${leave.reason})` : ''} until ${until}`,
-                StatusCodes.CONFLICT,
+                [],
+                false,
             );
         }
     }
@@ -162,21 +215,57 @@ export async function assertNoScheduleConflict(
     });
     const clashing = candidates.filter((c) => overlapsWindow(c, w));
 
-    const conflict = (message: string): never => {
-        throw new AppError(message, StatusCodes.CONFLICT);
+    const kindOf = (c: (typeof clashing)[number]): ScheduleConflictKind | null => {
+        if (techId && c.techId === techId) return 'tech';
+        if (techId && c.vanId && techVanIds.includes(c.vanId)) return 'tech_van';
+        if (vanId && c.vanId === vanId) return 'van';
+        if (vanId && c.techId && crewIds.includes(c.techId)) return 'van_crew';
+        return null;
     };
-    if (techId) {
-        const own = clashing.find((c) => c.techId === techId);
-        if (own) conflict(`Tech is already booked: "${own.title}"`);
-        const viaVan = clashing.find((c) => c.vanId && techVanIds.includes(c.vanId));
-        if (viaVan) conflict(`Tech's van is already booked: "${viaVan.title}"`);
+    const KIND_ORDER: ScheduleConflictKind[] = ['tech', 'tech_van', 'van', 'van_crew'];
+    const classified = clashing
+        .flatMap((c) => {
+            const kind = kindOf(c);
+            return kind ? [{ job: c, kind }] : [];
+        })
+        .sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
+    if (classified.length === 0) return;
+
+    const [holderUsers, holderVans] = await Promise.all([
+        prisma.user.findMany({
+            where: { companyId, id: { in: [...new Set(classified.map((c) => c.job.techId).filter((id): id is string => !!id))] } },
+            select: { id: true, firstName: true, lastName: true, email: true },
+        }),
+        prisma.van.findMany({
+            where: { companyId, id: { in: [...new Set(classified.map((c) => c.job.vanId).filter((id): id is string => !!id))] } },
+            select: { id: true, name: true },
+        }),
+    ]);
+    const userName = new Map(
+        holderUsers.map((u) => [u.id, [u.firstName, u.lastName].filter(Boolean).join(' ') || u.email]),
+    );
+    const vanName = new Map(holderVans.map((v) => [v.id, v.name]));
+    const conflicts: ScheduleConflict[] = classified.map(({ job, kind }) => ({
+        jobId: job.id,
+        title: job.title,
+        start: job.scheduledStart,
+        end: job.scheduledStart ? effectiveEnd(job.scheduledStart, job.scheduledEnd) : null,
+        holder:
+            kind === 'tech' || kind === 'van_crew'
+                ? (job.techId ? userName.get(job.techId) ?? null : null)
+                : (job.vanId ? vanName.get(job.vanId) ?? null : null),
+        kind,
+    }));
+
+    if (opts.allowOverlap) {
+        opts.onOverride?.(conflicts);
+        return;
     }
-    if (vanId) {
-        const own = clashing.find((c) => c.vanId === vanId);
-        if (own) conflict(`Van is already booked: "${own.title}"`);
-        const viaCrew = clashing.find((c) => c.techId && crewIds.includes(c.techId));
-        if (viaCrew) conflict(`A van crew member is already booked: "${viaCrew.title}"`);
-    }
+    throw new ScheduleConflictError(
+        `${CONFLICT_MESSAGES[conflicts[0].kind]}: "${conflicts[0].title}"`,
+        conflicts,
+        true,
+    );
 }
 
 type AssignmentSnapshot = Scheduled & { techId: string | null; vanId: string | null };
@@ -240,6 +329,54 @@ async function notifyScheduleChange(
         logger.warn(
             { jobId: job.id, err: err instanceof Error ? err.message : String(err) },
             'Schedule change notification failed',
+        );
+    }
+}
+
+/** Audit trail for a double-booking that was knowingly forced. Best-effort. */
+async function recordOverride(
+    companyId: string,
+    jobId: string,
+    userId: string,
+    conflicts: ScheduleConflict[],
+) {
+    try {
+        await prisma.auditLog.create({
+            data: {
+                companyId,
+                userId,
+                action: 'SCHEDULE_OVERRIDE',
+                entityId: jobId,
+                entityType: 'JOB',
+                metadata: { conflictingJobIds: conflicts.map((c) => c.jobId) },
+            },
+        });
+    } catch (err) {
+        logger.warn({ jobId, err: err instanceof Error ? err.message : String(err) }, 'Schedule override audit failed');
+    }
+}
+
+/**
+ * Tells the customer their visit moved. Only a move from one time to another counts: a
+ * tech-only swap never texts them, and a job getting its first time is not a move. Company settings and SMS opt-out are enforced by notifyCustomer.
+ * Best-effort: the reschedule already landed.
+ */
+async function notifyCustomerOfReschedule(
+    companyId: string,
+    before: AssignmentSnapshot,
+    after: AssignmentSnapshot & { id: string; title: string; customerId: string },
+) {
+    if (!before.scheduledStart || !after.scheduledStart || sameInstant(before.scheduledStart, after.scheduledStart)) return;
+    try {
+        const when = formatInTimeZone(after.scheduledStart, await getCompanyTimezone(companyId));
+        await notificationService.notifyCustomer(after.customerId, companyId, 'JOB_RESCHEDULED', {
+            jobTitle: after.title,
+            when,
+        });
+    } catch (err) {
+        logger.warn(
+            { jobId: after.id, err: err instanceof Error ? err.message : String(err) },
+            'Customer reschedule notification failed',
         );
     }
 }
@@ -353,7 +490,7 @@ export const schedulingService = {
         });
     },
 
-    createJob: async (companyId: string, rawInput: unknown) => {
+    createJob: async (companyId: string, rawInput: unknown, actorUserId?: string) => {
         const input = createJobSchema.parse(rawInput);
 
         const start = new Date(input.scheduledStart);
@@ -377,10 +514,11 @@ export const schedulingService = {
         if (!property) throw new AppError('Property not found', StatusCodes.NOT_FOUND);
 
         await assertAssigneesInCompany(companyId, { techId: input.techId, vanId: input.vanId });
+        let overridden: ScheduleConflict[] = [];
         await assertNoScheduleConflict(companyId, null, { start, end }, {
             techId: input.techId ?? null,
             vanId: input.vanId ?? null,
-        });
+        }, { allowOverlap: input.allowOverlap, onOverride: (c) => (overridden = c) });
 
         // Whitelist every column — companyId is forced from the caller's token and
         // can never be set by the body (no tenant move).
@@ -402,6 +540,7 @@ export const schedulingService = {
 
         socketService.emitToCompany(companyId, 'job:created', job);
         await notifyScheduleChange(companyId, job, null, job);
+        if (overridden.length > 0 && actorUserId) await recordOverride(companyId, job.id, actorUserId, overridden);
         return job;
     },
 
@@ -460,7 +599,7 @@ export const schedulingService = {
         }));
     },
 
-    updateSchedule: async (jobId: string, companyId: string, rawInput: unknown) => {
+    updateSchedule: async (jobId: string, companyId: string, rawInput: unknown, actorUserId?: string) => {
         const input = updateJobScheduleSchema.parse(rawInput);
 
         const job = await prisma.job.findFirst({ where: { id: jobId, companyId, deletedAt: null } });
@@ -510,12 +649,14 @@ export const schedulingService = {
         // Conflict detection on the tech, the van and their crew links whenever a
         // start exists. A missing end counts as a one-hour slot, so a job with
         // no end can still clash (and be clashed with).
+        let overridden: ScheduleConflict[] = [];
         if (effStart) {
             await assertNoScheduleConflict(
                 companyId,
                 job.id,
                 { start: effStart, end: effectiveEnd(effStart, effEnd) },
                 { techId: nextTechId, vanId: nextVanId },
+                { allowOverlap: input.allowOverlap, onOverride: (c) => (overridden = c) },
             );
         }
 
@@ -559,45 +700,59 @@ export const schedulingService = {
             ...previousAssignees(job, updatedJob),
         });
         await notifyScheduleChange(companyId, updatedJob, job, updatedJob);
+        if (overridden.length > 0 && actorUserId) await recordOverride(companyId, jobId, actorUserId, overridden);
+        if (input.notifyCustomer) await notifyCustomerOfReschedule(companyId, job, updatedJob);
         return updatedJob;
     },
 
-    /** Suggest the best techs for a job: skill match + free time slot. */
+    /**
+     * Rank techs for a job. Deterministic score out of 100: skills, time
+     * clashes and leave, distance from where the tech will be coming from (their
+     * previous job that day, else their live location), and how full their day
+     * is. Every contribution is spelled out in `reasons`.
+     */
     suggestTechs: async (jobId: string, companyId: string) => {
         const job = await prisma.job.findFirst({ where: { id: jobId, companyId, deletedAt: null } });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
         const required = job.requiredSkills ?? [];
-        const techs = await prisma.user.findMany({
-            where: { companyId, role: 'TECHNICIAN', status: 'ACTIVE' },
-            select: { id: true, firstName: true, lastName: true, skills: true, email: true, avatarUrl: true },
-        });
+        const [techs, tz, property] = await Promise.all([
+            prisma.user.findMany({
+                where: { companyId, role: 'TECHNICIAN', status: 'ACTIVE' },
+                select: { id: true, firstName: true, lastName: true, skills: true, email: true, avatarUrl: true },
+            }),
+            getCompanyTimezone(companyId),
+            prisma.property.findFirst({
+                where: { id: job.propertyId, companyId },
+                select: { geoLat: true, geoLng: true },
+            }),
+        ]);
         const techIds = techs.map((t) => t.id);
+        const target: GeoPoint | null =
+            property?.geoLat != null && property.geoLng != null
+                ? { lat: property.geoLat, lng: property.geoLng }
+                : null;
+        const slot = job.scheduledStart
+            ? { start: job.scheduledStart, end: effectiveEnd(job.scheduledStart, job.scheduledEnd) }
+            : null;
+        const clock = (d: Date) =>
+            formatInTimeZone(d, tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
-        // One query for every candidate's overlapping jobs (was an N+1 count per
-        // tech), tallied in memory. A tech is also busy when a van they actively
-        // crew is booked in the window, so van bookings count too.
-        let overlappingJobs: Array<{ techId: string | null; vanId: string | null }> = [];
+        type DayJob = {
+            techId: string | null;
+            vanId: string | null;
+            status: string;
+            propertyId: string;
+            scheduledStart: Date | null;
+            scheduledEnd: Date | null;
+        };
+        let dayJobs: DayJob[] = [];
+        const geoByProperty = new Map<string, GeoPoint>();
         const onLeave = new Set<string>();
         const vansByTech = new Map<string, Set<string>>();
-        if (job.scheduledStart && techIds.length > 0) {
-            const slot = { start: job.scheduledStart, end: effectiveEnd(job.scheduledStart, job.scheduledEnd) };
-            const inWindow = await prisma.job.findMany({
-                where: {
-                    companyId,
-                    id: { not: job.id },
-                    deletedAt: null,
-                    status: { in: BOOKED_STATUSES },
-                    ...overlapsWindowWhere(slot),
-                },
-                select: { techId: true, vanId: true, scheduledStart: true, scheduledEnd: true },
-            });
-            overlappingJobs = inWindow.filter((o) => overlapsWindow(o, slot));
-            const leave = await prisma.timeOff.findMany({
-                where: { companyId, userId: { in: techIds }, start: { lt: slot.end }, end: { gt: slot.start } },
-                select: { userId: true },
-            });
-            leave.forEach((l) => onLeave.add(l.userId));
+        const pingByTech = new Map<string, GeoPoint>();
+
+        if (techIds.length > 0) {
             const vanMembers = await prisma.vanMember.findMany({
                 where: { userId: { in: techIds }, van: { companyId, active: true } },
                 select: { userId: true, vanId: true },
@@ -606,31 +761,163 @@ export const schedulingService = {
                 if (!vansByTech.has(vm.userId)) vansByTech.set(vm.userId, new Set());
                 vansByTech.get(vm.userId)!.add(vm.vanId);
             }
+
+            if (slot) {
+                const dayStart = startOfDayInTimeZone(slot.start, tz);
+                const dayEnd = startOfDayInTimeZone(slot.start, tz, 1);
+                const loaded = await prisma.job.findMany({
+                    where: {
+                        companyId,
+                        id: { not: job.id },
+                        deletedAt: null,
+                        status: { in: [...BOOKED_STATUSES, 'COMPLETED'] },
+                        // A multi-day job that began earlier can still clash; trimmed below.
+                        scheduledStart: { gte: new Date(dayStart.getTime() - MULTI_DAY_LOOKBACK_MS), lt: dayEnd },
+                    },
+                    select: {
+                        techId: true, vanId: true, status: true, propertyId: true,
+                        scheduledStart: true, scheduledEnd: true,
+                    },
+                });
+                dayJobs = loaded.filter(
+                    (j) => j.scheduledStart!.getTime() >= dayStart.getTime() || overlapsWindow(j, slot),
+                );
+                const propertyIds = [...new Set(loaded.map((j) => j.propertyId))];
+                if (propertyIds.length > 0) {
+                    const props = await prisma.property.findMany({
+                        where: { companyId, id: { in: propertyIds } },
+                        select: { id: true, geoLat: true, geoLng: true },
+                    });
+                    for (const p of props) {
+                        if (p.geoLat != null && p.geoLng != null) geoByProperty.set(p.id, { lat: p.geoLat, lng: p.geoLng });
+                    }
+                }
+                const leave = await prisma.timeOff.findMany({
+                    where: { companyId, userId: { in: techIds }, start: { lt: slot.end }, end: { gt: slot.start } },
+                    select: { userId: true },
+                });
+                leave.forEach((l) => onLeave.add(l.userId));
+            }
+
+            // A live fix only says where someone will be if the job is today.
+            const today = startOfDayInTimeZone(new Date(), tz).getTime();
+            if (!slot || startOfDayInTimeZone(slot.start, tz).getTime() === today) {
+                const pings = await prisma.userLocationPing.findMany({
+                    where: {
+                        companyId,
+                        userId: { in: techIds },
+                        createdAt: { gte: new Date(Date.now() - LIVE_FIX_MAX_AGE_MS) },
+                    },
+                    select: { userId: true, lat: true, lng: true, createdAt: true },
+                });
+                pings
+                    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+                    .forEach((p) => pingByTech.set(p.userId, { lat: p.lat, lng: p.lng }));
+            }
         }
+
+        const round1 = (n: number) => Math.round(n * 10) / 10;
 
         const candidates = techs.map((t) => {
             const skillCoverage = required.length === 0
                 ? 1
                 : required.filter((s) => t.skills.includes(s)).length / required.length;
+            const missing = required.filter((s) => !t.skills.includes(s));
             const techVans = vansByTech.get(t.id);
-            const conflicts = overlappingJobs.filter(
-                (o) => o.techId === t.id || (o.vanId && techVans?.has(o.vanId)),
-            ).length;
+            const mine = dayJobs.filter((j) => j.techId === t.id || (!!j.vanId && !!techVans?.has(j.vanId)));
+            const clashing = slot
+                ? mine.filter((j) => (BOOKED_STATUSES as string[]).includes(j.status) && overlapsWindow(j, slot))
+                : [];
             const away = onLeave.has(t.id);
-            // On leave sorts last: assigning them would be refused anyway.
-            const score = skillCoverage * 100 - conflicts * 50 - (away ? 1000 : 0);
+            const reasons: string[] = [];
+
+            if (away) reasons.push('On leave during this job');
+            reasons.push(
+                missing.length === 0
+                    ? (required.length > 0 ? 'Has all required skills' : 'No specific skills required')
+                    : `Missing skills: ${missing.join(', ')}`,
+            );
+
+            if (slot) {
+                if (clashing.length > 0) {
+                    clashing.slice(0, 2).forEach((j) =>
+                        reasons.push(`Already booked ${clock(j.scheduledStart!)}–${clock(effectiveEnd(j.scheduledStart!, j.scheduledEnd))}`),
+                    );
+                } else if (!away) {
+                    const earlier = mine
+                        .filter((j) => effectiveEnd(j.scheduledStart!, j.scheduledEnd).getTime() <= slot.start.getTime())
+                        .sort((a, b) =>
+                            effectiveEnd(b.scheduledStart!, b.scheduledEnd).getTime() -
+                            effectiveEnd(a.scheduledStart!, a.scheduledEnd).getTime());
+                    const later = mine
+                        .filter((j) => j.scheduledStart!.getTime() >= slot.end.getTime())
+                        .sort((a, b) => a.scheduledStart!.getTime() - b.scheduledStart!.getTime());
+                    const freeFrom = earlier[0] ? effectiveEnd(earlier[0].scheduledStart!, earlier[0].scheduledEnd) : slot.start;
+                    const freeTo = later[0]?.scheduledStart ?? slot.end;
+                    reasons.push(`Free ${clock(freeFrom)}–${clock(freeTo)}`);
+                }
+            }
+
+            let distanceKm: number | null = null;
+            let distanceFrom: 'previous_job' | 'live_location' | null = null;
+            if (target) {
+                const previous = slot
+                    ? mine
+                        .filter((j) => !clashing.includes(j) && effectiveEnd(j.scheduledStart!, j.scheduledEnd).getTime() <= slot.start.getTime())
+                        .sort((a, b) =>
+                            effectiveEnd(b.scheduledStart!, b.scheduledEnd).getTime() -
+                            effectiveEnd(a.scheduledStart!, a.scheduledEnd).getTime())
+                        .find((j) => geoByProperty.has(j.propertyId))
+                    : undefined;
+                const live = pingByTech.get(t.id);
+                if (previous) {
+                    distanceKm = round1(haversineKm(geoByProperty.get(previous.propertyId)!, target));
+                    distanceFrom = 'previous_job';
+                    reasons.push(`${distanceKm} km from previous job`);
+                } else if (live) {
+                    distanceKm = round1(haversineKm(live, target));
+                    distanceFrom = 'live_location';
+                    reasons.push(`${distanceKm} km from current location`);
+                } else {
+                    reasons.push('Distance unknown (no earlier job or live location)');
+                }
+            } else {
+                reasons.push('Job address has no map location');
+            }
+
+            const jobsThatDay = mine.length;
+            if (jobsThatDay > 0) reasons.push(`${jobsThatDay} other job${jobsThatDay > 1 ? 's' : ''} that day`);
+
+            const score = round1(
+                100
+                - (1 - skillCoverage) * SKILL_GAP_PENALTY
+                - clashing.length * CLASH_PENALTY
+                - (away ? LEAVE_PENALTY : 0)
+                - (distanceKm === null ? 0 : Math.min(distanceKm, DISTANCE_CAP_KM) * DISTANCE_PENALTY_PER_KM)
+                - Math.min(jobsThatDay * WORKLOAD_PENALTY_PER_JOB, WORKLOAD_PENALTY_CAP),
+            );
             return {
                 techId: t.id,
                 name: [t.firstName, t.lastName].filter(Boolean).join(' ') || t.email,
                 avatarUrl: t.avatarUrl,
                 skills: t.skills,
                 skillCoverage,
-                conflicts,
+                conflicts: clashing.length,
                 onLeave: away,
+                distanceKm,
+                distanceFrom,
+                jobsThatDay,
                 score,
+                reasons,
             };
         });
-        candidates.sort((a, b) => b.score - a.score);
+        candidates.sort(
+            (a, b) =>
+                b.score - a.score ||
+                (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity) ||
+                a.name.localeCompare(b.name) ||
+                a.techId.localeCompare(b.techId),
+        );
         return { requiredSkills: required, candidates };
     },
 

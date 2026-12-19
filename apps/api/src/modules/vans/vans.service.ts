@@ -34,6 +34,7 @@ const useStockSchema = z.object({
 // Delta stepper: +n adds, -n removes. Zero is a no-op (idempotent replay safety).
 const adjustStockSchema = z.object({
     delta: z.number().int(),
+    reason: z.string().trim().max(300).optional(),
 });
 
 /** Drop the cost field from a van inventory row — techs never see part costs. */
@@ -367,7 +368,7 @@ export const vansService = {
         role: string | undefined,
         input: unknown,
     ) => {
-        const { delta } = adjustStockSchema.parse(input);
+        const { delta, reason } = adjustStockSchema.parse(input);
 
         const van = await prisma.van.findFirst({ where: { id: vanId, companyId } });
         if (!van) throw new AppError('Van not found', StatusCodes.NOT_FOUND);
@@ -384,6 +385,11 @@ export const vansService = {
 
         const item = await prisma.inventoryItem.findFirst({ where: { id: itemId, companyId, vanId } });
         if (!item) throw new AppError('Item not found on this van', StatusCodes.NOT_FOUND);
+
+        // Stock a tech adds by hand is a shrinkage risk, so it must say where it came from.
+        if (role === 'TECHNICIAN' && delta > 0 && (!reason || reason.length < 3)) {
+            throw new AppError('Say where the added stock came from (at least 3 characters)', StatusCodes.BAD_REQUEST);
+        }
 
         if (delta === 0) {
             return { item: role === 'TECHNICIAN' ? stripCost(item as Record<string, unknown>) : item };
@@ -410,7 +416,7 @@ export const vansService = {
                 action: 'VAN_STOCK_ADJUSTED',
                 entityId: itemId,
                 entityType: 'INVENTORY_ITEM',
-                metadata: { vanId, itemName: item.name, delta, remaining: updated.quantity },
+                metadata: { vanId, itemName: item.name, delta, remaining: updated.quantity, reason: reason || null },
             },
         });
 

@@ -18,6 +18,7 @@ import { previousAssignees } from '../../utils/reassignment';
 // side touches the other at module load, only inside function calls.
 import { assertNoScheduleConflict } from '../scheduling/scheduling.service';
 import { signPhotoList, signStoredUrl } from '../../services/photo-urls';
+import { LINE_ITEM_NEEDS_PRICING, LINE_ITEM_PRICED, unpricedLineItemIds } from './line-pricing';
 
 const createJobSchema = z.object({
     projectId: z.string().uuid().optional().nullable(),
@@ -68,9 +69,17 @@ const addLineItemSchema = z.object({
     name: z.string().min(1),
     description: z.string().optional(),
     quantity: z.number().positive().default(1),
-    unitPrice: z.number().min(0),
+    // Ignored for technicians: they never set prices (see addLineItem).
+    unitPrice: z.number().min(0).default(0),
     type: z.enum(['SERVICE', 'MATERIAL', 'LABOR']).default('SERVICE'),
     priceBookItemId: z.string().uuid().optional(),
+});
+
+const updateLineItemSchema = z.object({
+    name: z.string().trim().min(1).optional(),
+    description: z.string().optional().nullable(),
+    quantity: z.number().positive().optional(),
+    unitPrice: z.number().min(0).optional(),
 });
 
 const addChecklistSchema = z.object({
@@ -109,6 +118,24 @@ const quickCreateSchema = z.object({
 });
 
 const JOB_NOTE_ACTION = 'JOB_NOTE_ADDED';
+
+
+export const PAUSE_REASONS = ['WAITING_PARTS', 'CUSTOMER_NOT_AVAILABLE', 'NEED_HELP', 'WEATHER', 'OTHER'] as const;
+export type PauseReason = (typeof PAUSE_REASONS)[number];
+const PAUSE_REASON_LABEL: Record<PauseReason, string> = {
+    WAITING_PARTS: 'Waiting for parts',
+    CUSTOMER_NOT_AVAILABLE: 'Customer not available',
+    NEED_HELP: 'Needs help',
+    WEATHER: 'Weather',
+    OTHER: 'Other',
+};
+
+export type JobNoteKind = 'internal_note' | 'pause_reason' | 'quote_request';
+
+const normaliseAddressPart = (v?: string | null) =>
+    (v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+const normaliseStockKey = (v?: string | null) => (v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 
 /**
  * The assigned-or-van-mate gate reused across every technician-facing job
@@ -399,18 +426,45 @@ async function getJobNotes(companyId: string, jobIds: string[]) {
         },
     });
 
-    return notes.map((note) => ({
+    return notes.map((note) => {
+        const meta = (typeof note.metadata === 'object' && note.metadata ? note.metadata : {}) as Record<string, unknown>;
+        return {
         id: note.id,
         jobId: note.entityId,
-        message: typeof note.metadata === 'object' && note.metadata && 'message' in note.metadata
-            ? String((note.metadata as Record<string, unknown>).message ?? '')
-            : '',
+        message: String(meta.message ?? ''),
+        kind: (typeof meta.kind === 'string' ? meta.kind : 'internal_note') as JobNoteKind,
         createdAt: note.createdAt,
         author: {
             ...note.user,
             name: [note.user.firstName, note.user.lastName].filter(Boolean).join(' ') || note.user.email,
         },
-    }));
+        };
+    });
+}
+
+/**
+ * The stock row a MATERIAL line draws from: the job's van or the tech's own van
+ * stock, matched on SKU when the price-book item has one, else on the trimmed,
+ * case-insensitive name. A job with no tech or van can match any company row.
+ */
+async function findStockForLine(
+    companyId: string,
+    job: { techId: string | null; vanId: string | null },
+    line: { name: string; sku?: string | null },
+) {
+    const scopes: Array<Record<string, unknown>> = [];
+    if (job.vanId) scopes.push({ companyId, vanId: job.vanId });
+    if (job.techId) scopes.push({ companyId, assignedUserId: job.techId, location: 'VAN' });
+    if (scopes.length === 0) scopes.push({ companyId });
+    const candidates = (await Promise.all(scopes.map((where) => prisma.inventoryItem.findMany({ where })))).flat();
+
+    const sku = normaliseStockKey(line.sku);
+    if (sku) {
+        const bySku = candidates.find((c) => normaliseStockKey(c.sku) === sku);
+        if (bySku) return bySku;
+    }
+    const name = normaliseStockKey(line.name);
+    return candidates.find((c) => normaliseStockKey(c.name) === name) ?? null;
 }
 
 /**
@@ -804,12 +858,19 @@ export const jobsService = {
 
         await assertLineItemsEditable(jobId, companyId);
 
+        // A technician never sets a price: price-book lines take the book price
+        // below, and free-text lines go in at 0 for the office to price.
+        const isTech = userRole === 'TECHNICIAN';
+        if (isTech) parsed.unitPrice = 0;
+
         let pbCost: { unitCost: number | null; priceBookItemId: string | null } | null = null;
+        let pbSku: string | null = null;
         if (parsed.priceBookItemId) {
             const pbItem = await prisma.priceBookItem.findFirst({
                 where: { id: parsed.priceBookItemId, companyId, active: true },
             });
             if (pbItem) {
+                pbSku = pbItem.sku ?? null;
                 parsed.name = pbItem.name;
                 parsed.unitPrice = Number(pbItem.unitPrice);
                 pbCost = { unitCost: pbItem.costPrice != null ? Number(pbItem.costPrice) : null, priceBookItemId: pbItem.id };
@@ -833,15 +894,22 @@ export const jobsService = {
             },
         });
 
-        if (parsed.type === 'MATERIAL') {
-            const techId = job.techId;
-            const inventoryItem = await prisma.inventoryItem.findFirst({
-                where: {
+        const needsPricing = isTech && !pbCost;
+        if (needsPricing && userId) {
+            await prisma.auditLog.create({
+                data: {
                     companyId,
-                    name: { equals: parsed.name, mode: 'insensitive' },
-                    ...(techId ? { assignedUserId: techId, location: 'VAN' } : {}),
+                    userId,
+                    action: LINE_ITEM_NEEDS_PRICING,
+                    entityId: jobId,
+                    entityType: 'JOB',
+                    metadata: { lineItemId: item.id, name: item.name, quantity: item.quantity },
                 },
             });
+        }
+
+        if (parsed.type === 'MATERIAL') {
+            const inventoryItem = await findStockForLine(companyId, job, { name: parsed.name, sku: pbSku });
 
             if (inventoryItem && inventoryItem.quantity >= parsed.quantity) {
                 const newQty = inventoryItem.quantity - Math.floor(parsed.quantity);
@@ -887,8 +955,50 @@ export const jobsService = {
             }
         }
 
-        socketService.emitToCompany(companyId, 'job:lineitem:added', { jobId, item });
-        return item;
+        socketService.emitToCompany(companyId, 'job:lineitem:added', { jobId, item: { ...item, needsPricing } });
+        return { ...item, needsPricing };
+    },
+
+    /** Office edit of a line, chiefly to price a tech's free-text line. */
+    updateLineItem: async (jobId: string, itemId: string, companyId: string, userId: string, input: unknown) => {
+        const parsed = updateLineItemSchema.parse(input);
+        const job = await prisma.job.findFirst({ where: { id: jobId, companyId, deletedAt: null }, select: { id: true } });
+        if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
+
+        const existing = await prisma.jobLineItem.findFirst({ where: { id: itemId, jobId } });
+        if (!existing) throw new AppError('Line item not found', StatusCodes.NOT_FOUND);
+
+        await assertLineItemsEditable(jobId, companyId);
+
+        const quantity = parsed.quantity ?? existing.quantity;
+        const unitPrice = parsed.unitPrice ?? Number(existing.unitPrice);
+        const item = await prisma.jobLineItem.update({
+            where: { id: itemId },
+            data: {
+                ...(parsed.name !== undefined ? { name: parsed.name } : {}),
+                ...(parsed.description !== undefined ? { description: parsed.description } : {}),
+                quantity,
+                unitPrice,
+                total: quantity * unitPrice,
+            },
+        });
+
+        if (parsed.unitPrice !== undefined) {
+            await prisma.auditLog.create({
+                data: {
+                    companyId,
+                    userId,
+                    action: LINE_ITEM_PRICED,
+                    entityId: jobId,
+                    entityType: 'JOB',
+                    metadata: { lineItemId: itemId, unitPrice },
+                },
+            });
+        }
+
+        const needsPricing = (await unpricedLineItemIds(companyId, jobId)).has(itemId);
+        socketService.emitToCompany(companyId, 'job:lineitem:updated', { jobId, item: { ...item, needsPricing } });
+        return { ...item, needsPricing };
     },
 
     removeLineItem: async (jobId: string, itemId: string, companyId: string, userId?: string, userRole?: string) => {
@@ -1056,7 +1166,13 @@ export const jobsService = {
             };
         }
 
-        return { ...job, notes, costSummary };
+        const unpriced = await unpricedLineItemIds(companyId, job.id);
+        return {
+            ...job,
+            lineItems: job.lineItems.map((li) => ({ ...li, needsPricing: unpriced.has(li.id) })),
+            notes,
+            costSummary,
+        };
     },
 
     getAssignedToTech: async (companyId: string, userId: string) => {
@@ -1219,7 +1335,7 @@ export const jobsService = {
 
     updateStatus: async (
         id: string, companyId: string, status: string, userId: string, clientAt?: string, actorRole?: string,
-        location?: LocationFixInput,
+        location?: LocationFixInput, pause?: { reason: PauseReason; note?: string },
     ) => {
         // Cancelling has its own flow (reason, invoice check, clock stop, audit).
         // Technicians can't cancel at all; the office uses POST /jobs/:id/cancel.
@@ -1333,12 +1449,18 @@ export const jobsService = {
             },
         });
 
+        // Only a real move into PAUSED records a reason; a re-sent PAUSED (double
+        // tap, retry without its idempotency key) must not add a second one.
+        const pauseText = status === 'PAUSED' && job.status !== 'PAUSED' && pause
+            ? [PAUSE_REASON_LABEL[pause.reason], pause.note?.trim()].filter(Boolean).join(': ')
+            : null;
+
         // Timeline event — stamped at the effective (tap) time, not replay time.
         await prisma.jobTimelineEvent.create({
             data: {
                 companyId, jobId: id,
                 type: 'STATUS_CHANGE',
-                message: `Status: ${job.status} → ${status}`,
+                message: `Status: ${job.status} → ${status}${pauseText ? ` (${pauseText})` : ''}`,
                 actorId: userId,
                 createdAt: effective,
             },
@@ -1398,9 +1520,30 @@ export const jobsService = {
                     newStatus: status,
                     clientAt: clientAt ?? null,
                     effectiveAt: effective.toISOString(),
+                    ...(pauseText && pause ? { pauseReason: pause.reason, pauseNote: pause.note ?? null } : {}),
                 },
             },
         });
+
+        if (pauseText && pause) {
+            const note = await prisma.auditLog.create({
+                data: {
+                    companyId, userId,
+                    action: JOB_NOTE_ACTION,
+                    entityId: id,
+                    entityType: 'JOB',
+                    metadata: {
+                        message: `Paused — ${pauseText}`,
+                        kind: 'pause_reason',
+                        reason: pause.reason,
+                        note: pause.note ?? null,
+                    },
+                },
+            });
+            socketService.emitToCompany(companyId, 'job:note:added', {
+                id: note.id, jobId: id, message: `Paused — ${pauseText}`, kind: 'pause_reason', createdAt: note.createdAt,
+            });
+        }
 
         const techName = updatedJob.tech
             ? [updatedJob.tech.firstName, updatedJob.tech.lastName].filter(Boolean).join(' ') || updatedJob.tech.email
@@ -1480,11 +1623,14 @@ export const jobsService = {
         return item;
     },
 
-    addNote: async (jobId: string, companyId: string, userId: string, message: string, userRole?: string) => {
+    addNote: async (
+        jobId: string, companyId: string, userId: string, message: string, userRole?: string,
+        kind: Extract<JobNoteKind, 'internal_note' | 'quote_request'> = 'internal_note',
+    ) => {
         const parsed = addNoteSchema.parse({ message });
         const job = await prisma.job.findFirst({
             where: { id: jobId, companyId, deletedAt: null },
-            select: { id: true, techId: true, vanId: true },
+            select: { id: true, techId: true, vanId: true, title: true },
         });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
@@ -1498,7 +1644,7 @@ export const jobsService = {
                 action: JOB_NOTE_ACTION,
                 entityId: jobId,
                 entityType: 'JOB',
-                metadata: { message: parsed.message, kind: 'internal_note' },
+                metadata: { message: parsed.message, kind },
             },
             include: {
                 user: { select: { id: true, email: true, firstName: true, lastName: true, avatarUrl: true } },
@@ -1509,6 +1655,7 @@ export const jobsService = {
             id: note.id,
             jobId,
             message: parsed.message,
+            kind,
             createdAt: note.createdAt,
             author: {
                 ...note.user,
@@ -1517,6 +1664,17 @@ export const jobsService = {
         };
 
         socketService.emitToCompany(companyId, 'job:note:added', payload);
+
+        // Best-effort: the note is saved and on the job page whatever happens here.
+        if (kind === 'quote_request') {
+            try {
+                await notificationService.notifyStaff(
+                    companyId, 'Quote requested from site', `${job.title}: ${parsed.message}`.slice(0, 300),
+                );
+            } catch (err) {
+                logger.warn({ jobId, err: err instanceof Error ? err.message : String(err) }, 'Quote request notification failed');
+            }
+        }
         return payload;
     },
 
@@ -1634,6 +1792,21 @@ export const jobsService = {
 
             if (parsed.existingPropertyId && !property) {
                 throw new AppError('Service address not found for this customer', StatusCodes.NOT_FOUND);
+            }
+
+            // A returning customer typed in a site they already have (no site picked).
+            if (!property && parsed.existingCustomerId) {
+                const want = {
+                    line1: normaliseAddressPart(parsed.addressLine1),
+                    line2: normaliseAddressPart(parsed.addressLine2),
+                    city: normaliseAddressPart(parsed.city),
+                };
+                const sites = await tx.property.findMany({ where: { companyId, customerId } });
+                property = sites.find((p) =>
+                    normaliseAddressPart(p.addressLine1) === want.line1
+                    && normaliseAddressPart(p.addressLine2) === want.line2
+                    && normaliseAddressPart(p.city) === want.city,
+                ) ?? null;
             }
 
             if (!property) {

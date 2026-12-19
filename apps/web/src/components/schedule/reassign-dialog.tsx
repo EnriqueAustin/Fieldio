@@ -3,12 +3,13 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
-import api from "../../lib/api";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { Label } from "../ui/label";
 import { Input } from "../ui/input";
 import { toast } from "../ui/use-toast";
+import { ONLINE_ONLY_MUTATION } from "../../lib/offline-mutations";
+import { patchJobSchedule, useOverlapConfirm } from "./schedule-conflict";
 
 interface Tech {
     id: string;
@@ -58,6 +59,7 @@ export function ReassignDialog({
     onReassigned,
 }: ReassignDialogProps) {
     const queryClient = useQueryClient();
+    const { confirmOverlap, overlapDialog } = useOverlapConfirm();
     const isAssigned = Boolean(currentTechId || currentVanId);
     const [assignmentType, setAssignmentType] = useState<"tech" | "van" | "unassign">(
         currentVanId ? "van" : currentTechId ? "tech" : "tech"
@@ -67,14 +69,21 @@ export function ReassignDialog({
     const [scheduledStart, setScheduledStart] = useState(toLocalInput(currentStart));
     const [scheduledEnd, setScheduledEnd] = useState(toLocalInput(currentEnd));
 
+    const [notifyCustomer, setNotifyCustomer] = useState(false);
+
+    // Only an existing visit that moves to a different time is worth telling the customer about.
+    const timeMoved =
+        Boolean(currentStart) && Boolean(scheduledStart) && scheduledStart !== toLocalInput(currentStart);
+
     const invalidRange =
         Boolean(scheduledStart) &&
         Boolean(scheduledEnd) &&
         new Date(scheduledEnd) <= new Date(scheduledStart);
 
     const mutation = useMutation({
+        ...ONLINE_ONLY_MUTATION,
         mutationFn: async () => {
-            if (!jobId) return;
+            if (!jobId) return "declined" as const;
             const payload: Record<string, unknown> = {};
             if (assignmentType === "tech") {
                 payload.techId = techId || null;
@@ -88,9 +97,11 @@ export function ReassignDialog({
             }
             if (scheduledStart) payload.scheduledStart = new Date(scheduledStart).toISOString();
             if (scheduledEnd) payload.scheduledEnd = new Date(scheduledEnd).toISOString();
-            await api.patch(`/schedule/jobs/${jobId}`, payload);
+            if (timeMoved && notifyCustomer) payload.notifyCustomer = true;
+            return patchJobSchedule(jobId, payload, confirmOverlap);
         },
-        onSuccess: async () => {
+        onSuccess: async (result) => {
+            if (result === "declined") return;
             toast({ title: isAssigned ? "Job re-assigned" : "Job assigned" });
             await queryClient.invalidateQueries({ queryKey: ["unscheduled-jobs"] });
             onReassigned?.();
@@ -105,6 +116,7 @@ export function ReassignDialog({
     if (!jobId) return null;
 
     return (
+        <>
         <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
             <DialogContent>
                 <DialogHeader>
@@ -213,6 +225,18 @@ export function ReassignDialog({
                     {invalidRange && (
                         <p className="text-sm text-rose-600">End time must be after the start time.</p>
                     )}
+
+                    {timeMoved && (
+                        <label className="flex items-center gap-2 text-sm">
+                            <input
+                                type="checkbox"
+                                checked={notifyCustomer}
+                                onChange={(e) => setNotifyCustomer(e.target.checked)}
+                                className="h-4 w-4 rounded border-border"
+                            />
+                            Let the customer know the time has changed
+                        </label>
+                    )}
                 </div>
 
                 <DialogFooter>
@@ -233,5 +257,7 @@ export function ReassignDialog({
                 </DialogFooter>
             </DialogContent>
         </Dialog>
+        {overlapDialog}
+        </>
     );
 }

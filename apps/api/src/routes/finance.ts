@@ -42,6 +42,7 @@ financeRouter.get('/invoices/overdue', officeRead, catchAsync(invoiceController.
 financeRouter.get('/invoices/uninvoiced-jobs', restrictTo('ADMIN', 'OFFICE'), catchAsync(invoiceController.getUninvoicedJobs));
 // Bulk invoice generation from selected completed-uninvoiced jobs.
 financeRouter.post('/invoices/bulk-generate', restrictTo('ADMIN', 'OFFICE'), idempotency, catchAsync(invoiceController.bulkGenerate));
+financeRouter.post('/invoices/bulk-send', restrictTo('ADMIN', 'OFFICE'), idempotency, catchAsync(invoiceController.bulkSend));
 financeRouter.get('/invoices/:id', officeRead, catchAsync(invoiceController.getOne));
 // Tax invoice PDF — same office roles as the reads (never TECHNICIAN).
 financeRouter.get('/invoices/:id/pdf', officeRead, catchAsync(invoiceController.pdf));

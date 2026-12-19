@@ -10,6 +10,7 @@ import {
   Loader2,
   Phone,
   PhoneMissed,
+  Timer,
 } from "lucide-react";
 import api from "../../lib/api";
 import { ONLINE_ONLY_MUTATION } from "../../lib/offline-mutations";
@@ -382,6 +383,94 @@ export function QuotesWaitingCard({ className }: { className?: string }) {
       {quotes.length > 8 && (
         <div className="border-t border-border/60 px-6 py-3 text-xs text-muted-foreground">
           Showing 8 of {quotes.length}.
+        </div>
+      )}
+    </div>
+  );
+}
+
+export interface LateJob {
+  job: any;
+  minutesLate: number;
+  reason: "not_started" | "overrunning";
+}
+
+// ASSIGNED past its start means the tech has not set off; ON_SITE past its end is overrunning.
+export function findRunningLate(jobs: any[], now = Date.now()): LateJob[] {
+  const seen = new Set<string>();
+  const late: LateJob[] = [];
+  // Only today counts: older open jobs are overdue backlog, not running late.
+  const dayStart = new Date(now).setHours(0, 0, 0, 0);
+  for (const job of jobs) {
+    if (seen.has(job.id)) continue;
+    seen.add(job.id);
+    const start = job.scheduledStart ? new Date(job.scheduledStart).getTime() : null;
+    const end = job.scheduledEnd ? new Date(job.scheduledEnd).getTime() : null;
+    if (job.status === "ASSIGNED" && start !== null && start >= dayStart && start < now) {
+      late.push({ job, minutesLate: Math.floor((now - start) / 60_000), reason: "not_started" });
+    } else if (job.status === "ON_SITE" && end !== null && end >= dayStart && end < now) {
+      late.push({ job, minutesLate: Math.floor((now - end) / 60_000), reason: "overrunning" });
+    }
+  }
+  return late.sort((a, b) => b.minutesLate - a.minutesLate);
+}
+
+export const formatLate = (minutes: number) =>
+  minutes < 60
+    ? `${Math.max(minutes, 1)} min`
+    : `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ""}`;
+
+export function RunningLateCard({ jobs, className }: { jobs: any[]; className?: string }) {
+  const late = findRunningLate(jobs);
+  return (
+    <div className={cn("surface-card overflow-hidden", className)}>
+      <div className="flex items-center justify-between border-b border-border/60 px-6 py-4">
+        <div>
+          <h3 className="font-semibold">Running late</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Not started past their slot, or overrunning on site
+          </p>
+        </div>
+        {late.length > 0 && (
+          <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700">
+            {late.length}
+          </span>
+        )}
+      </div>
+      {late.length === 0 ? (
+        <EmptyState
+          icon={Timer}
+          title="Everyone is on time"
+          hint="Late and overrunning jobs show up here."
+        />
+      ) : (
+        <ul className="max-h-[360px] divide-y divide-border/60 overflow-y-auto">
+          {late.slice(0, 8).map(({ job, minutesLate, reason }) => (
+            <li key={job.id}>
+              <Link
+                href={`/jobs/${job.id}`}
+                className="flex items-center gap-3 px-6 py-3 transition hover:bg-slate-50/70"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{job.title}</p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {job.tech ? displayName(job.tech) : (job.van?.name ?? "No tech")}
+                    {job.customer?.name ? ` · ${job.customer.name}` : ""}
+                    {" · "}
+                    {reason === "not_started" ? "not on the way yet" : "still on site"}
+                  </p>
+                </div>
+                <span className="shrink-0 rounded-full bg-rose-50 px-2.5 py-1 text-xs font-semibold tabular-nums text-rose-700">
+                  {formatLate(minutesLate)} late
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      {late.length > 8 && (
+        <div className="border-t border-border/60 px-6 py-3 text-xs text-muted-foreground">
+          Showing 8 of {late.length}.
         </div>
       )}
     </div>

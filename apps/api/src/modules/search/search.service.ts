@@ -1,4 +1,5 @@
 import { prisma } from '@fieldio/database';
+import { findCustomerIdsByPhone } from '../customers/phone-search';
 
 interface SearchActor {
     role?: string;
@@ -43,12 +44,19 @@ export const searchService = {
             };
         }
 
+        const phoneIds = await findCustomerIdsByPhone(companyId, term);
+
         const [customers, jobs, invoices] = await Promise.all([
             prisma.customer.findMany({
                 where: {
                     companyId,
                     deletedAt: null,
-                    OR: [{ name: insensitive }, { email: insensitive }, { phone: { contains: term } }],
+                    OR: [
+                        { name: insensitive },
+                        { email: insensitive },
+                        { phone: { contains: term } },
+                        ...(phoneIds.length ? [{ id: { in: phoneIds } }] : []),
+                    ],
                 },
                 select: { id: true, name: true, email: true, phone: true },
                 take: 5,

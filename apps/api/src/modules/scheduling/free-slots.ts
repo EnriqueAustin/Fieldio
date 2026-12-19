@@ -1,4 +1,6 @@
 import { prisma } from "@fieldio/database";
+import { StatusCodes } from "http-status-codes";
+import { AppError } from "../../middleware/error";
 import { normalizeCompanySettings } from "../company/company-settings";
 import { localYmd, zonedInstant } from "../portal/portal-reschedule";
 import type { BusinessHours } from "../bookings/booking-slots";
@@ -41,6 +43,8 @@ export function computeFreeSlots(opts: {
   perDay?: number;
   limit?: number;
   minNoticeMin?: number;
+  /** First local day to scan (month is 0-based); defaults to today. */
+  startDay?: { y: number; m: number; d: number };
 }): FreeSlot[] {
   const { businessHours, timeZone, now, durationMin, techIds, busyByTech } =
     opts;
@@ -49,7 +53,7 @@ export function computeFreeSlots(opts: {
   const limit = opts.limit ?? 6;
   const earliest = now.getTime() + (opts.minNoticeMin ?? 60) * 60_000;
   const lengthMs = durationMin * 60_000;
-  const today = localYmd(now, timeZone);
+  const today = opts.startDay ?? localYmd(now, timeZone);
   const out: FreeSlot[] = [];
 
   for (let i = 0; i <= horizonDays && out.length < limit; i++) {
@@ -96,26 +100,52 @@ export function computeFreeSlots(opts: {
   return out;
 }
 
-/** Next free slots for a new job of the given length, across active techs. */
+const parseDay = (date: string) => {
+  const [y, m, d] = date.split("-").map(Number);
+  return { y, m: m - 1, d };
+};
+
+/**
+ * Free slots for a new job of the given length across active techs: the next
+ * week by default, or every slot on one local `date`. `techId` narrows the
+ * search to a single technician.
+ */
 export async function findFreeSlots(
   companyId: string,
   durationMin: number,
-  now = new Date(),
+  opts: { date?: string; techId?: string; now?: Date } = {},
 ) {
+  const now = opts.now ?? new Date();
+  const day = opts.date ? parseDay(opts.date) : undefined;
   const [company, techs] = await Promise.all([
     prisma.company.findUnique({
       where: { id: companyId },
       select: { settings: true },
     }),
     prisma.user.findMany({
-      where: { companyId, role: "TECHNICIAN", status: "ACTIVE" },
+      where: {
+        companyId,
+        role: "TECHNICIAN",
+        status: "ACTIVE",
+        ...(opts.techId ? { id: opts.techId } : {}),
+      },
       select: { id: true, firstName: true, lastName: true, email: true },
     }),
   ]);
+  if (opts.techId && techs.length === 0) {
+    throw new AppError("Technician not found", StatusCodes.NOT_FOUND);
+  }
   const settings = normalizeCompanySettings(company?.settings as any);
   const timeZone = settings.regional?.timezone || "Africa/Johannesburg";
-  const horizonDays = 7;
-  const until = new Date(now.getTime() + (horizonDays + 2) * 86_400_000);
+  const horizonDays = day ? 0 : 7;
+  // Padded by a day each way so any timezone's local day is fully covered.
+  const dayAnchor = day ? Date.UTC(day.y, day.m, day.d) : null;
+  const from = dayAnchor === null ? now : new Date(dayAnchor - 86_400_000);
+  const until = new Date(
+    dayAnchor === null
+      ? now.getTime() + (horizonDays + 2) * 86_400_000
+      : dayAnchor + 2 * 86_400_000,
+  );
   const techIds = techs.map((t) => t.id);
 
   const [jobs, leave, crews] = await Promise.all([
@@ -126,10 +156,10 @@ export async function findFreeSlots(
         status: { in: [...BOOKED_STATUSES] },
         scheduledStart: { lt: until },
         OR: [
-          { scheduledEnd: { gt: now } },
+          { scheduledEnd: { gt: from } },
           {
             scheduledEnd: null,
-            scheduledStart: { gt: new Date(now.getTime() - DEFAULT_SLOT_MS) },
+            scheduledStart: { gt: new Date(from.getTime() - DEFAULT_SLOT_MS) },
           },
         ],
       },
@@ -145,7 +175,7 @@ export async function findFreeSlots(
         companyId,
         userId: { in: techIds },
         start: { lt: until },
-        end: { gt: now },
+        end: { gt: from },
       },
       select: { userId: true, start: true, end: true },
     }),
@@ -184,6 +214,7 @@ export async function findFreeSlots(
     techIds,
     busyByTech,
     horizonDays,
+    ...(day ? { startDay: day, perDay: 48, limit: 48 } : {}),
   });
   const nameOf = new Map(
     techs.map((t) => [

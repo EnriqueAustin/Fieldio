@@ -66,6 +66,8 @@ interface LineItem {
     unitPrice: string;
     total: string;
     type: "SERVICE" | "MATERIAL" | "LABOR";
+    // A tech's free-text line, added at R0 for the office to price.
+    needsPricing?: boolean;
 }
 
 interface PriceBookItem {
@@ -104,6 +106,7 @@ interface CostSummary {
 interface JobNote {
     id: string;
     message: string;
+    kind?: "internal_note" | "pause_reason" | "quote_request";
     createdAt: string;
     author?: { name?: string | null } | null;
 }
@@ -207,6 +210,28 @@ export default function JobDetailPage() {
         fetchJob();
     };
 
+    const [linePrices, setLinePrices] = useState<Record<string, string>>({});
+    const [savingPriceId, setSavingPriceId] = useState<string | null>(null);
+    const priceLineItem = async (itemId: string) => {
+        if (!job) return;
+        const unitPrice = parseFloat(linePrices[itemId] ?? "");
+        if (!Number.isFinite(unitPrice) || unitPrice < 0) return;
+        setSavingPriceId(itemId);
+        try {
+            await api.patch(`/jobs/${job.id}/line-items/${itemId}`, { unitPrice });
+            setLinePrices(({ [itemId]: _done, ...rest }) => rest);
+            fetchJob();
+        } catch (err: any) {
+            toast({
+                title: "Price not saved",
+                description: err?.response?.data?.message ?? "Please try again.",
+                variant: "destructive",
+            });
+        } finally {
+            setSavingPriceId(null);
+        }
+    };
+
     const removeLineItem = async (itemId: string) => {
         if (!job || !confirm("Remove this line item?")) return;
         await api.delete(`/jobs/${job.id}/line-items/${itemId}`);
@@ -253,6 +278,7 @@ export default function JobDetailPage() {
     // Technicians never get the office controls (edit / cancel / reopen /
     // reschedule); they work the job from the mobile console instead.
     const isOffice = !!role && role !== "TECHNICIAN";
+    const canPriceLines = role === "ADMIN" || role === "OFFICE" || role === "DISPATCHER";
 
     const expensesQuery = useQuery<Expense[]>({
         queryKey: ["job-expenses", id],
@@ -735,6 +761,16 @@ export default function JobDetailPage() {
                                                     <MessageSquare className="h-4 w-4" />
                                                 </div>
                                                 <div className="min-w-0">
+                                                    {n.kind === "pause_reason" && (
+                                                        <span className="mb-1 inline-block rounded-full bg-orange-50 px-2 py-0.5 text-[11px] font-semibold text-orange-700 ring-1 ring-orange-200">
+                                                            Pause reason
+                                                        </span>
+                                                    )}
+                                                    {n.kind === "quote_request" && (
+                                                        <span className="mb-1 inline-block rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
+                                                            Quote requested from site
+                                                        </span>
+                                                    )}
                                                     <p className="text-sm whitespace-pre-line">{n.message}</p>
                                                     <p className="mt-0.5 text-xs text-muted-foreground">
                                                         {n.author?.name ? `${n.author.name} · ` : ""}
@@ -756,6 +792,11 @@ export default function JobDetailPage() {
                                         {job.lineItems?.length > 0 && (
                                             <p className="text-xs text-muted-foreground mt-0.5">
                                                 Total: R{job.lineItems.reduce((sum, i) => sum + Number(i.total), 0).toFixed(2)}
+                                            </p>
+                                        )}
+                                        {job.lineItems?.some((i) => i.needsPricing) && (
+                                            <p className="text-xs font-medium text-amber-700 mt-0.5">
+                                                {job.lineItems.filter((i) => i.needsPricing).length} added on site and need a price
                                             </p>
                                         )}
                                     </div>
@@ -898,13 +939,51 @@ export default function JobDetailPage() {
                                                             {lineItemTypeIcon(item.type)}
                                                         </div>
                                                         <div className="min-w-0">
-                                                            <div className="font-medium text-sm truncate">{item.name}</div>
+                                                            <div className="flex items-center gap-2">
+                                                                <span className="font-medium text-sm truncate">{item.name}</span>
+                                                                {item.needsPricing && (
+                                                                    <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
+                                                                        Needs price
+                                                                    </span>
+                                                                )}
+                                                            </div>
                                                             <div className="text-xs text-muted-foreground">
                                                                 {item.quantity} × R{Number(item.unitPrice).toFixed(2)} · {item.type.toLowerCase()}
                                                             </div>
                                                         </div>
                                                     </div>
                                                     <div className="flex items-center gap-3">
+                                                        {item.needsPricing && canPriceLines && (
+                                                            <form
+                                                                className="flex items-center gap-1.5"
+                                                                onSubmit={(e) => {
+                                                                    e.preventDefault();
+                                                                    priceLineItem(item.id);
+                                                                }}
+                                                            >
+                                                                <Label htmlFor={`price-${item.id}`} className="sr-only">
+                                                                    Unit price for {item.name}
+                                                                </Label>
+                                                                <Input
+                                                                    id={`price-${item.id}`}
+                                                                    type="number"
+                                                                    inputMode="decimal"
+                                                                    min={0}
+                                                                    step="0.01"
+                                                                    placeholder="Unit R"
+                                                                    value={linePrices[item.id] ?? ""}
+                                                                    onChange={(e) => setLinePrices((p) => ({ ...p, [item.id]: e.target.value }))}
+                                                                    className="h-9 w-24"
+                                                                />
+                                                                <Button
+                                                                    type="submit"
+                                                                    size="sm"
+                                                                    disabled={savingPriceId === item.id || !linePrices[item.id]}
+                                                                >
+                                                                    Save
+                                                                </Button>
+                                                            </form>
+                                                        )}
                                                         <div className="font-medium text-sm">
                                                             R{Number(item.total).toFixed(2)}
                                                         </div>

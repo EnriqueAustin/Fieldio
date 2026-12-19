@@ -16,7 +16,7 @@ customerRouter.use(
 customerRouter.get("/", catchAsync(customerController.getAll));
 customerRouter.post(
   "/",
-  restrictTo("ADMIN", "OFFICE", "DISPATCHER"),
+  restrictTo("ADMIN", "OFFICE", "DISPATCHER", "CSR"),
   catchAsync(customerController.create),
 );
 customerRouter.post(

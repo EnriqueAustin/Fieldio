@@ -99,6 +99,7 @@ export const companySettingsSchema = z.object({
         phone: z.string().optional().nullable(),
         email: z.string().optional().nullable(),
         website: z.string().optional().nullable(),
+        address: z.string().max(300).optional().nullable(),
     }).default({}),
     commission: z.object({
         enabled: z.boolean().default(false),
@@ -271,6 +272,7 @@ export const defaultCompanySettings: CompanySettings = {
         phone: null,
         email: null,
         website: null,
+        address: null,
     },
     commission: {
         enabled: false,

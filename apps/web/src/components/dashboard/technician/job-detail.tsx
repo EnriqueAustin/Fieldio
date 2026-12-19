@@ -1,12 +1,13 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Check, ChevronLeft, Pause } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
 import { ActiveJobHeader } from "./active-job-header";
 import { WorkTab } from "./work-tab";
 import { MediaTab } from "./media-tab";
 import { CloseoutTab } from "./closeout-tab";
+import { PauseReasonSheet } from "./pause-reason-sheet";
 import { getPrimaryAction, getSecondaryAction, type PriceBookItem, type TechnicianJob } from "./types";
 import { useJobForms } from "./use-forms";
 import type { useLineItems } from "./use-line-items";
@@ -74,6 +75,14 @@ export function JobDetail({
     initialTab = "work",
 }: JobDetailProps) {
     const tabsRef = useRef<HTMLDivElement>(null);
+    const [pauseOpen, setPauseOpen] = useState(false);
+    const changeStatus = (status: TechnicianJob["status"]) => {
+        if (status === "PAUSED") {
+            setPauseOpen(true);
+            return;
+        }
+        statusMutation.mutate({ jobId: job.id, status });
+    };
     // A required-before-completion form (e.g. a CoC template the office flagged)
     // extends the existing checklist+signature gate. Shares the FormsCard query
     // cache, so this adds no extra fetch.
@@ -110,7 +119,7 @@ export function JobDetail({
                 canComplete={effectiveCanComplete}
                 blockReason={blockReason}
                 mapsHref={mapsHref}
-                onChangeStatus={(status) => statusMutation.mutate({ jobId: job.id, status })}
+                onChangeStatus={changeStatus}
                 hideStatusButton={mobile}
             />
 
@@ -223,9 +232,7 @@ export function JobDetail({
                                 // FIFO field-ops queue orders it behind that one, and the
                                 // optimistic status has already advanced `primary`.
                                 disabled={primaryDisabled}
-                                onClick={() =>
-                                    statusMutation.mutate({ jobId: job.id, status: primary.nextStatus })
-                                }
+                                onClick={() => changeStatus(primary.nextStatus)}
                                 className="flex min-h-[52px] flex-1 items-center justify-center rounded-xl bg-primary text-base font-semibold text-primary-foreground transition active:scale-[0.99] disabled:opacity-50"
                             >
                                 {primary.label}
@@ -243,9 +250,7 @@ export function JobDetail({
                             <button
                                 type="button"
                                 aria-label={secondary.label}
-                                onClick={() =>
-                                    statusMutation.mutate({ jobId: job.id, status: secondary.nextStatus })
-                                }
+                                onClick={() => changeStatus(secondary.nextStatus)}
                                 className="flex min-h-[52px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 px-4 text-sm font-semibold transition active:scale-[0.99]"
                             >
                                 {secondary.nextStatus === "PAUSED" ? (
@@ -261,6 +266,12 @@ export function JobDetail({
                     </div>
                 </div>
             )}
+
+            <PauseReasonSheet
+                open={pauseOpen}
+                onOpenChange={setPauseOpen}
+                onPause={(pause) => statusMutation.mutate({ jobId: job.id, status: "PAUSED", pause })}
+            />
         </div>
     );
 }

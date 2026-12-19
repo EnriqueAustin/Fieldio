@@ -21,6 +21,14 @@ import {
 /** For interactive office/online actions: fail fast with a message instead of the field queue's endless 5xx retry. */
 export const ONLINE_ONLY_MUTATION = { retry: false, networkMode: "always" } as const;
 
+export const PAUSE_REASONS = ["WAITING_PARTS", "CUSTOMER_NOT_AVAILABLE", "NEED_HELP", "WEATHER", "OTHER"] as const;
+export type PauseReason = (typeof PAUSE_REASONS)[number];
+export interface PauseInput {
+    reason: PauseReason;
+    note?: string;
+}
+export type NoteKind = "internal_note" | "quote_request";
+
 export const OFFLINE_KEYS = {
     status: ["job", "status"] as const,
     checklist: ["job", "checklist"] as const,
@@ -417,7 +425,7 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
 
     qc.setMutationDefaults(OFFLINE_KEYS.status, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, status, clientAt, clientMutationId }: { jobId: string; status: string; clientAt?: string; clientMutationId?: string }) => {
+        mutationFn: async ({ jobId, status, clientAt, pause, clientMutationId }: { jobId: string; status: string; clientAt?: string; pause?: PauseInput; clientMutationId?: string }) => {
             // clientAt = when the tech tapped (not when this replays): the server
             // drives the clock from it and skips the customer SMS if it's stale.
             // "Start route" also carries the current position (taken at send time,
@@ -425,11 +433,11 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
             const location = status === "EN_ROUTE" ? await startRouteLocation(clientAt) : undefined;
             await api.patch(
                 `/jobs/${jobId}/status`,
-                { status, clientAt, ...(location ? { location } : {}) },
+                { status, clientAt, ...(location ? { location } : {}), ...(pause ? { pause } : {}) },
                 fieldRequest(clientMutationId)
             );
         },
-        onMutate: async (variables: { jobId: string; status: string; clientAt?: string; clientMutationId?: string }) => {
+        onMutate: async (variables: { jobId: string; status: string; clientAt?: string; pause?: PauseInput; clientMutationId?: string }) => {
             stampId(variables);
             if (!variables.clientAt) variables.clientAt = new Date().toISOString();
             const { jobId, status } = variables;
@@ -470,16 +478,16 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
 
     qc.setMutationDefaults(OFFLINE_KEYS.note, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, message, clientMutationId }: { jobId: string; message: string; clientMutationId?: string }) => {
-            await api.post(`/jobs/${jobId}/notes`, { message }, fieldRequest(clientMutationId));
+        mutationFn: async ({ jobId, message, kind, clientMutationId }: { jobId: string; message: string; kind?: NoteKind; clientMutationId?: string }) => {
+            await api.post(`/jobs/${jobId}/notes`, { message, ...(kind ? { kind } : {}) }, fieldRequest(clientMutationId));
         },
-        onMutate: async (variables: { jobId: string; message: string; clientMutationId?: string }) => {
+        onMutate: async (variables: { jobId: string; message: string; kind?: NoteKind; clientMutationId?: string }) => {
             stampId(variables);
-            const { jobId, message } = variables;
+            const { jobId, message, kind } = variables;
             await qc.cancelQueries({ queryKey: ASSIGNED_JOBS_KEY });
             patchJob(qc, jobId, (job) => {
                 job.notes = [
-                    { id: tempId(), jobId, message, createdAt: new Date().toISOString(), author: null, pending: true },
+                    { id: tempId(), jobId, message, kind: kind ?? "internal_note", createdAt: new Date().toISOString(), author: null, pending: true },
                     ...(job.notes ?? []),
                 ];
                 return job;
@@ -727,14 +735,14 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
     // other; idempotent on replay.
     qc.setMutationDefaults(OFFLINE_KEYS.vanStockAdjust, {
         scope: VAN_STOCK_SCOPE,
-        mutationFn: async ({ vanId, itemId, delta, clientMutationId }: { vanId: string; itemId: string; delta: number; clientMutationId?: string }) => {
+        mutationFn: async ({ vanId, itemId, delta, reason, clientMutationId }: { vanId: string; itemId: string; delta: number; reason?: string; clientMutationId?: string }) => {
             await api.post(
                 `/vans/${vanId}/inventory/${itemId}/adjust`,
-                { delta },
+                { delta, ...(reason ? { reason } : {}) },
                 fieldRequest(clientMutationId),
             );
         },
-        onMutate: async (variables: { vanId: string; itemId: string; delta: number; clientMutationId?: string }) => {
+        onMutate: async (variables: { vanId: string; itemId: string; delta: number; reason?: string; clientMutationId?: string }) => {
             stampId(variables);
             await qc.cancelQueries({ queryKey: ["van-inventory", variables.vanId] });
             patchVanItemQty(qc, variables.vanId, variables.itemId, variables.delta);
@@ -790,7 +798,7 @@ export function mutationLabel(mutation: Mutation<any, any, any, any>): { action:
         case k.checklist.join("|"):
             return { action: v.isCompleted ? "Checklist item ticked" : "Checklist item cleared", jobId: v.jobId };
         case k.note.join("|"):
-            return { action: "Note added", jobId: v.jobId };
+            return { action: v.kind === "quote_request" ? "Quote request to office" : "Note added", jobId: v.jobId };
         case k.lineItemAdd.join("|"):
             return { action: `Line item: ${v.name ?? "item"}${v.quantity ? ` ×${v.quantity}` : ""}`, jobId: v.jobId };
         case k.lineItemRemove.join("|"):

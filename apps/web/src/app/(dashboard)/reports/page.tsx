@@ -79,13 +79,16 @@ export default function ReportsPage() {
     const timesheetData = timesheet.data as { technicians: TimesheetTech[]; totalHours: number } | undefined;
     const earningsData = earnings.data as { technicians: EarningsTech[]; totals: any } | undefined;
 
-    const runExport = async (key: string, path: string, label: string, dateFiltered: boolean) => {
+    const runExport = async (key: string, path: string, label: string, dateFiltered: boolean, markExported = false) => {
         setExporting(key);
         try {
             await downloadFile(
                 path,
                 `${label}.csv`,
-                dateFiltered ? { from: from || undefined, to: to || undefined } : undefined
+                {
+                    ...(dateFiltered ? { from: from || undefined, to: to || undefined } : {}),
+                    ...(markExported ? { markExported: "true" } : {}),
+                }
             );
         } catch {
             toast({ title: `Failed to export ${label}`, variant: "destructive" });
@@ -94,8 +97,11 @@ export default function ReportsPage() {
         }
     };
 
-    const sageExports = [
-        { key: "invoices", path: "/finance/export/sage/invoices", label: "Sage Invoices", dated: true },
+    const sageExports: { key: string; path: string; label: string; dated: boolean; markExported?: boolean; hint?: string }[] = [
+        // The invoices download is the Sage import itself, so it marks what it contains as exported.
+        { key: "invoices", path: "/finance/export/sage/invoices", label: "Sage Invoices", dated: true, markExported: true, hint: "Downloads invoices and credit notes for Sage and marks the invoices exported" },
+        { key: "invoices-preview", path: "/finance/export/sage/invoices", label: "Preview Sage Invoices", dated: true, hint: "Same file, without marking anything exported" },
+        { key: "receipts", path: "/finance/export/sage/payments", label: "Sage Receipts", dated: true },
         { key: "expenses", path: "/finance/export/sage/expenses", label: "Sage Expenses", dated: true },
         { key: "job-costing", path: "/finance/export/sage/job-costing", label: "Sage Job Costing", dated: true },
         { key: "customers", path: "/finance/export/sage/customers", label: "Sage Customers", dated: false },
@@ -180,7 +186,8 @@ export default function ReportsPage() {
                     {sageExports.map((exp) => (
                         <button
                             key={exp.key}
-                            onClick={() => runExport(exp.key, exp.path, exp.label, exp.dated)}
+                            onClick={() => runExport(exp.key, exp.path, exp.label, exp.dated, exp.markExported)}
+                            title={exp.hint}
                             disabled={exporting !== null}
                             className="inline-flex items-center gap-2 rounded-lg border border-border bg-white px-3 py-2 text-sm font-medium transition hover:bg-slate-50 disabled:opacity-50"
                         >

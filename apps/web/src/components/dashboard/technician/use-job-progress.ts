@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useRef } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { OFFLINE_KEYS } from "../../../lib/offline-mutations";
+import { OFFLINE_KEYS, type PauseInput } from "../../../lib/offline-mutations";
 import { toast } from "../../ui/use-toast";
 import type { TechnicianJob } from "./types";
 
@@ -16,7 +16,7 @@ const DOUBLE_TAP_MS = 1000;
 /** Status progression + checklist toggles — both offline-queued OFFLINE_KEYS
  *  mutations that drive a job forward. */
 export function useJobProgress() {
-    const rawStatusMutation = useMutation<unknown, any, { jobId: string; status: TechnicianJob["status"] }>({
+    const rawStatusMutation = useMutation<unknown, any, { jobId: string; status: TechnicianJob["status"]; pause?: PauseInput }>({
         mutationKey: OFFLINE_KEYS.status,
         onError: (error: any) => {
             toast({

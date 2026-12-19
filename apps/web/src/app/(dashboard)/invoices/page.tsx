@@ -5,7 +5,9 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tansta
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import api from "../../../lib/api";
-import { Receipt, Search, AlertCircle, Plus, Loader2, Check, Banknote, FilePlus2, Briefcase, Download } from "lucide-react";
+import { Receipt, Search, AlertCircle, Plus, Loader2, Check, Banknote, FilePlus2, Briefcase, Download, Send } from "lucide-react";
+import { useAuthStore } from "../../../store/auth";
+import { ONLINE_ONLY_MUTATION } from "../../../lib/offline-mutations";
 import { StatusPill } from "../../../components/ui/status-pill";
 import { downloadCsv, csvMoney, csvDate, csvSlug, type CsvColumn } from "../../../lib/csv";
 import { toast } from "../../../components/ui/use-toast";
@@ -30,6 +32,12 @@ interface Invoice {
     dueDate: string | null;
     createdAt: string;
     job: { id: string; title: string; customer: { name: string } | null } | null;
+}
+
+interface BulkSendResult {
+    results: { id: string; invoiceNumber: string | null; issued: boolean; error?: string }[];
+    issued: number;
+    failed: number;
 }
 
 interface UninvoicedJob {
@@ -59,6 +67,10 @@ export default function InvoicesPage() {
     const [creating, setCreating] = useState(false);
     const [recordingBatch, setRecordingBatch] = useState(false);
     const [bulkGenerating, setBulkGenerating] = useState(false);
+    const [selected, setSelected] = useState<Record<string, boolean>>({});
+    const role = useAuthStore((s) => s.user?.role);
+    const canSend = role === "ADMIN" || role === "OFFICE";
+    const qc = useQueryClient();
 
     // Debounce the search box so typing doesn't fire a request per keystroke.
     useEffect(() => {
@@ -70,6 +82,10 @@ export default function InvoicesPage() {
     useEffect(() => {
         setPage(1);
     }, [tab, debouncedSearch]);
+
+    useEffect(() => {
+        setSelected({});
+    }, [tab, debouncedSearch, page]);
 
     // Server-side paging + status + search: the list is no longer capped at a
     // client-filtered first page, so invoice 101 is reachable.
@@ -87,6 +103,29 @@ export default function InvoicesPage() {
     const invoices: Invoice[] = data?.items ?? [];
     const total: number = data?.total ?? 0;
     const totalPages: number = data?.totalPages ?? 1;
+    const selectedIds = invoices.filter((i) => i.status === "DRAFT" && selected[i.id]).map((i) => i.id);
+    const draftsOnPage = invoices.filter((i) => i.status === "DRAFT");
+
+    const bulkSend = useMutation({
+        ...ONLINE_ONLY_MUTATION,
+        mutationFn: (ids: string[]) =>
+            api.post("/finance/invoices/bulk-send", { ids }).then((r) => r.data.data as BulkSendResult),
+        onSuccess: (d) => {
+            qc.invalidateQueries({ queryKey: ["invoices"] });
+            setSelected({});
+            const problems = d.results.filter((r) => r.error);
+            const parts = [`${d.issued} issued`];
+            if (d.failed) parts.push(`${d.failed} not issued`);
+            const first = problems[0];
+            toast({
+                title: parts.join(" · "),
+                description: first ? `${first.invoiceNumber ?? "Invoice"}: ${first.error}` : undefined,
+                variant: problems.length ? "destructive" : undefined,
+            });
+        },
+        onError: (e: any) =>
+            toast({ title: e?.response?.data?.message ?? "Could not send invoices", variant: "destructive" }),
+    });
 
     // Export every invoice matching the current status/search filters — not just
     // the visible page. Loops the paginated endpoint with a high limit, capped.
@@ -218,6 +257,28 @@ export default function InvoicesPage() {
                 </div>
             </div>
 
+            {canSend && selectedIds.length > 0 && (
+                <div className="surface-card flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                    <span className="text-sm">
+                        {selectedIds.length} draft{selectedIds.length !== 1 ? "s" : ""} selected
+                    </span>
+                    <div className="flex items-center gap-2">
+                        <Button variant="outline" size="sm" onClick={() => setSelected({})} disabled={bulkSend.isPending}>
+                            Clear
+                        </Button>
+                        <Button
+                            size="sm"
+                            className="gap-1.5"
+                            disabled={bulkSend.isPending}
+                            onClick={() => bulkSend.mutate(selectedIds)}
+                        >
+                            {bulkSend.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                            Issue &amp; send
+                        </Button>
+                    </div>
+                </div>
+            )}
+
             {isLoading ? (
                 <div className="surface-card h-96 animate-pulse" />
             ) : invoices.length === 0 ? (
@@ -233,10 +294,25 @@ export default function InvoicesPage() {
             ) : (
                 <div className="surface-card overflow-hidden">
                     <div className="px-5 py-3 border-b border-border/60 bg-slate-50/70 flex items-center justify-between text-xs text-muted-foreground">
-                        <span>
+                        <span className="flex items-center gap-3">
+                            {canSend && draftsOnPage.length > 0 && (
+                                <input
+                                    type="checkbox"
+                                    aria-label="Select all drafts on this page"
+                                    checked={draftsOnPage.every((i) => selected[i.id])}
+                                    onChange={(e) =>
+                                        setSelected(
+                                            e.target.checked ? Object.fromEntries(draftsOnPage.map((i) => [i.id, true])) : {}
+                                        )
+                                    }
+                                    className="h-4 w-4 rounded border-border"
+                                />
+                            )}
+                            <span>
                             {total} invoice{total !== 1 ? "s" : ""} · billed{" "}
                             <span className="font-semibold text-foreground">{formatCurrency(totalBilled)}</span>
                             <span className="text-muted-foreground"> (this page, excl. void)</span>
+                            </span>
                         </span>
                         <span>
                             Outstanding:{" "}
@@ -249,6 +325,19 @@ export default function InvoicesPage() {
                                 key={inv.id}
                                 className="flex items-center gap-4 px-5 py-4 hover:bg-slate-50/70 transition"
                             >
+                                {canSend && draftsOnPage.length > 0 && (
+                                    <label className="-m-2 flex h-9 w-9 shrink-0 items-center justify-center">
+                                        {inv.status === "DRAFT" && (
+                                            <input
+                                                type="checkbox"
+                                                aria-label={`Select ${inv.invoiceNumber ?? "draft invoice"}`}
+                                                checked={!!selected[inv.id]}
+                                                onChange={(e) => setSelected((s) => ({ ...s, [inv.id]: e.target.checked }))}
+                                                className="h-4 w-4 rounded border-border"
+                                            />
+                                        )}
+                                    </label>
+                                )}
                                 <Link
                                     href={`/invoices/${inv.id}`}
                                     className="flex items-center gap-4 min-w-0 flex-1"

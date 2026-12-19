@@ -7,6 +7,7 @@ import { notificationService } from '../../services/notifications/notification.s
 import { normalizeCompanySettings } from '../company/company-settings';
 import { withUnitCosts } from '../jobs/jobs.service';
 import { expiredMessage, isQuoteExpired, renewedValidUntil } from './quote-expiry';
+import { logger } from '../../utils/logger';
 
 type NormalizedSettings = ReturnType<typeof normalizeCompanySettings>;
 
@@ -153,6 +154,29 @@ const toJobLineItems = (items: unknown, jobId: string) => {
     });
 };
 
+/** The job a field quote was raised on, if any (tagged on its lines by createFromField). */
+const fieldQuoteSourceJob = (items: unknown): string | null => {
+    if (!Array.isArray(items)) return null;
+    const tagged = items.find((i: any) => typeof i?.sourceJobId === 'string' && i.sourceJobId);
+    return tagged ? String((tagged as any).sourceJobId) : null;
+};
+
+/** Tells the office an approved quote still needs its job created by hand. Never throws. */
+const notifyManualJobNeeded = async (companyId: string, estimateId: string, customerName: string | undefined, reason: string) => {
+    try {
+        const staff = await prisma.user.findMany({
+            where: { companyId, status: 'ACTIVE', role: { in: ['ADMIN', 'OFFICE', 'DISPATCHER'] } },
+            select: { id: true },
+        });
+        const message = `${customerName ?? 'A customer'} approved quote #${estimateId.slice(0, 8)} — create the job manually (${reason}).`;
+        await Promise.all(
+            staff.map((u) => notificationService.notifyUser(u.id, companyId, 'ALERT', 'Quote approved — no job created', message))
+        );
+    } catch (err) {
+        logger.warn({ estimateId, err: (err as Error).message }, 'Manual-job notice failed');
+    }
+};
+
 /** A readable job title for a converted quote: its first line, not a hash fragment. */
 const jobTitleFromEstimate = (estimateId: string, items: unknown): string => {
     const lines = Array.isArray(items) ? items : [];
@@ -293,6 +317,8 @@ export const estimateService = {
                 total: lineTotal,
                 type: i.type,
                 priceBookItemId: i.priceBookItemId ?? null,
+                // Marks the quote as extra work on an existing job, so approval never spawns a second job.
+                sourceJobId: parsed.jobId,
             };
         });
 
@@ -445,7 +471,45 @@ export const estimateService = {
             },
         });
         if (written.count === 0) throw new AppError('This quote just changed. Reload and try again.', StatusCodes.CONFLICT);
+        await estimateService.createJobOnApproval(estimate.id, companyId);
         return prisma.estimate.findFirst({ where: { id: estimate.id, companyId } });
+    },
+
+    /**
+     * An approved quote becomes a REQUESTED job automatically. Idempotent: an
+     * already-linked quote keeps its job. Never fails the approval itself; a
+     * multi-site or site-less customer is left for the office to convert by hand.
+     */
+    createJobOnApproval: async (
+        id: string,
+        companyId: string,
+        opts: { notifyStaffIfManual?: boolean; customerName?: string } = {}
+    ): Promise<{ jobId: string | null; created: boolean; manualReason?: string }> => {
+        const existing = await prisma.estimate.findFirst({ where: { id, companyId }, select: { jobId: true, items: true } });
+        if (!existing) return { jobId: null, created: false };
+        if (existing.jobId) return { jobId: existing.jobId, created: false };
+
+        const sourceJobId = fieldQuoteSourceJob(existing.items);
+        let manualReason: string;
+        if (sourceJobId) {
+            manualReason = 'it is extra work quoted on site for an existing job — add it to that job';
+        } else {
+            try {
+                const job = await estimateService.convertToJob(id, companyId);
+                return { jobId: job.id, created: true };
+            } catch (err) {
+                // A concurrent approval may have converted it first; that job is the answer.
+                const raced = await prisma.estimate.findFirst({ where: { id, companyId }, select: { jobId: true } });
+                if (raced?.jobId) return { jobId: raced.jobId, created: false };
+                logger.warn({ estimateId: id, err: (err as Error).message }, 'Approved quote not auto-converted to a job');
+                manualReason = (err as Error).message;
+            }
+        }
+
+        if (opts.notifyStaffIfManual) {
+            await notifyManualJobNeeded(companyId, id, opts.customerName, manualReason);
+        }
+        return { jobId: null, created: false, manualReason };
     },
 
     convertToJob: async (id: string, companyId: string, input: z.infer<typeof convertEstimateSchema> = {}) => {

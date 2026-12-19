@@ -52,6 +52,7 @@ export type CompanySettings = {
         phone?: string;
         email?: string;
         website?: string;
+        address?: string;
     };
     fieldQuoting: {
         enabled: boolean;
@@ -323,6 +324,7 @@ export const defaultCompanySettings: CompanySettings = {
         phone: '',
         email: '',
         website: '',
+        address: '',
     },
     fieldQuoting: {
         enabled: false,
@@ -414,6 +416,7 @@ export const normalizeCompanySettings = (input: unknown): CompanySettings => {
             phone: merged.contact.phone ?? '',
             email: merged.contact.email ?? '',
             website: merged.contact.website ?? '',
+            address: merged.contact.address ?? '',
         },
         fieldQuoting: {
             enabled: merged.fieldQuoting?.enabled ?? false,

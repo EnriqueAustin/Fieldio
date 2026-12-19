@@ -94,6 +94,7 @@ const companySchema = z.object({
             phone: z.string().optional(),
             email: z.string().optional(),
             website: z.string().optional(),
+            address: z.string().max(300).optional(),
         }),
         fieldQuoting: z.object({
             enabled: z.boolean(),
@@ -478,6 +479,15 @@ export default function CompanySettingsPage() {
                                 <Label>Website</Label>
                                 <Input {...register("settings.contact.website")} />
                             </div>
+                        </div>
+
+                        <div className="space-y-2">
+                            <Label>Business address</Label>
+                            <Input
+                                placeholder="12 Main Road, Bellville, Cape Town, 7530"
+                                {...register("settings.contact.address")}
+                            />
+                            <p className="text-xs text-muted-foreground">Printed on tax invoices.</p>
                         </div>
 
                         {success && <p className="text-sm text-green-600">{success}</p>}

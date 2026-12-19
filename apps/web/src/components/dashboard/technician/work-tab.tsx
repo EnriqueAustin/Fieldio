@@ -6,6 +6,7 @@ import { SiteHistoryCard } from "./site-history-card";
 import { TechJobDocumentsCard } from "../../jobs/job-documents";
 import { LineItemsCard } from "./line-items-card";
 import { QuoteCard } from "./quote-card";
+import { AskOfficeQuoteCard } from "./ask-office-quote-card";
 import { ExpensesCard } from "./expenses-card";
 import type { useLineItems } from "./use-line-items";
 import type { useFieldQuote } from "./use-field-quote";
@@ -21,7 +22,7 @@ interface WorkTabProps {
     onToggleChecklist: (checkId: string, isCompleted: boolean) => void;
     onSendQuote: () => void;
     isSendingQuote: boolean;
-    // Field quoting is a company opt-in; the quote card is hidden entirely when off.
+    // Field quoting is a company opt-in; when off the tech can only ask the office.
     fieldQuotingEnabled: boolean;
 }
 
@@ -59,7 +60,7 @@ export function WorkTab({
                 onRemoveLineItem={(itemId) => lineItems.removeLineItem(job.id, itemId)}
             />
 
-            {fieldQuotingEnabled && (
+            {fieldQuotingEnabled ? (
                 <QuoteCard
                     job={job}
                     priceBookItems={priceBookItems}
@@ -71,6 +72,8 @@ export function WorkTab({
                     onSendQuote={onSendQuote}
                     isSending={isSendingQuote}
                 />
+            ) : (
+                <AskOfficeQuoteCard job={job} />
             )}
 
             <ExpensesCard

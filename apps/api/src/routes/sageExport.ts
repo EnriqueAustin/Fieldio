@@ -4,6 +4,11 @@ import { requireUser, restrictTo } from '../middleware/auth';
 import { catchAsync } from '../utils/catchAsync';
 import { prisma } from '@fieldio/database';
 import { StatusCodes } from 'http-status-codes';
+import { z } from 'zod';
+import { AppError } from '../middleware/error';
+import { dateInput, toZonedInstant } from '../utils/date-range';
+import { getCompanyTimezone } from '../utils/timezone';
+import { round2, supplierChargesVat } from '../modules/invoices/invoices.service';
 
 export const sageExportRouter = Router();
 
@@ -17,90 +22,313 @@ const parseIds = (raw: unknown): string[] | null => {
     return ids.length ? Array.from(new Set(ids)) : null;
 };
 
-sageExportRouter.get('/sage/invoices', catchAsync(async (req: Request, res: Response) => {
-    const { from, to } = req.query;
-    const companyId = req.user!.companyId;
+const csvText = (v: string | null | undefined) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+const csvDate = (d: Date | null | undefined) => (d ? d.toISOString().split('T')[0] : '');
+const money = (n: number) => round2(n).toFixed(2);
 
-    const where: any = { companyId, deletedAt: null };
-    // Re-export of a specific selection (from the reconciliation view) takes
-    // precedence over the date range.
-    const ids = parseIds(req.query.ids);
-    if (ids) {
-        where.id = { in: ids };
-    } else if (from || to) {
-        where.createdAt = {};
-        if (from) where.createdAt.gte = new Date(from as string);
-        if (to) where.createdAt.lte = new Date(to as string);
+const exportQuerySchema = z.object({
+    from: dateInput.optional(),
+    to: dateInput.optional(),
+    ids: z.string().optional(),
+    markExported: z.enum(['true', 'false', '1', '0']).optional(),
+});
+
+/** Validated range in the company's timezone; a date-only `to` covers the whole day. */
+const parseExportQuery = async (query: unknown, companyId: string) => {
+    const q = exportQuerySchema.parse(query ?? {});
+    const tz = await getCompanyTimezone(companyId);
+    const from = q.from ? toZonedInstant(q.from, tz, false) : undefined;
+    const to = q.to ? toZonedInstant(q.to, tz, true) : undefined;
+    if (from && to && from.getTime() > to.getTime()) {
+        throw new AppError('`from` must be on or before `to`', StatusCodes.BAD_REQUEST);
     }
+    const range = from || to ? { ...(from && { gte: from }), ...(to && { lte: to }) } : undefined;
+    return {
+        range,
+        ids: parseIds(q.ids),
+        markExported: q.markExported === 'true' || q.markExported === '1',
+    };
+};
 
-    const invoices = await prisma.invoice.findMany({
-        where,
-        include: {
-            job: {
-                select: {
-                    title: true,
-                    customer: { select: { name: true } },
-                },
-            },
+/**
+ * Sage tax types: S = standard rate, Z = zero-rated (VAT-registered supplier,
+ * 0% on the document), N = no VAT (supplier not VAT-registered). VAT is set per
+ * document in Fieldio, so every line of a document carries the same code.
+ */
+const taxType = (taxRate: number, vatRegistered: boolean) => {
+    if (!vatRegistered) return 'N';
+    return taxRate > 0 ? 'S' : 'Z';
+};
+
+type DocLine = { description: string; quantity: number; unitPrice: number; net: number };
+
+const docLines = (items: unknown, fallbackDescription: string, subtotal: number): DocLine[] => {
+    const lines = Array.isArray(items)
+        ? items.map((i: any) => {
+            const quantity = Number(i?.quantity ?? 1) || 0;
+            const unitPrice = Number(i?.unitPrice ?? 0) || 0;
+            const net = i?.total != null ? Number(i.total) : quantity * unitPrice;
+            return { description: String(i?.name ?? i?.description ?? ''), quantity, unitPrice, net: round2(net) };
+        })
+        : [];
+    return lines.length ? lines : [{ description: fallbackDescription, quantity: 1, unitPrice: subtotal, net: round2(subtotal) }];
+};
+
+/** Splits the document VAT over its lines; the last line absorbs the rounding so lines sum to the document. */
+const allocateTax = (lines: DocLine[], docTax: number, rate: number) => {
+    let allocated = 0;
+    return lines.map((l, idx) => {
+        const tax = idx === lines.length - 1 ? round2(docTax - allocated) : round2((l.net * rate) / 100);
+        allocated = round2(allocated + tax);
+        return { ...l, tax };
+    });
+};
+
+type SageDoc = {
+    type: 'INVOICE' | 'CREDIT_NOTE' | 'VOID_REVERSAL';
+    number: string;
+    date: Date;
+    dueDate: Date | null;
+    customerName: string;
+    customerVatNumber: string | null;
+    reference: string;
+    items: unknown;
+    description: string;
+    subtotal: number;
+    tax: number;
+    taxRate: number;
+    vatRegistered: boolean;
+    sign: 1 | -1;
+};
+
+const docRows = (d: SageDoc) => {
+    const code = taxType(d.taxRate, d.vatRegistered);
+    const lines = allocateTax(docLines(d.items, d.description, d.subtotal), d.tax, d.taxRate);
+    return lines.map((l) =>
+        [
+            d.type,
+            csvText(d.number),
+            csvDate(d.date),
+            csvDate(d.dueDate),
+            csvText(d.customerName),
+            csvText(d.customerVatNumber),
+            csvText(d.reference),
+            csvText(l.description),
+            String(l.quantity),
+            money(l.unitPrice),
+            money(d.sign * l.net),
+            code,
+            Number(d.taxRate).toFixed(2),
+            money(d.sign * l.tax),
+            money(d.sign * (l.net + l.tax)),
+        ].join(',')
+    );
+};
+
+// Line-level layout for Sage Business Cloud Accounting customer document import:
+// one row per line, credits and void reversals negative, TaxType S/Z/N (see taxType).
+const SAGE_DOC_HEADER =
+    'DocumentType,DocumentNumber,Date,DueDate,CustomerName,CustomerVatNumber,Reference,Description,Quantity,UnitPriceExcl,NetAmount,TaxType,TaxRate,TaxAmount,GrossAmount';
+
+const stampInvoices = async (companyId: string, ids: string[]) => {
+    if (ids.length === 0) return { exported: 0, exportBatchId: null as string | null };
+    const exportBatchId = crypto.randomUUID();
+    const result = await prisma.invoice.updateMany({
+        where: { companyId, id: { in: ids }, deletedAt: null, status: { not: 'DRAFT' } },
+        data: { exportedAt: new Date(), exportBatchId },
+    });
+    return { exported: result.count, exportBatchId };
+};
+
+/**
+ * Invoices, credit notes and void reversals as Sage lines. DRAFTs are never
+ * exported. A VOID that never reached Sage is left out; one already exported
+ * gets a negative reversal dated when it was voided. Downloading does not mark
+ * anything exported unless `markExported=true` is passed.
+ */
+sageExportRouter.get('/sage/invoices', catchAsync(async (req: Request, res: Response) => {
+    const companyId = req.user!.companyId;
+    const { range, ids, markExported } = await parseExportQuery(req.query, companyId);
+
+    const invoiceSelect = {
+        id: true, invoiceNumber: true, status: true, items: true, subtotal: true, tax: true, total: true,
+        taxRate: true, taxNumber: true, customerName: true, customerVatNumber: true, paymentReference: true,
+        dueDate: true, createdAt: true, voidedAt: true, exportedAt: true,
+        job: { select: { title: true, customer: { select: { name: true, vatNumber: true } } } },
+    } as const;
+
+    // An explicit selection (reconciliation re-export) takes precedence over the range.
+    const inRange = await prisma.invoice.findMany({
+        where: {
+            companyId,
+            deletedAt: null,
+            status: { not: 'DRAFT' },
+            ...(ids ? { id: { in: ids } } : range ? { createdAt: range } : {}),
         },
+        select: invoiceSelect,
         orderBy: { createdAt: 'asc' },
     });
+    // Invoices store no issue date, so one drafted before `from` and issued later
+    // is caught up here: issued, never exported, created before the range.
+    const catchUp = !ids && range?.gte
+        ? await prisma.invoice.findMany({
+            where: {
+                companyId,
+                deletedAt: null,
+                status: { notIn: ['DRAFT', 'VOID'] },
+                exportedAt: null,
+                createdAt: { lt: range.gte },
+            },
+            select: invoiceSelect,
+            orderBy: { createdAt: 'asc' },
+        })
+        : [];
+    const issued = [...catchUp, ...inRange];
+    const reversals = await prisma.invoice.findMany({
+        where: {
+            companyId,
+            deletedAt: null,
+            status: 'VOID',
+            exportedAt: { not: null },
+            ...(ids ? { id: { in: ids } } : range ? { voidedAt: range } : {}),
+        },
+        select: invoiceSelect,
+        orderBy: { voidedAt: 'asc' },
+    });
+    const creditSelect = {
+        id: true, number: true, items: true, subtotal: true, tax: true, taxRate: true, reason: true,
+        issuedAt: true, createdAt: true,
+        customer: { select: { name: true, vatNumber: true } },
+        invoice: { select: { invoiceNumber: true, taxNumber: true } },
+    } as const;
+    const creditStatus = { in: ['ISSUED', 'APPLIED'] as ('ISSUED' | 'APPLIED')[] };
+    // Credit notes are dated on issue; rows without issuedAt fall back to createdAt.
+    const credits = ids
+        ? []
+        : range
+            ? [
+                ...(await prisma.creditNote.findMany({ where: { companyId, status: creditStatus, issuedAt: range }, select: creditSelect })),
+                ...(await prisma.creditNote.findMany({ where: { companyId, status: creditStatus, issuedAt: null, createdAt: range }, select: creditSelect })),
+            ]
+            : await prisma.creditNote.findMany({ where: { companyId, status: creditStatus }, select: creditSelect });
 
-    // Stamp export tracking (G-5): every included invoice gets exportedAt = now
-    // and a shared batch id, so the reconciliation view can tell exported from
-    // not-yet-exported and flag changed-since-export.
-    if (invoices.length > 0) {
-        const exportBatchId = crypto.randomUUID();
-        await prisma.invoice.updateMany({
-            where: { companyId, id: { in: invoices.map((i) => i.id) } },
-            data: { exportedAt: new Date(), exportBatchId },
-        });
-    }
-
-    const header = 'InvoiceNumber,Date,DueDate,CustomerName,Description,Subtotal,TaxRate,TaxAmount,Total,Balance,Status,TaxLabel,TaxNumber,PaymentReference';
-    const rows = invoices.map(inv => {
-        const customer = inv.job?.customer?.name ?? '';
-        const desc = inv.job?.title ?? '';
-        return [
-            inv.invoiceNumber ?? '',
-            inv.createdAt.toISOString().split('T')[0],
-            inv.dueDate ? inv.dueDate.toISOString().split('T')[0] : '',
-            `"${customer.replace(/"/g, '""')}"`,
-            `"${desc.replace(/"/g, '""')}"`,
-            Number(inv.subtotal).toFixed(2),
-            Number(inv.taxRate).toFixed(2),
-            Number(inv.tax).toFixed(2),
-            Number(inv.total).toFixed(2),
-            Number(inv.balance).toFixed(2),
-            inv.status,
-            inv.taxLabel,
-            inv.taxNumber ?? '',
-            inv.paymentReference ?? '',
-        ].join(',');
+    const asInvoiceDoc = (inv: (typeof issued)[number], type: SageDoc['type'], sign: 1 | -1, date: Date): SageDoc => ({
+        type,
+        number: inv.invoiceNumber ?? inv.id,
+        date,
+        dueDate: type === 'INVOICE' ? inv.dueDate : null,
+        customerName: inv.customerName ?? inv.job?.customer?.name ?? '',
+        customerVatNumber: inv.customerVatNumber ?? inv.job?.customer?.vatNumber ?? null,
+        reference: type === 'VOID_REVERSAL' ? `Void of ${inv.invoiceNumber ?? inv.id}` : inv.paymentReference ?? inv.invoiceNumber ?? '',
+        items: inv.items,
+        description: inv.job?.title ?? '',
+        subtotal: Number(inv.subtotal),
+        tax: Number(inv.tax),
+        taxRate: Number(inv.taxRate),
+        vatRegistered: supplierChargesVat(inv.taxNumber),
+        sign,
     });
 
-    const csv = [header, ...rows].join('\n');
+    const docs: SageDoc[] = [
+        // A void never exported is invisible to Sage, so it is left out entirely.
+        ...issued
+            .filter((inv) => inv.status !== 'VOID' || inv.exportedAt)
+            .map((inv) => asInvoiceDoc(inv, 'INVOICE', 1, inv.createdAt)),
+        ...reversals.map((inv) => asInvoiceDoc(inv, 'VOID_REVERSAL', -1, inv.voidedAt ?? inv.createdAt)),
+        ...credits.map((cn): SageDoc => ({
+            type: 'CREDIT_NOTE',
+            number: cn.number ?? cn.id,
+            date: cn.issuedAt ?? cn.createdAt,
+            dueDate: null,
+            customerName: cn.customer?.name ?? '',
+            customerVatNumber: cn.customer?.vatNumber ?? null,
+            reference: cn.invoice?.invoiceNumber ?? '',
+            items: cn.items,
+            description: cn.reason ?? 'Credit note',
+            subtotal: Number(cn.subtotal),
+            tax: Number(cn.tax),
+            taxRate: Number(cn.taxRate),
+            // A credit note has no VAT number of its own: follow its invoice, else whether VAT was charged.
+            vatRegistered: cn.invoice ? supplierChargesVat(cn.invoice.taxNumber) : Number(cn.tax) > 0,
+            sign: -1,
+        })),
+    ];
+
+    if (markExported) {
+        await stampInvoices(companyId, issued.filter((i) => i.status !== 'VOID' || i.exportedAt).map((i) => i.id));
+    }
+
+    const csv = [SAGE_DOC_HEADER, ...docs.flatMap(docRows)].join('\n');
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', `attachment; filename="sage-invoices-${new Date().toISOString().split('T')[0]}.csv"`);
     res.status(StatusCodes.OK).send(csv);
 }));
 
-sageExportRouter.get('/sage/expenses', catchAsync(async (req: Request, res: Response) => {
-    const { from, to } = req.query;
-    const companyId = req.user!.companyId;
+/** Explicit "mark as exported" for invoices the office has imported into Sage. */
+sageExportRouter.post('/sage/invoices/mark-exported', catchAsync(async (req: Request, res: Response) => {
+    const { ids } = z.object({ ids: z.array(z.string().min(1)).min(1).max(500) }).parse(req.body ?? {});
+    const result = await stampInvoices(req.user!.companyId, Array.from(new Set(ids)));
+    res.status(StatusCodes.OK).json({ status: 'success', data: result });
+}));
 
-    const where: any = { companyId };
-    const ids = parseIds(req.query.ids);
-    if (ids) {
-        where.id = { in: ids };
-    } else if (from || to) {
-        where.date = {};
-        if (from) where.date.gte = new Date(from as string);
-        if (to) where.date.lte = new Date(to as string);
-    }
+/**
+ * Customer receipts for Sage: successful payments positive; a reversed payment
+ * also gets a negative row dated when it was reversed.
+ */
+sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Response) => {
+    const companyId = req.user!.companyId;
+    const { range } = await parseExportQuery(req.query, companyId);
+
+    const paymentSelect = {
+        id: true, amount: true, method: true, status: true, createdAt: true, updatedAt: true, metadata: true,
+        invoice: { select: { invoiceNumber: true, paymentReference: true, customerName: true, job: { select: { customer: { select: { name: true } } } } } },
+    } as const;
+    const receipts = await prisma.payment.findMany({
+        where: { companyId, status: { in: ['SUCCEEDED', 'REFUNDED'] }, ...(range ? { createdAt: range } : {}) },
+        select: paymentSelect,
+        orderBy: { createdAt: 'asc' },
+    });
+    const reversed = await prisma.payment.findMany({
+        where: { companyId, status: 'REFUNDED', ...(range ? { updatedAt: range } : {}) },
+        select: paymentSelect,
+        orderBy: { updatedAt: 'asc' },
+    });
+
+    const reversedAt = (p: (typeof receipts)[number]) => {
+        const meta = p.metadata as { reversedAt?: unknown; reversal?: { reversedAt?: unknown } } | null;
+        const raw = meta?.reversal?.reversedAt ?? meta?.reversedAt;
+        const d = typeof raw === 'string' ? new Date(raw) : null;
+        return d && !Number.isNaN(d.getTime()) ? d : p.updatedAt;
+    };
+    const row = (p: (typeof receipts)[number], type: 'RECEIPT' | 'REVERSAL', date: Date, sign: 1 | -1) => [
+        type,
+        csvDate(date),
+        csvText(p.invoice?.customerName ?? p.invoice?.job?.customer?.name ?? ''),
+        csvText(p.invoice?.invoiceNumber),
+        csvText(p.invoice?.paymentReference ?? p.invoice?.invoiceNumber ?? ''),
+        p.method,
+        money(sign * Number(p.amount)),
+    ].join(',');
+
+    const rows = [
+        ...receipts.map((p) => row(p, 'RECEIPT', p.createdAt, 1)),
+        ...reversed
+            .filter((p) => !range || ((!range.gte || reversedAt(p) >= range.gte) && (!range.lte || reversedAt(p) <= range.lte)))
+            .map((p) => row(p, 'REVERSAL', reversedAt(p), -1)),
+    ];
+
+    const csv = ['Type,Date,CustomerName,InvoiceNumber,Reference,Method,Amount', ...rows].join('\n');
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', `attachment; filename="sage-receipts-${new Date().toISOString().split('T')[0]}.csv"`);
+    res.status(StatusCodes.OK).send(csv);
+}));
+
+sageExportRouter.get('/sage/expenses', catchAsync(async (req: Request, res: Response) => {
+    const companyId = req.user!.companyId;
+    const { range, ids, markExported } = await parseExportQuery(req.query, companyId);
 
     const expenses = await prisma.expense.findMany({
-        where,
+        where: { companyId, ...(ids ? { id: { in: ids } } : range ? { date: range } : {}) },
         include: {
             job: {
                 select: {
@@ -112,27 +340,24 @@ sageExportRouter.get('/sage/expenses', catchAsync(async (req: Request, res: Resp
         orderBy: { date: 'asc' },
     });
 
-    // Stamp export tracking (G-5) on the exported expenses.
-    if (expenses.length > 0) {
-        const exportBatchId = crypto.randomUUID();
+    if (markExported && expenses.length > 0) {
         await prisma.expense.updateMany({
             where: { companyId, id: { in: expenses.map((e) => e.id) } },
-            data: { exportedAt: new Date(), exportBatchId },
+            data: { exportedAt: new Date(), exportBatchId: crypto.randomUUID() },
         });
     }
 
-    const header = 'Date,Description,Amount,Category,JobTitle,CustomerName,ReceiptUrl';
-    const rows = expenses.map(exp => {
-        return [
-            exp.date.toISOString().split('T')[0],
-            `"${exp.description.replace(/"/g, '""')}"`,
-            Number(exp.amount).toFixed(2),
-            (exp as any).category ?? 'OTHER',
-            `"${(exp.job?.title ?? '').replace(/"/g, '""')}"`,
-            `"${(exp.job?.customer?.name ?? '').replace(/"/g, '""')}"`,
-            exp.receiptUrl ?? '',
-        ].join(',');
-    });
+    // Storage URLs are private (and signed links expire), so only flag that a receipt exists.
+    const header = 'Date,Description,Amount,Category,JobTitle,CustomerName,HasReceipt';
+    const rows = expenses.map((exp) => [
+        csvDate(exp.date),
+        csvText(exp.description),
+        Number(exp.amount).toFixed(2),
+        exp.category ?? 'OTHER',
+        csvText(exp.job?.title),
+        csvText(exp.job?.customer?.name),
+        exp.receiptUrl ? 'Yes' : 'No',
+    ].join(','));
 
     const csv = [header, ...rows].join('\n');
     res.setHeader('Content-Type', 'text/csv');
@@ -176,15 +401,10 @@ sageExportRouter.get('/sage/customers', catchAsync(async (req: Request, res: Res
 }));
 
 sageExportRouter.get('/sage/job-costing', catchAsync(async (req: Request, res: Response) => {
-    const { from, to } = req.query;
     const companyId = req.user!.companyId;
+    const { range } = await parseExportQuery(req.query, companyId);
 
-    const where: any = { companyId, deletedAt: null };
-    if (from || to) {
-        where.createdAt = {};
-        if (from) where.createdAt.gte = new Date(from as string);
-        if (to) where.createdAt.lte = new Date(to as string);
-    }
+    const where: any = { companyId, deletedAt: null, ...(range ? { createdAt: range } : {}) };
 
     const jobs = await prisma.job.findMany({
         where,
@@ -248,15 +468,10 @@ const MODIFIED_TOLERANCE_MS = 2000;
  * VOID/DRAFT invoices are excluded (nothing to reconcile).
  */
 sageExportRouter.get('/sage/reconciliation', catchAsync(async (req: Request, res: Response) => {
-    const { from, to } = req.query;
     const companyId = req.user!.companyId;
+    const { range } = await parseExportQuery(req.query, companyId);
 
-    const where: any = { companyId, deletedAt: null, status: { notIn: ['VOID', 'DRAFT'] } };
-    if (from || to) {
-        where.createdAt = {};
-        if (from) where.createdAt.gte = new Date(from as string);
-        if (to) where.createdAt.lte = new Date(to as string);
-    }
+    const where: any = { companyId, deletedAt: null, status: { notIn: ['VOID', 'DRAFT'] }, ...(range ? { createdAt: range } : {}) };
 
     const invoices = await prisma.invoice.findMany({
         where,

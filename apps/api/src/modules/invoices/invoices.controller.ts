@@ -76,6 +76,14 @@ export const invoiceController = {
         res.status(StatusCodes.OK).json({ status: 'success', data: result });
     },
 
+    bulkSend: async (req: Request, res: Response) => {
+        const { ids } = z
+            .object({ ids: z.array(z.string().min(1)).min(1).max(50) })
+            .parse(req.body);
+        const result = await invoiceService.bulkSend(Array.from(new Set(ids)), req.user!.companyId);
+        res.status(StatusCodes.OK).json({ status: 'success', data: result });
+    },
+
     getOne: async (req: Request, res: Response) => {
         const invoice = await invoiceService.getOne(req.params.id, req.user!.companyId);
         res.status(StatusCodes.OK).json({ status: 'success', data: { invoice } });

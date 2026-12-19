@@ -18,7 +18,8 @@ schedulingRouter.get('/my-week', catchAsync(schedulingController.getMyWeek));
 schedulingRouter.get('/my-route', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'TECHNICIAN'), catchAsync(schedulingController.getDayRoute));
 schedulingRouter.post('/jobs', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(schedulingController.createJob));
 schedulingRouter.patch('/jobs/:id', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(schedulingController.updateEvent));
-schedulingRouter.get('/free-slots', restrictTo(...DISPATCH_BOARD), catchAsync(schedulingController.freeSlots));
+// CSRs book quick jobs, so they may read free slots (and nothing else on this router).
+schedulingRouter.get('/free-slots', restrictTo(...DISPATCH_BOARD, 'CSR'), catchAsync(schedulingController.freeSlots));
 schedulingRouter.get('/jobs/:id/suggest-techs', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(schedulingController.suggestTechs));
 schedulingRouter.post('/jobs/:id/on-my-way', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'TECHNICIAN'), idempotency, catchAsync(schedulingController.onMyWay));
 

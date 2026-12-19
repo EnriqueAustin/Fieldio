@@ -10,6 +10,7 @@ import { normalizeCompanySettings } from '../company/company-settings';
 import { computeMonthlyPayment } from '../financing/financing.service';
 import { isQuoteExpired } from '../estimates/quote-expiry';
 import { recordQuoteViews } from '../estimates/quote-tracking';
+import { estimateService } from '../estimates/estimates.service';
 import { signPhotoList } from '../../services/photo-urls';
 import {
     BUSY_STATUSES,
@@ -496,6 +497,7 @@ export const portalService = {
         if (written.count === 0) {
             throw new AppError('This quote was just updated. Please reload it to see the latest prices.', StatusCodes.CONFLICT);
         }
+        await estimateService.createJobOnApproval(estimateId, companyId, { notifyStaffIfManual: true, customerName: customer.name });
         const updated = await prisma.estimate.findFirst({
             where: { id: estimateId, companyId },
             select: PORTAL_ESTIMATE_SELECT,

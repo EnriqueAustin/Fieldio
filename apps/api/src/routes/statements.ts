@@ -3,6 +3,16 @@ import { StatusCodes } from 'http-status-codes';
 import { statementsService } from '../modules/statements/statements.service';
 import { requireUser, restrictTo } from '../middleware/auth';
 import { catchAsync } from '../utils/catchAsync';
+import { z } from 'zod';
+import { dateInput, toZonedInstant } from '../utils/date-range';
+import { getCompanyTimezone } from '../utils/timezone';
+import { AppError } from '../middleware/error';
+
+const buildSchema = z.object({
+    customerId: z.string().trim().min(1),
+    periodStart: dateInput,
+    periodEnd: dateInput,
+});
 
 export const statementsRouter = Router();
 statementsRouter.use(requireUser);
@@ -29,13 +39,15 @@ statementsRouter.get('/:id', officeRead, catchAsync(async (req: Request, res: Re
 }));
 
 statementsRouter.post('/build', restrictTo('ADMIN', 'OFFICE', 'ACCOUNTANT'), catchAsync(async (req: Request, res: Response) => {
-    const { customerId, periodStart, periodEnd } = req.body;
-    const result = await statementsService.build(
-        req.user!.companyId,
-        customerId,
-        new Date(periodStart),
-        new Date(periodEnd)
-    );
+    const companyId = req.user!.companyId;
+    const body = buildSchema.parse(req.body ?? {});
+    const tz = await getCompanyTimezone(companyId);
+    const periodStart = toZonedInstant(body.periodStart, tz, false);
+    const periodEnd = toZonedInstant(body.periodEnd, tz, true);
+    if (periodStart.getTime() > periodEnd.getTime()) {
+        throw new AppError('periodStart must be on or before periodEnd', StatusCodes.BAD_REQUEST);
+    }
+    const result = await statementsService.build(companyId, body.customerId, periodStart, periodEnd);
     res.status(StatusCodes.CREATED).json({ status: 'success', data: result });
 }));
 

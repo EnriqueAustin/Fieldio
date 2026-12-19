@@ -1,11 +1,41 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
-import { schedulingService } from './scheduling.service';
+import { schedulingService, ScheduleConflictError } from './scheduling.service';
 import { findFreeSlots } from './free-slots';
 import { AppError } from '../../middleware/error';
 
 const OFFICE_ROUTE_ROLES = ['ADMIN', 'OFFICE', 'DISPATCHER'];
+
+const freeSlotsQuerySchema = z.object({
+    durationMin: z.coerce.number().int().min(15).max(600).default(60),
+    date: z
+        .string()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD')
+        .refine((d) => {
+            const parsed = new Date(`${d}T00:00:00Z`);
+            return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(d);
+        }, 'date is not a real day')
+        .optional(),
+    techId: z.string().min(1).optional(),
+});
+
+/** 409 body for a double-booking: the clashing jobs let the UI offer "Book anyway". */
+const sendConflict = (res: Response, err: ScheduleConflictError) =>
+    res.status(StatusCodes.CONFLICT).json({
+        status: 'error',
+        message: err.message,
+        code: 'SCHEDULE_CONFLICT',
+        canOverride: err.canOverride,
+        conflicts: err.conflicts,
+    });
+
+/** Overriding a double-booking is a dispatcher call, never a technician's. */
+const assertMayOverride = (req: Request) => {
+    if (req.body?.allowOverlap === true && !OFFICE_ROUTE_ROLES.includes(req.user!.role)) {
+        throw new AppError('Only office staff can book over a clash', StatusCodes.FORBIDDEN);
+    }
+};
 
 const dayRouteQuerySchema = z.object({
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'date must be YYYY-MM-DD'),
@@ -72,20 +102,32 @@ export const schedulingController = {
     },
 
     createJob: async (req: Request, res: Response) => {
-        const job = await schedulingService.createJob(req.user!.companyId, req.body);
-        res.status(StatusCodes.CREATED).json({ status: 'success', data: { job } });
+        try {
+            assertMayOverride(req);
+            const job = await schedulingService.createJob(req.user!.companyId, req.body, req.user!.userId);
+            res.status(StatusCodes.CREATED).json({ status: 'success', data: { job } });
+        } catch (err) {
+            if (err instanceof ScheduleConflictError) return void sendConflict(res, err);
+            throw err;
+        }
     },
 
     updateEvent: async (req: Request, res: Response) => {
-        const job = await schedulingService.updateSchedule(req.params.id, req.user!.companyId, req.body);
-        res.status(StatusCodes.OK).json({ status: 'success', data: { job } });
+        try {
+            assertMayOverride(req);
+            const job = await schedulingService.updateSchedule(
+                req.params.id, req.user!.companyId, req.body, req.user!.userId,
+            );
+            res.status(StatusCodes.OK).json({ status: 'success', data: { job } });
+        } catch (err) {
+            if (err instanceof ScheduleConflictError) return void sendConflict(res, err);
+            throw err;
+        }
     },
 
     freeSlots: async (req: Request, res: Response) => {
-        const { durationMin } = z
-            .object({ durationMin: z.coerce.number().int().min(15).max(600).default(60) })
-            .parse(req.query);
-        const data = await findFreeSlots(req.user!.companyId, durationMin);
+        const { durationMin, date, techId } = freeSlotsQuerySchema.parse(req.query);
+        const data = await findFreeSlots(req.user!.companyId, durationMin, { date, techId });
         res.status(StatusCodes.OK).json({ status: 'success', data });
     },
 

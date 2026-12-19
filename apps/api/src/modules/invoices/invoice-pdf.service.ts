@@ -21,7 +21,33 @@ const fmtDate = (d: Date | string | null | undefined, tz: string, locale: string
 const PAGE_LEFT = 50;
 const PAGE_RIGHT = 545;
 
-const buildInvoicePdf = (invoice: any, settings: any): Promise<Buffer> => {
+type BranchAddress = { address: string | null; city: string | null } | null | undefined;
+
+const branchAddressLine = (branch: BranchAddress): string | null => {
+    if (!branch) return null;
+    const line = [branch.address, branch.city].filter((p) => p && String(p).trim()).join(', ');
+    return line || null;
+};
+
+/** SARS tax-invoice supplier address: invoice branch, then company address setting, then first branch with an address. */
+export const resolveSupplierAddress = async (invoice: any, settings?: any): Promise<string | null> => {
+    const own = branchAddressLine(invoice.branch);
+    if (own) return own;
+    const companyAddress = settings?.contact?.address?.trim();
+    if (companyAddress) return companyAddress;
+    const branches = await prisma.branch.findMany({
+        where: { companyId: invoice.companyId, active: true },
+        select: { address: true, city: true },
+        orderBy: { createdAt: 'asc' },
+    });
+    for (const b of branches) {
+        const line = branchAddressLine(b);
+        if (line) return line;
+    }
+    return null;
+};
+
+const buildInvoicePdf = (invoice: any, settings: any, supplierAddress: string | null): Promise<Buffer> => {
     return new Promise((resolve, reject) => {
         const chunks: Buffer[] = [];
         const doc = new PDFDocument({ size: 'A4', margin: 50 });
@@ -48,6 +74,7 @@ const buildInvoicePdf = (invoice: any, settings: any): Promise<Buffer> => {
         doc.fontSize(20).fillColor('#0f172a').text(supplierName, PAGE_LEFT, logoH ? 40 + logoH + 6 : 50, { width: 300 });
         doc.moveDown(0.2);
         doc.fontSize(9).fillColor('#64748b');
+        if (supplierAddress) doc.text(supplierAddress, { width: 240 });
         if (supplierReg) doc.text(`Reg no: ${supplierReg}`);
         if (chargesVat && taxNumber) doc.text(`VAT no: ${taxNumber}`);
         if (contact.phone) doc.text(String(contact.phone));
@@ -167,6 +194,7 @@ const buildInvoicePdf = (invoice: any, settings: any): Promise<Buffer> => {
 const INVOICE_INCLUDE = {
     company: { select: { name: true, settings: true } },
     job: { select: { title: true, customer: { select: { name: true } } } },
+    branch: { select: { address: true, city: true } },
     payments: { orderBy: { createdAt: 'desc' as const } },
 };
 
@@ -179,7 +207,7 @@ export const invoicePdfService = {
         });
         if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
         const settings = normalizeCompanySettings((invoice as any).company?.settings);
-        const buffer = await buildInvoicePdf(invoice, settings);
+        const buffer = await buildInvoicePdf(invoice, settings, await resolveSupplierAddress(invoice, settings));
         return { buffer, invoiceNumber: invoice.invoiceNumber || invoice.id };
     },
 
@@ -191,7 +219,7 @@ export const invoicePdfService = {
         });
         if (!invoice || invoice.deletedAt) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
         const settings = normalizeCompanySettings((invoice as any).company?.settings);
-        const buffer = await buildInvoicePdf(invoice, settings);
+        const buffer = await buildInvoicePdf(invoice, settings, await resolveSupplierAddress(invoice, settings));
         return { buffer, invoiceNumber: invoice.invoiceNumber || invoice.id };
     },
 };

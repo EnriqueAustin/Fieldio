@@ -97,7 +97,7 @@ export default function QuickJobPage() {
         api.get("/users").then((res) => {
             const users = res.data?.data?.users ?? [];
             setTechs(users.filter((u: any) => u.role === "TECHNICIAN" && u.status === "ACTIVE"));
-        });
+        }).catch(() => {});
         api.get("/vans").then((res) => {
             setVans((res.data?.data?.vans ?? []).filter((v: any) => v.active).map((v: any) => ({ id: v.id, name: v.name, registration: v.registration })));
         }).catch(() => {});

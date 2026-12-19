@@ -3,6 +3,11 @@ import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { notificationService } from '../../services/notifications/notification.service';
 import { normalizeCompanySettings } from '../company/company-settings';
+import { countUnpricedLines, unpricedMessage } from './unpriced-lines';
+
+/** Job line ids frozen into an invoice's items snapshot. */
+const snapshotLineIds = (items: unknown): string[] =>
+    Array.isArray(items) ? items.map((i: any) => i?.id).filter((id): id is string => typeof id === 'string') : [];
 
 /** Round a money amount to whole cents (no 30-decimal Decimal drift). */
 export const round2 = (n: number) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -84,6 +89,8 @@ export const invoiceService = {
                 );
             }
             if (job.invoice) throw new AppError('Job already invoiced', StatusCodes.BAD_REQUEST);
+            const unpriced = await countUnpricedLines(companyId, job.id, job.lineItems.map((li) => li.id));
+            if (unpriced > 0) throw new AppError(`${unpricedMessage(unpriced)} before this job can be invoiced`, StatusCodes.CONFLICT);
 
             const settings = normalizeCompanySettings(job.company.settings);
             const money = buildInvoiceMoney(job.lineItems, settings.billing);
@@ -329,6 +336,56 @@ export const invoiceService = {
         );
 
         return updated;
+    },
+
+    /**
+     * Issue selected DRAFT invoices through the single-invoice send path. Each
+     * invoice succeeds or fails on its own. "issued" means the invoice left
+     * DRAFT; customer delivery can still be skipped by notification settings.
+     */
+    bulkSend: async (ids: string[], companyId: string) => {
+        const results: { id: string; invoiceNumber: string | null; issued: boolean; error?: string }[] = [];
+
+        for (const id of ids) {
+            const invoice = await prisma.invoice.findFirst({
+                where: { id, companyId, deletedAt: null },
+                select: { id: true, invoiceNumber: true, status: true, jobId: true, items: true },
+            });
+            if (!invoice) {
+                results.push({ id, invoiceNumber: null, issued: false, error: 'Invoice not found' });
+                continue;
+            }
+            const fail = (error: string) => results.push({ id, invoiceNumber: invoice.invoiceNumber, issued: false, error });
+            if (invoice.status !== 'DRAFT') {
+                fail(`Only draft invoices can be issued (this one is ${invoice.status.toLowerCase()})`);
+                continue;
+            }
+            const unpriced = await countUnpricedLines(companyId, invoice.jobId, snapshotLineIds(invoice.items));
+            if (unpriced > 0) {
+                fail(unpricedMessage(unpriced));
+                continue;
+            }
+            try {
+                await invoiceService.send(id, companyId);
+                results.push({ id, invoiceNumber: invoice.invoiceNumber, issued: true });
+            } catch (e) {
+                const after = await prisma.invoice.findFirst({ where: { id, companyId }, select: { status: true } });
+                const issued = !!after && after.status !== 'DRAFT';
+                const why = (e as Error).message || 'Could not send invoice';
+                results.push({
+                    id,
+                    invoiceNumber: invoice.invoiceNumber,
+                    issued,
+                    error: issued ? `Issued, but the customer could not be notified: ${why}` : why,
+                });
+            }
+        }
+
+        return {
+            results,
+            issued: results.filter((r) => r.issued).length,
+            failed: results.filter((r) => !r.issued).length,
+        };
     },
 
     getOne: async (id: string, companyId: string) => {

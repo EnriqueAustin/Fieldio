@@ -34,6 +34,7 @@ import { DispatchBoard, type BoardEvent, type BoardLane } from "../../../compone
 import { UnscheduledJobsPanel } from "../../../components/schedule/unscheduled-jobs-panel";
 import { TechSuggestModal } from "../../../components/schedule/tech-suggest-modal";
 import { ReassignDialog } from "../../../components/schedule/reassign-dialog";
+import { patchJobSchedule, useOverlapConfirm } from "../../../components/schedule/schedule-conflict";
 import { JobQuickView, type QuickViewJob } from "../../../components/schedule/job-quick-view";
 import { TechRoutePanel } from "../../../components/schedule/tech-route-panel";
 import { WeekBoard, type LeaveBlock } from "../../../components/schedule/week-board";
@@ -232,6 +233,8 @@ export default function SchedulePage() {
     const [selectedTechId, setSelectedTechId] = useState<string | null>(null);
     const [suggestJobId, setSuggestJobId] = useState<string | null>(null);
     const [reassignJob, setReassignJob] = useState<ScheduleEvent | null>(null);
+    const { confirmOverlap, overlapDialog } = useOverlapConfirm();
+    const [notifyOnMove, setNotifyOnMove] = useState(false);
     const [quickJob, setQuickJob] = useState<ScheduleEvent | null>(null);
     const [events, setEvents] = useState<ScheduleEvent[]>([]);
     const [todayEvents, setTodayEvents] = useState<ScheduleEvent[]>([]);
@@ -628,14 +631,19 @@ export default function SchedulePage() {
         failureTitle: string
     ) => {
         try {
-            await api.patch(`/schedule/jobs/${move.jobId}`, {
-                scheduledStart: new Date(move.start).toISOString(),
-                scheduledEnd: new Date(move.end).toISOString(),
-                // Explicit nulls so a drop on "Unassigned" really unassigns.
-                techId: move.techId ?? null,
-                vanId: move.vanId ?? null,
-            });
-            toast({ title: successTitle });
+            const result = await patchJobSchedule(
+                move.jobId,
+                {
+                    scheduledStart: new Date(move.start).toISOString(),
+                    scheduledEnd: new Date(move.end).toISOString(),
+                    // Explicit nulls so a drop on "Unassigned" really unassigns.
+                    techId: move.techId ?? null,
+                    vanId: move.vanId ?? null,
+                    notifyCustomer: notifyOnMove,
+                },
+                confirmOverlap
+            );
+            if (result === "saved") toast({ title: successTitle });
         } catch (err) {
             toast({ title: errorMessage(err, failureTitle), variant: "destructive" });
         } finally {
@@ -728,10 +736,15 @@ export default function SchedulePage() {
         }
 
         try {
-            await api.patch(`/schedule/jobs/${info.event.id}`, {
-                scheduledStart: start.toISOString(),
-                scheduledEnd: end.toISOString(),
-            });
+            const result = await patchJobSchedule(
+                info.event.id,
+                { scheduledStart: start.toISOString(), scheduledEnd: end.toISOString(), notifyCustomer: notifyOnMove },
+                confirmOverlap
+            );
+            if (result === "declined") {
+                info.revert();
+                return;
+            }
             toast({ title: `Rescheduled to ${format(start, "EEE d MMM, HH:mm")}` });
             // Calendar range is refetched so an adjusted all-day drop shows its real time.
             if (adjusted) refreshSchedule();
@@ -758,10 +771,15 @@ export default function SchedulePage() {
             ? new Date(start.getTime() + HOUR_MS)
             : info.event.end ?? new Date(start.getTime() + HOUR_MS);
         try {
-            await api.patch(`/schedule/jobs/${jobId}`, {
-                scheduledStart: start.toISOString(),
-                scheduledEnd: end.toISOString(),
-            });
+            const result = await patchJobSchedule(
+                jobId,
+                { scheduledStart: start.toISOString(), scheduledEnd: end.toISOString() },
+                confirmOverlap
+            );
+            if (result === "declined") {
+                info.event.remove();
+                return;
+            }
             await queryClient.invalidateQueries({ queryKey: ["unscheduled-jobs"] });
             const apiRef = calendarRef.current?.getApi();
             if (apiRef) {
@@ -817,7 +835,16 @@ export default function SchedulePage() {
                         Plan each technician&apos;s day, monitor live field movement, and keep jobs moving.
                     </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    <label className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md border border-input px-3 text-sm">
+                        <input
+                            type="checkbox"
+                            checked={notifyOnMove}
+                            onChange={(e) => setNotifyOnMove(e.target.checked)}
+                            className="h-4 w-4 rounded border-border"
+                        />
+                        Tell customers when I move a job
+                    </label>
                     <Button
                         variant={showUnscheduled ? "secondary" : "outline"}
                         className="gap-2"
@@ -1267,6 +1294,7 @@ export default function SchedulePage() {
                 vans={vanTeams.map((v) => ({ id: v.id, name: v.name }))}
                 onReassigned={refreshSchedule}
             />
+            {overlapDialog}
         </div>
     );
 }

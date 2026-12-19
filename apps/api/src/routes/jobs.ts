@@ -16,8 +16,8 @@ jobRouter.get('/assigned/me', catchAsync(jobsController.getAssignedToMe));
 // use /assigned/me.
 jobRouter.get('/', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES', 'ACCOUNTANT'), catchAsync(jobsController.getAll));
 jobRouter.get('/counts', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES', 'ACCOUNTANT'), catchAsync(jobsController.getListCounts));
-jobRouter.post('/', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(jobsController.create));
-jobRouter.post('/quick', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(jobsController.quickCreate));
+jobRouter.post('/', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR'), catchAsync(jobsController.create));
+jobRouter.post('/quick', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR'), catchAsync(jobsController.quickCreate));
 jobRouter.post('/bulk', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(jobsController.bulk));
 jobRouter.get('/:id', catchAsync(jobsController.getOne));
 jobRouter.get('/:id/site-history', catchAsync(jobsController.getSiteHistory));
@@ -36,6 +36,7 @@ jobRouter.patch('/:id/checklist/:checkId', idempotency, catchAsync(jobsControlle
 jobRouter.post('/:id/notes', idempotency, catchAsync(jobsController.addNote));
 jobRouter.post('/:id/signatures', idempotency, catchAsync(jobsController.addSignature));
 jobRouter.post('/:id/line-items', idempotency, catchAsync(jobsController.addLineItem));
+jobRouter.patch('/:id/line-items/:itemId', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), idempotency, catchAsync(jobsController.updateLineItem));
 jobRouter.delete('/:id/line-items/:itemId', idempotency, catchAsync(jobsController.removeLineItem));
 jobRouter.post('/:id/checklist', idempotency, catchAsync(jobsController.addChecklistItem));
 jobRouter.delete('/:id/checklist/:checkId', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(jobsController.removeChecklistItem));

@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 
 describe('GET /finance/export/sage/invoices — export tracking', () => {
-    it('stamps exportedAt + a shared exportBatchId on every exported invoice', async () => {
+    it('stamps exportedAt + a shared exportBatchId when markExported=true', async () => {
         fakePrisma.invoice.seed([
             {
                 id: 'inv_1', companyId: COMPANY, jobId: 'job_1', invoiceNumber: 'INV-00001',
@@ -41,7 +41,7 @@ describe('GET /finance/export/sage/invoices — export tracking', () => {
         ]);
 
         const res = await request(app)
-            .get('/finance/export/sage/invoices')
+            .get('/finance/export/sage/invoices?markExported=true')
             .set('Authorization', authHeader({ role: 'OFFICE' }));
 
         expect(res.status).toBe(200);
@@ -58,7 +58,7 @@ describe('GET /finance/export/sage/invoices — export tracking', () => {
         expect(inv1.exportBatchId).toBe(inv2.exportBatchId);
     });
 
-    it('supports re-export of a specific selection via ?ids=', async () => {
+    it('supports re-export of a specific selection via ?ids= without stamping', async () => {
         fakePrisma.invoice.seed([
             {
                 id: 'inv_1', companyId: COMPANY, jobId: 'job_1', invoiceNumber: 'INV-00001',
@@ -100,7 +100,7 @@ describe('GET /finance/export/sage/expenses — export tracking', () => {
         ]);
 
         const res = await request(app)
-            .get('/finance/export/sage/expenses')
+            .get('/finance/export/sage/expenses?markExported=true')
             .set('Authorization', authHeader({ role: 'OFFICE' }));
 
         expect(res.status).toBe(200);

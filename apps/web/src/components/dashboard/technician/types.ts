@@ -32,6 +32,7 @@ export interface JobNote {
     id: string;
     jobId: string;
     message: string;
+    kind?: "internal_note" | "pause_reason" | "quote_request";
     createdAt: string;
     author?: {
         id: string;

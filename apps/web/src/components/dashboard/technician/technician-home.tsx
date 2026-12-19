@@ -23,6 +23,7 @@ import { DoneTodaySection } from "./done-today-section";
 import { PushOptIn } from "./push-opt-in";
 import { QuickActions, StatusStepper } from "./field-ui";
 import type { JobDetailTab } from "./job-detail";
+import { PauseReasonSheet } from "./pause-reason-sheet";
 
 interface TechnicianHomeProps {
     name: string;
@@ -57,6 +58,7 @@ export function TechnicianHome({
     const doneCount = getDoneToday(jobs).length;
 
     const [expanded, setExpanded] = useState<Partial<Record<JobTimeGroup, boolean>>>({});
+    const [pauseOpen, setPauseOpen] = useState(false);
 
     // Keep the hero "Complete job" gate consistent with the job screen: a required
     // compliance form blocks completion too. Cached, so no duplicate fetch.
@@ -184,7 +186,11 @@ export function TechnicianHome({
                     {secondary && (
                         <button
                             type="button"
-                            onClick={() => statusMutation.mutate({ jobId: nextJob.id, status: secondary.nextStatus })}
+                            onClick={() =>
+                                secondary.nextStatus === "PAUSED"
+                                    ? setPauseOpen(true)
+                                    : statusMutation.mutate({ jobId: nextJob.id, status: secondary.nextStatus })
+                            }
                             className="flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-300 bg-background text-sm font-semibold transition active:scale-[0.99]"
                         >
                             {secondary.label}
@@ -245,6 +251,12 @@ export function TechnicianHome({
             {/* Finished today: collapsed, so the tech can reopen a job to send the
                 pay link/summary or add after-photos without it crowding the list. */}
             <DoneTodaySection jobs={jobs} onOpenJob={onOpenJob} />
+
+            <PauseReasonSheet
+                open={pauseOpen}
+                onOpenChange={setPauseOpen}
+                onPause={(pause) => statusMutation.mutate({ jobId: nextJob.id, status: "PAUSED", pause })}
+            />
         </div>
     );
 }

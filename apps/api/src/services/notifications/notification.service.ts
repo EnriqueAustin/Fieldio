@@ -25,7 +25,8 @@ type CustomerType =
     | 'APPOINTMENT_REMINDER'
     | 'ESTIMATE_SENT'
     | 'REVIEW_REQUEST'
-    | 'JOB_CANCELED';
+    | 'JOB_CANCELED'
+    | 'JOB_RESCHEDULED';
 
 // Customer message type -> the template event that governs it. Types without an
 // entry (JOB_STARTED, plain reminders) are only subject to the master gate;
@@ -36,7 +37,7 @@ const EVENT_FOR_TYPE: Partial<Record<CustomerType, NotificationEvent>> = {
     INVOICE_SENT: 'INVOICE_SENT',
     ESTIMATE_SENT: 'QUOTE_SENT',
 };
-const MASTER_GATED_TYPES: CustomerType[] = ['JOB_STARTED', 'APPOINTMENT_REMINDER', 'JOB_CANCELED'];
+const MASTER_GATED_TYPES: CustomerType[] = ['JOB_STARTED', 'APPOINTMENT_REMINDER', 'JOB_CANCELED', 'JOB_RESCHEDULED'];
 
 type GateResult =
     | { send: false }
@@ -418,6 +419,15 @@ export const notificationService = {
                     `${company.name}: your appointment${when} for "${payload.jobTitle ?? 'your job'}" has been cancelled. ` +
                     'Please contact us if you would like to rebook.';
                 await deliverCustom(customer, companyId, company.name, 'SMS', 'Appointment cancelled', body, waEnabled, 'job_canceled');
+                break;
+            }
+
+            case 'JOB_RESCHEDULED': {
+                const when = payload.when ? ` to ${payload.when}` : '';
+                const body =
+                    `${company.name}: your appointment for "${payload.jobTitle ?? 'your job'}" has been moved${when}. ` +
+                    'Please contact us if that time does not suit you.';
+                await deliverCustom(customer, companyId, company.name, 'SMS', 'Appointment rescheduled', body, waEnabled, 'job_rescheduled');
                 break;
             }
 

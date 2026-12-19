@@ -17,7 +17,7 @@ import api from "../../lib/api";
 import type { User } from "../../store/auth";
 import { cn, displayName, firstNameOf } from "../../lib/utils";
 import { EmptyState, StatCard, StatusPill } from "./shared";
-import { CallbacksCard, QuotesWaitingCard, TechStatusStrip } from "./today-panels";
+import { CallbacksCard, QuotesWaitingCard, RunningLateCard, TechStatusStrip } from "./today-panels";
 
 const PRIORITY_STYLES: Record<string, string> = {
     EMERGENCY: "bg-rose-50 text-rose-700 ring-rose-200",
@@ -54,7 +54,7 @@ export function DispatchView({
     viewToggle,
 }: {
     user: User;
-    // Owner/office see the "Ready to invoice" queue; dispatchers don't bill.
+    // Owner/office can raise invoices from the "Ready to invoice" queue; dispatchers see it read-only.
     canInvoice?: boolean;
     // Today / Business switch for roles that also get the analytics dashboard.
     viewToggle?: ReactNode;
@@ -66,6 +66,8 @@ export function DispatchView({
     const dayEnd = new Date(dayStart);
     dayEnd.setDate(dayEnd.getDate() + 1);
     const dayKey = dayStart.toISOString();
+
+    const showInvoiceQueue = canInvoice || user.role === "DISPATCHER";
 
     const { data: todayData } = useQuery({
         queryKey: ["dispatch-home-today", dayKey],
@@ -86,7 +88,7 @@ export function DispatchView({
             api
                 .get("/jobs", { params: { status: "COMPLETED", uninvoiced: 1, limit: 50 } })
                 .then((r) => r.data.data),
-        enabled: canInvoice,
+        enabled: showInvoiceQueue,
         refetchInterval: 60_000,
     });
     const { data: unscheduled } = useQuery({
@@ -175,7 +177,7 @@ export function DispatchView({
                         accent="bg-amber-50 text-amber-600"
                     />
                 </Link>
-                {canInvoice ? (
+                {showInvoiceQueue ? (
                     <a href="#ready-to-invoice">
                         <StatCard
                             label="Ready to invoice"
@@ -345,12 +347,14 @@ export function DispatchView({
                 </div>
             </div>
 
+            <RunningLateCard jobs={[...todaysJobs, ...jobs]} />
+
             <div className={cn("grid gap-6", canCallBack && "xl:grid-cols-2")}>
                 {canCallBack && <CallbacksCard />}
                 <QuotesWaitingCard />
             </div>
 
-            {canInvoice && (
+            {showInvoiceQueue && (
                 <div id="ready-to-invoice" className="surface-card scroll-mt-24 overflow-hidden">
                     <div className="flex items-center justify-between border-b border-border/60 px-6 py-4">
                         <div>
@@ -360,10 +364,10 @@ export function DispatchView({
                             </p>
                         </div>
                         <Link
-                            href="/invoices"
+                            href={canInvoice ? "/invoices" : "/jobs?status=COMPLETED"}
                             className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700"
                         >
-                            Invoices <ArrowUpRight className="h-3 w-3" />
+                            {canInvoice ? "Invoices" : "Completed jobs"} <ArrowUpRight className="h-3 w-3" />
                         </Link>
                     </div>
                     {toInvoice.length === 0 ? (
@@ -392,7 +396,7 @@ export function DispatchView({
                                                     </p>
                                                 </div>
                                                 <span className="shrink-0 text-xs font-semibold text-blue-600">
-                                                    Invoice →
+                                                    {canInvoice ? "Invoice →" : "Open →"}
                                                 </span>
                                             </Link>
                                         ))}

@@ -2,9 +2,11 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "../../lib/api";
-import { Check, AlertTriangle } from "lucide-react";
+import { Check } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
 import { toast } from "../ui/use-toast";
+import { ONLINE_ONLY_MUTATION } from "../../lib/offline-mutations";
+import { patchJobSchedule, useOverlapConfirm } from "./schedule-conflict";
 
 interface Candidate {
     techId: string;
@@ -15,7 +17,17 @@ interface Candidate {
     conflicts: number;
     onLeave?: boolean;
     score: number;
+    distanceKm: number | null;
+    reasons: string[];
 }
+
+const reasonTone = (reason: string) => {
+    if (reason.startsWith("On leave") || reason.startsWith("Already booked") || reason.startsWith("Missing")) {
+        return "text-rose-600";
+    }
+    if (reason.startsWith("Free") || reason.startsWith("Has all")) return "text-emerald-700";
+    return "";
+};
 
 export function TechSuggestModal({
     jobId,
@@ -27,7 +39,8 @@ export function TechSuggestModal({
     onAssigned?: () => void;
 }) {
     const qc = useQueryClient();
-    const { data, isLoading } = useQuery({
+    const { confirmOverlap, overlapDialog } = useOverlapConfirm();
+    const { data, isLoading, isError } = useQuery({
         queryKey: ["suggest-techs", jobId],
         queryFn: () =>
             api.get(`/schedule/jobs/${jobId}/suggest-techs`).then((r) => r.data.data as { requiredSkills: string[]; candidates: Candidate[] }),
@@ -35,9 +48,10 @@ export function TechSuggestModal({
     });
 
     const assign = useMutation({
-        mutationFn: (techId: string) =>
-            api.patch(`/schedule/jobs/${jobId}`, { techId }),
-        onSuccess: () => {
+        ...ONLINE_ONLY_MUTATION,
+        mutationFn: (techId: string) => patchJobSchedule(jobId!, { techId }, confirmOverlap),
+        onSuccess: (result) => {
+            if (result === "declined") return;
             qc.invalidateQueries({ queryKey: ["unscheduled-jobs"] });
             toast({ title: "Technician assigned" });
             onAssigned?.();
@@ -54,6 +68,7 @@ export function TechSuggestModal({
     if (!jobId) return null;
 
     return (
+        <>
         <Dialog open={!!jobId} onOpenChange={(v) => !v && onClose()}>
             <DialogContent className="max-w-xl max-h-[80vh] overflow-y-auto">
                 <DialogHeader>
@@ -68,6 +83,9 @@ export function TechSuggestModal({
                 </DialogHeader>
 
                 {isLoading && <div className="text-sm text-muted-foreground">Loading…</div>}
+                {isError && (
+                    <div className="text-sm text-rose-600">Could not load suggestions. Close this and try again.</div>
+                )}
 
                 <div className="space-y-2">
                     {data?.candidates.map((c, idx) => {
@@ -79,22 +97,13 @@ export function TechSuggestModal({
                                         {idx === 0 && great && <span className="text-emerald-600 text-xs uppercase font-bold">Best match</span>}
                                         {c.name}
                                     </div>
-                                    <div className="text-xs text-muted-foreground mt-0.5 flex flex-wrap gap-x-3">
-                                        <span>Skill match: <b>{Math.round(c.skillCoverage * 100)}%</b></span>
-                                        {c.onLeave ? (
-                                            <span className="inline-flex items-center gap-1 font-medium text-rose-600">
-                                                <AlertTriangle className="h-3 w-3" />
-                                                On leave
-                                            </span>
-                                        ) : c.conflicts > 0 ? (
-                                            <span className="text-rose-600 inline-flex items-center gap-1">
-                                                <AlertTriangle className="h-3 w-3" />
-                                                {c.conflicts} time conflict{c.conflicts > 1 ? "s" : ""}
-                                            </span>
-                                        ) : (
-                                            <span className="text-emerald-600">Free</span>
-                                        )}
-                                    </div>
+                                    <ul className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                                        {c.reasons.map((reason) => (
+                                            <li key={reason} className={reasonTone(reason)}>
+                                                {reason}
+                                            </li>
+                                        ))}
+                                    </ul>
                                     {c.skills.length > 0 && (
                                         <div className="flex flex-wrap gap-1 mt-1.5">
                                             {c.skills.map((s) => (
@@ -119,5 +128,7 @@ export function TechSuggestModal({
                 </div>
             </DialogContent>
         </Dialog>
+        {overlapDialog}
+        </>
     );
 }

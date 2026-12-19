@@ -2,6 +2,17 @@ import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { emailService } from '../../services/notifications/email.service';
+import { endOfDayInTimeZone, getCompanyTimezone, startOfDayInTimeZone } from '../../utils/timezone';
+
+// Drafts were never issued and voids are cancelled: neither is owed.
+const RECEIVABLE = { notIn: ['DRAFT', 'VOID'] as ('DRAFT' | 'VOID')[] };
+const CREDITED = { in: ['ISSUED', 'APPLIED'] as ('ISSUED' | 'APPLIED')[] };
+
+/** Whole local days in the company's timezone, so invoices issued on the end date count. */
+const statementPeriod = async (companyId: string, periodStart: Date, periodEnd: Date) => {
+    const tz = await getCompanyTimezone(companyId);
+    return { start: startOfDayInTimeZone(periodStart, tz), end: endOfDayInTimeZone(periodEnd, tz) };
+};
 
 /**
  * Gather the statement figures and line detail for one customer over a period.
@@ -14,32 +25,40 @@ const gatherStatement = async (
     periodStart: Date,
     periodEnd: Date
 ) => {
+    const { start, end } = await statementPeriod(companyId, periodStart, periodEnd);
+    const inPeriod = { gte: start, lte: end };
+
     // Opening balance = invoices totalled before the period, less payments before it.
     const priorInvoices = await prisma.invoice.findMany({
-        where: { companyId, deletedAt: null, createdAt: { lt: periodStart }, job: { customerId } },
+        where: { companyId, deletedAt: null, status: RECEIVABLE, createdAt: { lt: start }, job: { customerId } },
         select: { total: true },
     });
     const priorPayments = await prisma.payment.findMany({
-        where: { companyId, status: 'SUCCEEDED', createdAt: { lt: periodStart }, invoice: { job: { customerId } } },
+        where: { companyId, status: 'SUCCEEDED', createdAt: { lt: start }, invoice: { job: { customerId } } },
         select: { amount: true },
     });
+    const priorCredits = await prisma.creditNote.findMany({
+        where: { companyId, customerId, status: CREDITED, createdAt: { lt: start } },
+        select: { total: true },
+    });
     const openingBalance = priorInvoices.reduce((s, i) => s + Number(i.total), 0)
-        - priorPayments.reduce((s, p) => s + Number(p.amount), 0);
+        - priorPayments.reduce((s, p) => s + Number(p.amount), 0)
+        - priorCredits.reduce((s, c) => s + Number(c.total), 0);
 
     const invoices = await prisma.invoice.findMany({
-        where: { companyId, deletedAt: null, createdAt: { gte: periodStart, lte: periodEnd }, job: { customerId } },
+        where: { companyId, deletedAt: null, status: RECEIVABLE, createdAt: inPeriod, job: { customerId } },
         orderBy: { createdAt: 'asc' },
         select: {
             id: true, invoiceNumber: true, total: true, balance: true, dueDate: true, createdAt: true, status: true,
         },
     });
     const payments = await prisma.payment.findMany({
-        where: { companyId, status: 'SUCCEEDED', createdAt: { gte: periodStart, lte: periodEnd }, invoice: { job: { customerId } } },
+        where: { companyId, status: 'SUCCEEDED', createdAt: inPeriod, invoice: { job: { customerId } } },
         orderBy: { createdAt: 'asc' },
         select: { id: true, amount: true, method: true, createdAt: true, invoiceId: true },
     });
     const credits = await prisma.creditNote.findMany({
-        where: { companyId, customerId, status: { in: ['ISSUED', 'APPLIED'] }, createdAt: { gte: periodStart, lte: periodEnd } },
+        where: { companyId, customerId, status: CREDITED, createdAt: inPeriod },
         select: { id: true, number: true, total: true, createdAt: true, status: true },
     });
 
@@ -49,6 +68,8 @@ const gatherStatement = async (
     const closingBalance = openingBalance + invoicedTotal - paymentsTotal - creditsTotal;
 
     return {
+        periodStart: start,
+        periodEnd: end,
         openingBalance,
         invoicedTotal,
         paymentsTotal,
@@ -78,8 +99,8 @@ export const statementsService = {
             data: {
                 companyId,
                 customerId,
-                periodStart,
-                periodEnd,
+                periodStart: figures.periodStart,
+                periodEnd: figures.periodEnd,
                 openingBalance: figures.openingBalance,
                 invoicedTotal: figures.invoicedTotal,
                 paymentsTotal: figures.paymentsTotal,

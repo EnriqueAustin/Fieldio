@@ -27,10 +27,10 @@ export function NextFreeSlots({
   onPick,
 }: Props) {
   const { data, isLoading, isError } = useQuery({
-    queryKey: ["free-slots", durationMin],
+    queryKey: ["free-slots", durationMin, techId ?? null],
     queryFn: () =>
       api
-        .get("/schedule/free-slots", { params: { durationMin } })
+        .get("/schedule/free-slots", { params: techId ? { durationMin, techId } : { durationMin } })
         .then((r) => r.data.data as { timeZone: string; slots: Slot[] }),
     staleTime: 60_000,
   });

@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
-import { jobsService, type JobListFilters } from './jobs.service';
+import { AppError } from '../../middleware/error';
+import { jobsService, PAUSE_REASONS, type JobListFilters } from './jobs.service';
 import { runBulkJobAction } from './jobs-bulk';
 import { z } from 'zod';
 import { locationFixSchema } from '../tracking/location-ping';
@@ -15,6 +16,10 @@ const updateStatusSchema = z.object({
     // The device's position at "Start route", so the first en-route message can
     // carry an ETA. Only used for EN_ROUTE by the assigned tech/crew.
     location: locationFixSchema.optional(),
+    // Why a tech paused; only stored on an actual move into PAUSED.
+    pause: z
+        .object({ reason: z.enum(PAUSE_REASONS), note: z.string().trim().max(500).optional() })
+        .optional(),
 });
 
 /** Office jobs-list filters from the query string. Bad dates or oversized text
@@ -93,9 +98,10 @@ export const jobsController = {
     },
 
     updateStatus: async (req: Request, res: Response) => {
-        const { status, clientAt, location } = updateStatusSchema.parse(req.body);
+        const { status, clientAt, location, pause } = updateStatusSchema.parse(req.body);
         const job = await jobsService.updateStatus(
-            req.params.id, req.user!.companyId, status, req.user!.userId, clientAt, req.user!.role, location
+            req.params.id, req.user!.companyId, status, req.user!.userId, clientAt, req.user!.role, location,
+            status === 'PAUSED' ? pause : undefined,
         );
         res.status(StatusCodes.OK).json({ status: 'success', data: { job } });
     },
@@ -110,9 +116,11 @@ export const jobsController = {
     },
 
     addNote: async (req: Request, res: Response) => {
-        const { message } = z.object({ message: z.string().min(1) }).parse(req.body);
+        const { message, kind } = z
+            .object({ message: z.string().min(1).max(2000), kind: z.enum(['internal_note', 'quote_request']).optional() })
+            .parse(req.body);
         const note = await jobsService.addNote(
-            req.params.id, req.user!.companyId, req.user!.userId, message, req.user!.role
+            req.params.id, req.user!.companyId, req.user!.userId, message, req.user!.role, kind
         );
         res.status(StatusCodes.CREATED).json({ status: 'success', data: { note } });
     },
@@ -177,6 +185,17 @@ export const jobsController = {
             return;
         }
         res.status(StatusCodes.CREATED).json({ status: 'success', data: { item } });
+    },
+
+    updateLineItem: async (req: Request, res: Response) => {
+        // Pricing is office work; checked here as well as on the route.
+        if (req.user!.role === 'TECHNICIAN') {
+            throw new AppError('Only the office can edit line item prices', StatusCodes.FORBIDDEN);
+        }
+        const item = await jobsService.updateLineItem(
+            req.params.id, req.params.itemId, req.user!.companyId, req.user!.userId, req.body
+        );
+        res.status(StatusCodes.OK).json({ status: 'success', data: { item } });
     },
 
     removeLineItem: async (req: Request, res: Response) => {

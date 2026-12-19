@@ -18,6 +18,8 @@ import {
     X,
 } from "lucide-react";
 
+const ADD_STOCK_REASONS = ["Collected from warehouse", "Bought from supplier", "Count correction"];
+
 interface InventoryItem {
     id: string;
     name: string;
@@ -53,6 +55,10 @@ export default function MyVanStockPage() {
     const [usingItem, setUsingItem] = useState<InventoryItem | null>(null);
     const [useQty, setUseQty] = useState(1);
     const [useJobId, setUseJobId] = useState<string | null>(null);
+    // "Add stock" sheet: added stock must say where it came from.
+    const [addingItem, setAddingItem] = useState<InventoryItem | null>(null);
+    const [addQty, setAddQty] = useState(1);
+    const [addReason, setAddReason] = useState("");
 
     const {
         data: vanData,
@@ -88,7 +94,7 @@ export default function MyVanStockPage() {
     // All three stock writes go through the shared offline mutation defaults
     // (optimistic cache patch, per-action Idempotency-Key, FIFO replay) so they
     // persist across reload, replay in order on reconnect, and never double-apply.
-    const adjustMutation = useMutation<unknown, any, { vanId: string; itemId: string; delta: number }>({
+    const adjustMutation = useMutation<unknown, any, { vanId: string; itemId: string; delta: number; reason?: string }>({
         mutationKey: OFFLINE_KEYS.vanStockAdjust,
     });
 
@@ -118,6 +124,17 @@ export default function MyVanStockPage() {
         if (!vanData) return;
         if (item.quantity + delta < 0) return;
         adjustMutation.mutate({ vanId: vanData.id, itemId: item.id, delta });
+    };
+
+    const openAddSheet = (item: InventoryItem) => {
+        setAddingItem(item);
+        setAddQty(1);
+        setAddReason("");
+    };
+    const confirmAdd = () => {
+        if (!vanData || !addingItem || addReason.trim().length < 3) return;
+        adjustMutation.mutate({ vanId: vanData.id, itemId: addingItem.id, delta: addQty, reason: addReason.trim() });
+        setAddingItem(null);
     };
 
     const openUseSheet = (item: InventoryItem) => {
@@ -181,7 +198,7 @@ export default function MyVanStockPage() {
             </span>
             <button
                 aria-label={`Increase ${item.name}`}
-                onClick={() => adjustQuantity(item, 1)}
+                onClick={() => openAddSheet(item)}
                 className="flex h-11 w-11 items-center justify-center rounded-r-xl hover:bg-slate-50 active:scale-95"
             >
                 <Plus className="h-4 w-4" />
@@ -413,6 +430,92 @@ export default function MyVanStockPage() {
                     </tbody>
                 </table>
             </div>
+
+            {addingItem && (
+                // Above the mobile bottom nav, which would otherwise cover the confirm button.
+                <div className="fixed inset-0 z-[70] flex items-end justify-center sm:items-center">
+                    <div className="absolute inset-0 bg-black/40" onClick={() => setAddingItem(null)} />
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="add-stock-title"
+                        className="relative z-10 w-full max-w-md rounded-t-2xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-xl sm:rounded-2xl"
+                    >
+                        <div className="flex items-start justify-between gap-3">
+                            <div>
+                                <h2 id="add-stock-title" className="text-lg font-semibold leading-tight">Add stock</h2>
+                                <p className="text-sm text-muted-foreground">
+                                    {addingItem.name} · {addingItem.quantity} on van
+                                </p>
+                            </div>
+                            <button
+                                aria-label="Close"
+                                onClick={() => setAddingItem(null)}
+                                className="flex h-11 w-11 items-center justify-center rounded-full hover:bg-slate-100"
+                            >
+                                <X className="h-5 w-5" />
+                            </button>
+                        </div>
+
+                        <div className="mt-5 flex items-center justify-between">
+                            <span className="text-sm font-medium">Quantity added</span>
+                            <div className="inline-flex items-center rounded-xl border border-border bg-white">
+                                <button
+                                    aria-label="Decrease quantity"
+                                    onClick={() => setAddQty((q) => Math.max(1, q - 1))}
+                                    disabled={addQty <= 1}
+                                    className="flex h-11 w-11 items-center justify-center rounded-l-xl hover:bg-slate-50 disabled:opacity-40 active:scale-95"
+                                >
+                                    <Minus className="h-4 w-4" />
+                                </button>
+                                <span className="w-12 text-center text-base font-semibold tabular-nums">{addQty}</span>
+                                <button
+                                    aria-label="Increase quantity"
+                                    onClick={() => setAddQty((q) => q + 1)}
+                                    className="flex h-11 w-11 items-center justify-center rounded-r-xl hover:bg-slate-50 active:scale-95"
+                                >
+                                    <Plus className="h-4 w-4" />
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="mt-5">
+                            <span className="text-sm font-medium">Where did it come from?</span>
+                            <div className="mt-2 flex flex-wrap gap-2">
+                                {ADD_STOCK_REASONS.map((r) => (
+                                    <button
+                                        key={r}
+                                        onClick={() => setAddReason(r)}
+                                        className={`min-h-[44px] rounded-xl border px-3 text-sm font-medium transition ${
+                                            addReason === r ? "border-blue-500 bg-blue-50 text-blue-700" : "border-border hover:bg-slate-50"
+                                        }`}
+                                    >
+                                        {r}
+                                    </button>
+                                ))}
+                            </div>
+                            <label htmlFor="add-stock-reason" className="sr-only">Reason</label>
+                            <input
+                                id="add-stock-reason"
+                                value={addReason}
+                                onChange={(e) => setAddReason(e.target.value)}
+                                maxLength={300}
+                                placeholder="Or type a reason"
+                                className="mt-2 h-12 w-full rounded-xl border border-border px-3 text-base focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                            />
+                        </div>
+
+                        <button
+                            onClick={confirmAdd}
+                            disabled={addReason.trim().length < 3}
+                            className="mt-6 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white transition hover:bg-blue-700 active:scale-95 disabled:opacity-40 disabled:active:scale-100"
+                        >
+                            <Plus className="h-4 w-4" />
+                            {`Add ${addQty} to van`}
+                        </button>
+                    </div>
+                </div>
+            )}
 
             {/* "Use on job" sheet: pick a job, set quantity, log the draw. */}
             {usingItem && (

@@ -16,6 +16,7 @@ import {
     layoutLane,
     toLocalInput,
 } from '../src/lib/schedule-utils.ts';
+import { describeConflict } from '../src/components/schedule/conflict-text.ts';
 
 const run = (name: string, fn: () => void) => {
     try {
@@ -205,6 +206,30 @@ run('boardTimeWindow uses 07:00-18:00 when closed and clamps overnight jobs to t
         day
     );
     assert.deepEqual([overnight.startMin, overnight.endMin], [0, 24 * 60]);
+});
+
+run('describeConflict names who is booked, on what, and when', () => {
+    const conflict = {
+        jobId: 'j1',
+        title: 'Tap repair',
+        start: '2026-11-20T08:00:00.000Z',
+        end: '2026-11-20T09:00:00.000Z',
+        holder: 'Sipho Ndlovu',
+        kind: 'tech' as const,
+    };
+    assert.equal(
+        describeConflict({ message: 'x', conflicts: [conflict] }),
+        'Sipho Ndlovu is already on Tap repair 10:00–11:00.'
+    );
+    assert.equal(
+        describeConflict({ message: 'x', conflicts: [conflict, { ...conflict, jobId: 'j2' }, { ...conflict, jobId: 'j3' }] }),
+        'Sipho Ndlovu is already on Tap repair 10:00–11:00 and 2 more jobs.'
+    );
+    assert.equal(
+        describeConflict({ message: 'x', conflicts: [{ ...conflict, holder: null, end: null }] }),
+        'This slot is already on Tap repair 10:00.'
+    );
+    assert.equal(describeConflict({ message: 'Tech is already booked', conflicts: [] }), 'Tech is already booked');
 });
 
 console.log('All schedule tests passed');

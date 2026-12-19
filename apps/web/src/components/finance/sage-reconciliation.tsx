@@ -108,6 +108,7 @@ export function SageReconciliation({ from, to }: { from: string; to: string }) {
         try {
             await downloadFile("/finance/export/sage/invoices", "sage-invoices-reexport.csv", {
                 ids: selectedIds.join(","),
+                markExported: "true",
             });
             qc.invalidateQueries({ queryKey: ["sage-reconciliation"] });
             setSelected({});
@@ -174,10 +175,11 @@ export function SageReconciliation({ from, to }: { from: string; to: string }) {
                             size="sm"
                             disabled={selectedIds.length === 0 || exporting}
                             onClick={reExport}
+                            title="Downloads the selected invoices for Sage and marks them exported."
                             className="gap-1.5"
                         >
                             {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                            {bucket === "notExported" ? "Export selected" : "Re-export selected"}
+                            {bucket === "notExported" ? "Export & mark selected" : "Re-export & mark selected"}
                         </Button>
                         <Button
                             variant="outline"

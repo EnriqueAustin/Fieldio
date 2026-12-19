@@ -4,6 +4,7 @@ import { AppError } from "../../middleware/error";
 import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 import { randomUUID } from "crypto";
+import { findCustomerIdsByPhone } from "./phone-search";
 
 // SARS requires the buyer's VAT number and billing address on a tax invoice
 // over R5,000, so the office must be able to capture (and later clear) them.
@@ -174,10 +175,12 @@ export const customerService = {
     }
 
     if (search) {
+      const phoneIds = await findCustomerIdsByPhone(companyId, search);
       where.OR = [
         { name: { contains: search, mode: "insensitive" } },
         { email: { contains: search, mode: "insensitive" } },
         { phone: { contains: search, mode: "insensitive" } },
+        ...(phoneIds.length ? [{ id: { in: phoneIds } }] : []),
       ];
     }
 
