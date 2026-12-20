@@ -5,6 +5,7 @@ import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { isAssignedToJob } from './job-location';
 import { locationFixSchema, recordLocationPing } from './location-ping';
+import { locationRetentionCutoff, locationRetentionDays } from './location-retention';
 
 // The user always comes from the token, never the body (unknown keys such as
 // `userId` are stripped), so a device can only report its own position.
@@ -213,6 +214,10 @@ export const trackingController = {
         });
 
         const totalOnSiteMin = jobSummaries.reduce((s, j) => s + (j.onSiteMinutes ?? 0), 0);
+        // Pings older than the retention period are deleted daily, so a day
+        // before the cutoff has no route line even though its jobs still show.
+        const routeRetentionDays = locationRetentionDays();
+        const routeDeleted = end.getTime() < locationRetentionCutoff(routeRetentionDays).getTime();
 
         res.json({
             status: 'success',
@@ -222,6 +227,8 @@ export const trackingController = {
                 pings,
                 jobs: jobSummaries,
                 geofence,
+                routeRetentionDays,
+                routeDeleted,
                 totals: {
                     jobsWorked: jobSummaries.length,
                     onSiteMinutes: totalOnSiteMin,

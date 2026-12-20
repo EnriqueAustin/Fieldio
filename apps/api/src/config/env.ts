@@ -138,6 +138,10 @@ export const envSchema = z.object({
     // Google Reviews
     GOOGLE_REVIEW_DELAY_HOURS: z.coerce.number().default(2),
 
+    // POPIA: days of technician location history to keep. Older pings are
+    // deleted daily (modules/tracking/location-retention.ts).
+    LOCATION_RETENTION_DAYS: z.preprocess(blankToUndefined, z.coerce.number().int().min(1).default(90)),
+
     // Web Push (VAPID). All optional: without both keys push is a logged no-op.
     // Blank values (as copied from .env.example) count as unset.
     VAPID_PUBLIC_KEY: z.preprocess(blankToUndefined, z.string().optional()),
