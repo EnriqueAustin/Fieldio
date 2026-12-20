@@ -1,0 +1,20 @@
+# Run prebuilt images from GitHub's container registry instead of building on
+# this machine. The images come from .github/workflows/images.yml, which runs
+# when you push a tag such as v2027.01.05.
+#
+# In .env.prod set:
+#   FIELDIO_IMAGE_OWNER=enriqueaustin   # GitHub owner, lower case
+#   FIELDIO_IMAGE_TAG=v2027.01.05       # the tag the workflow built
+# deploy/fieldio.sh adds this file by itself when FIELDIO_IMAGE_TAG is set.
+# Then: fieldio pull && fieldio up -d
+#
+# The web image has the API address baked in at build time, so the workflow's
+# API_DOMAIN variable must match API_DOMAIN in .env.prod.
+# `!reset` needs Docker Compose 2.24 or newer.
+services:
+  api:
+    build: !reset null
+    image: ghcr.io/${FIELDIO_IMAGE_OWNER:?set FIELDIO_IMAGE_OWNER in .env.prod}/fieldio-api:${FIELDIO_IMAGE_TAG:?set FIELDIO_IMAGE_TAG in .env.prod}
+  web:
+    build: !reset null
+    image: ghcr.io/${FIELDIO_IMAGE_OWNER:?set FIELDIO_IMAGE_OWNER in .env.prod}/fieldio-web:${FIELDIO_IMAGE_TAG:?set FIELDIO_IMAGE_TAG in .env.prod}

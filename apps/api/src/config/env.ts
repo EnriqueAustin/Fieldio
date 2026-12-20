@@ -57,10 +57,42 @@ export const checkProductionSecrets = (env: { NODE_ENV?: string; JWT_SECRET?: st
         : null;
 };
 
+/**
+ * Returns a startup warning when production has no object storage, else null.
+ * Photos, logos, expense slips and documents have no local-disk fallback, so
+ * without S3_* every upload fails; a warning in the first log lines catches a
+ * bad setup before a technician does.
+ */
+export const checkStorageConfig = (env: {
+    NODE_ENV?: string;
+    S3_BUCKET?: string;
+    S3_ACCESS_KEY_ID?: string;
+    S3_SECRET_ACCESS_KEY?: string;
+}): string | null => {
+    if (env.NODE_ENV !== 'production') return null;
+    const missing = (['S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'] as const).filter(
+        (key) => !env[key]?.trim(),
+    );
+    return missing.length
+        ? `Object storage is not configured (missing ${missing.join(', ')}): job photos, logos, expense slips and documents will fail to upload. See DEPLOY.md, "Photo and file storage".`
+        : null;
+};
+
 export const envSchema = z.object({
     PORT: z.string().default('3001'),
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
     TRUST_PROXY: z.any().transform(parseTrustProxy),
+    // Optional header that carries the real client IP, e.g. cf-connecting-ip
+    // behind a Cloudflare Tunnel. Only safe when the API is reachable through
+    // that proxy alone. Unset: req.ip comes from TRUST_PROXY/X-Forwarded-For.
+    CLIENT_IP_HEADER: z.preprocess(
+        blankToUndefined,
+        z
+            .string()
+            .regex(/^[A-Za-z0-9-]+$/, 'CLIENT_IP_HEADER must be a header name such as cf-connecting-ip')
+            .transform((value) => value.toLowerCase())
+            .optional(),
+    ),
     API_BODY_LIMIT: z.string().default('2mb'),
     // Public self-registration (POST /auth/register). OFF unless explicitly "true"/"1".
     ALLOW_PUBLIC_REGISTRATION: z.any().transform(parseBooleanFlag),
