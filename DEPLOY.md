@@ -19,6 +19,18 @@ You need:
   - An S3-compatible bucket (photos and PDFs), for example AWS `af-south-1` or Cloudflare R2.
   - Optional: Twilio (SMS), WhatsApp Cloud API, and Sentry (error alerts).
 
+### Running on a home server or laptop behind a Cloudflare Tunnel
+
+For the first few companies Fieldio can run on an always-on Ubuntu laptop with no open ports: a Cloudflare Tunnel brings in HTTPS, Caddy stays off, and the web app and API listen on the laptop only. Follow [docs/deploy/laptop-runbook.md](docs/deploy/laptop-runbook.md), which covers the tunnel, R2 storage, encrypted off-site backups, load-shedding and monitoring.
+
+On such a server, use the `fieldio` command (`deploy/fieldio.sh`) everywhere this guide says `docker compose -f docker-compose.prod.yml --env-file .env.prod`. It adds `deploy/docker-compose.laptop.yml`, so Caddy never starts:
+
+```bash
+sudo ln -sf /opt/fieldio/app/deploy/fieldio.sh /usr/local/bin/fieldio
+fieldio up -d --build
+fieldio ps
+```
+
 ## 2. First deploy
 
 ```bash
@@ -58,6 +70,7 @@ Job photos show customers' homes, so under POPIA they must not sit on permanent 
 Check it's up:
 
 - `https://api.yourdomain.co.za/health` returns `{"status":"ok"}`.
+- `https://api.yourdomain.co.za/health/storage` returns `{"status":"ok","storage":"ok"}`. It answers 503 with `not_configured` or `unreachable` when photo storage isn't working, so point an uptime monitor at it too. The API also logs a warning at startup when the `S3_*` settings are missing.
 - `https://app.yourdomain.co.za` shows the sign-in page.
 
 ## 3. Add a company (each demo customer)
@@ -85,6 +98,7 @@ Then, with the owner, in the app:
 ## 4. Backups
 
 - **What runs:** the `backup` container writes `deploy/backups/fieldio-YYYYmmdd-HHMM.sql.gz` once when it starts, then every night (default 00:00 UTC, which is 02:00 SAST). It keeps 14 days.
+- **Get an email when one fails or doesn't run:** set `BACKUP_PING_URL` in `.env.prod` to a Healthchecks.io check with a 1-day period. The container pings it after each good backup, and pings its `/fail` address when a backup fails.
 - **Copy them off the server.** A backup on the same disk won't survive losing the server. For example, a nightly cron job on the host:
 
   ```bash

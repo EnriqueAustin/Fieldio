@@ -6,7 +6,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import pinoHttp from 'pino-http';
 import cookieParser from 'cookie-parser';
-import { config } from './config/env';
+import { config, checkStorageConfig } from './config/env';
 import { logger } from './utils/logger';
 import { errorHandler } from './middleware/error';
 import { deserializeUser } from './middleware/auth';
@@ -80,10 +80,13 @@ const httpServer = createServer(app);
 socketService.init(httpServer);
 
 import { authLimiter, credentialIpLimiter, refreshLimiter, apiLimiter, publicEndpointLimiter, bookingLimiter, webhookLimiter } from './middleware/rateLimit';
+import { clientIpFromHeader } from './middleware/clientIp';
 
 // Security
 app.disable('x-powered-by');
 app.set('trust proxy', config.TRUST_PROXY);
+// Before every rate limiter: they key on req.ip.
+app.use(clientIpFromHeader(config.CLIENT_IP_HEADER));
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: 'same-origin' },
@@ -134,7 +137,9 @@ app.use('/public/bookings', bookingLimiter);
 app.use('/', apiLimiter);
 
 // Logging
-app.use(pinoHttp({ logger }));
+// clientIp is the address rate limits use (req.ip), so a log line shows whether
+// the proxy settings (TRUST_PROXY, CLIENT_IP_HEADER) see the real customer.
+app.use(pinoHttp({ logger, customProps: (req) => ({ clientIp: (req as express.Request).ip }) }));
 
 // Body & Cookie parsing
 app.use(express.json({ limit: config.API_BODY_LIMIT }));
@@ -216,6 +221,8 @@ app.use(errorHandler);
 
 httpServer.listen(config.PORT, () => {
   logger.info(`API running on port ${config.PORT} in ${config.NODE_ENV} mode`);
+  const storageWarning = checkStorageConfig(config);
+  if (storageWarning) logger.warn(storageWarning);
   startRecurringScheduler();
   startReviewScheduler();
   startCampaignScheduler();

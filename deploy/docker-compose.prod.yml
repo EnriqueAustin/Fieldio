@@ -33,7 +33,8 @@ services:
     environment:
       NODE_ENV: production
       PORT: "3001"
-      # Caddy is the only proxy in front of the API.
+      # One proxy sits in front of the API: Caddy, or cloudflared on a tunnel
+      # install (docker-compose.laptop.yml). See CLIENT_IP_HEADER in .env.prod.example.
       TRUST_PROXY: "1"
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
       API_URL: https://${API_DOMAIN}
@@ -95,6 +96,7 @@ services:
       PGDATABASE: ${POSTGRES_DB}
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
       BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-0}
+      BACKUP_PING_URL: ${BACKUP_PING_URL:-}
     volumes:
       - ./backups:/backups
       - ./backup.sh:/backup.sh:ro

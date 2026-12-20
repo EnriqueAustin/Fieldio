@@ -1,0 +1,22 @@
+# Laptop / home server behind a Cloudflare Tunnel. Layer it on top of the
+# production stack; deploy/fieldio.sh does this for you:
+#   docker compose -f docker-compose.prod.yml -f docker-compose.laptop.yml --env-file .env.prod up -d
+#
+# - No Caddy: cloudflared makes outgoing connections only and does HTTPS at
+#   Cloudflare's edge, so nothing listens on ports 80/443.
+# - Web and API are published on 127.0.0.1 only. Docker's published ports skip
+#   past ufw, so binding to localhost is what keeps them off the home network.
+#   Point the tunnel's public hostnames at http://localhost:3000 (app) and
+#   http://localhost:3001 (api).
+# See docs/deploy/laptop-runbook.md for the full setup.
+services:
+  caddy:
+    profiles: ["caddy"] # never started unless asked for by profile
+  web:
+    ports:
+      - "127.0.0.1:3000:3000"
+  api:
+    ports:
+      - "127.0.0.1:3001:3001"
+  postgres:
+    stop_grace_period: 60s # time for Postgres to shut down cleanly

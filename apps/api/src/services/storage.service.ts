@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import crypto from 'crypto';
 import sharp from 'sharp';
@@ -94,6 +94,18 @@ export const storageService = {
         );
 
         return { url: publicUrl(fullKey), thumbnailUrl: publicUrl(thumbKey), key: fullKey };
+    },
+
+    /**
+     * Proves the bucket answers with our keys, for GET /health/storage. Lists at
+     * most one key (an object-level permission, so an R2 token scoped to the
+     * bucket passes) and returns nothing from the bucket.
+     */
+    checkReachable: async (timeoutMs = 5000) => {
+        const client = getClient();
+        await client.send(new ListObjectsV2Command({ Bucket: config.S3_BUCKET!, MaxKeys: 1 }), {
+            abortSignal: AbortSignal.timeout(timeoutMs),
+        });
     },
 
     presignGet: async (key: string, expiresInSeconds = 3600) => {
