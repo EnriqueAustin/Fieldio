@@ -182,6 +182,8 @@ model UserLocationPing {
 
   @@index([userId, createdAt])
   @@index([companyId])
+  // Daily retention clean-up deletes by age (location-retention.ts).
+  @@index([createdAt])
 }
 
 // -----------------------------------------------------------------------------

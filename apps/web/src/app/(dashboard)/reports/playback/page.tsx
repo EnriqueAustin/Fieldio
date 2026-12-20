@@ -15,6 +15,8 @@ interface Job {
 }
 interface PlaybackData {
     userId: string; date: string; pings: Ping[]; jobs: Job[];
+    /** Days of location history the server keeps; older days have no route line. */
+    routeRetentionDays?: number; routeDeleted?: boolean;
     totals: { jobsWorked: number; onSiteMinutes: number; pingsRecorded: number };
 }
 
@@ -122,6 +124,11 @@ export default function PlaybackPage() {
 
                     <div className="surface-card p-4">
                         <h3 className="text-sm font-medium mb-3">Route map (schematic)</h3>
+                        {data.routeDeleted && (
+                            <p className="text-sm text-muted-foreground mb-3">
+                                Routes are kept for {data.routeRetentionDays} days, so this day&apos;s route line has been deleted. Jobs and time on site are still shown.
+                            </p>
+                        )}
                         {data.pings.length === 0 && data.jobs.length === 0 ? (
                             <p className="text-sm text-muted-foreground">No GPS data for this day.</p>
                         ) : (

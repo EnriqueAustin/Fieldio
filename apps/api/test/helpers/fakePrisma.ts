@@ -279,6 +279,8 @@ export function createFakePrisma() {
         financingOption: table('financingOption'),
         financingApplication: table('financingApplication'),
         userLocationPing: table('userLocationPing'),
+        // Read by route playback (tracking.location-retention.test.ts).
+        geofenceEvent: table('geofenceEvent'),
         timeOff: table('timeOff'),
         // Registered for the RBAC sweep (rbac.sweep.test.ts): empty tables let a
         // guarded office-role read return 200 instead of 500 on a missing model.

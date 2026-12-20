@@ -21,6 +21,7 @@ import { startInventoryAlertScheduler } from './modules/inventory-alerts/invento
 import { startAppointmentReminderScheduler } from './modules/scheduling/reminders.service';
 import { startVanServiceScheduler } from './modules/vans/van-service.service';
 import { startIdempotencyKeyPurgeScheduler } from './middleware/idempotency';
+import { startLocationRetentionScheduler } from './modules/tracking/location-retention';
 
 // Routes
 import { healthRouter } from './routes/health';
@@ -233,4 +234,5 @@ httpServer.listen(config.PORT, () => {
   startAppointmentReminderScheduler();
   startVanServiceScheduler();
   startIdempotencyKeyPurgeScheduler();
+  startLocationRetentionScheduler();
 });
