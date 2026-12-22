@@ -81,8 +81,15 @@ Public sign-up is off (`ALLOW_PUBLIC_REGISTRATION=false`), so you create each co
 
 ```bash
 docker compose -f docker-compose.prod.yml --env-file .env.prod exec api \
-  node dist/create-company.js --company "Mthembu Plumbing" --email owner@mthembu.co.za --first Sipho --last Mthembu
+  node dist/create-company.js --company "Mthembu Plumbing" --email owner@mthembu.co.za --first Sipho --last Mthembu \
+  --plan team --trade plumbing
 ```
+
+| Option | What it does |
+| --- | --- |
+| `--plan solo\|team\|crew` | Plan and its user limit: 1, 5 or 15 people. Default: team |
+| `--trial-days 14` | Length of the free trial. Default: 14 |
+| `--trade plumbing\|electrical` | Loads the starter pack: job types with the CoC required, price book and customer messages. The owner can also add it in the app |
 
 The command prints a **temporary password once** and the company's public booking link. Send the owner the login details, and ask them to change the password after signing in.
 
@@ -90,12 +97,32 @@ Then, with the owner, in the app:
 
 1. **Settings → Company:** upload the logo, add the VAT number, bank (EFT) details and business hours. Business hours drive the online booking windows.
 2. **Settings → Team:**
-   - Add technicians.
+   - Add technicians. A cellphone number is enough: the app gives you a link to send on WhatsApp, and they choose a PIN.
+   - If the owner also does jobs, open **Edit** on their name and tick **Also does jobs**. They then get a switch between the office and field views.
    - Tick **Issue CoC** for qualified people.
    - Set **Cost / hour** so job costing shows real profit.
-3. **Price book:** add cost prices as well as sell prices. Without cost prices, job costing flags the profit as incomplete.
-4. **Forms:** switch on the SANS 10142-1 or PIRB certificate templates. If a form should be required, limit it to the job types that need it.
+3. **Price book:** starter pack prices are only a guide, excluding VAT, so go through them with the owner before the first quote. Add cost prices as well as sell prices. Without cost prices, job costing flags the profit as incomplete.
+4. **Forms:** the starter pack adds its CoC form and requires it on the right job types. Without a pack, switch on the SANS 10142-1 or PIRB certificate templates yourself. If a form should be required, limit it to the job types that need it.
 5. Put the booking link (`https://app.yourdomain.co.za/book/<company id>`) on their website or Google profile.
+
+### Plans, trials and payment
+
+Fieldio doesn't collect subscriptions itself. When a firm pays, or doesn't, you set it here:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec api \
+  node dist/set-plan.js --company owner@mthembu.co.za --paid
+```
+
+- `--paid`: full access with no end date.
+- `--trial-days 14`: a trial that ends that many days from today.
+- `--unpaid`: read-only straight away.
+- `--plan solo|team|crew` changes the plan and its user limit. `--users 8` or `--users none` sets a different limit.
+- With only `--company`, it shows the current plan and changes nothing.
+
+When a trial ends unpaid, the account becomes **read-only** by itself. Nothing is deleted. The firm can still sign in, see everything and export its books, and its customers can still open and pay invoices. Nobody can change anything, automatic messages and recurring jobs stop, and the online booking page closes. Work that technicians record meanwhile stays on their phones and sends once you mark the firm as paid.
+
+Companies that existed before plans were added count as paid with no user limit, so they are not affected.
 
 ## 4. Backups
 
