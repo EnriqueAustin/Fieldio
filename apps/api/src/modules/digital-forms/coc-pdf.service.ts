@@ -301,6 +301,9 @@ const LEFT = 50;
 const RIGHT = 545;
 const WIDTH = RIGHT - LEFT;
 const CONTENT_BOTTOM = 770;
+// Height of the closing "Issued by" block; the last item keeps this much room
+// so the block never lands alone on an otherwise empty page.
+const ISSUED_BY_HEIGHT = 70;
 const INK = '#0f172a';
 const MUTED = '#64748b';
 const RULE = '#e2e8f0';
@@ -372,6 +375,8 @@ export function renderCertificatePdf(model: CertificateModel): Promise<Buffer> {
         }
 
         // --- Sections ---
+        let tailReserve = 0;
+
         const drawValue = (label: string, value: string, tone?: 'pass' | 'fail') => {
             const labelW = 230;
             const valueW = WIDTH - labelW - 10;
@@ -380,7 +385,7 @@ export function renderCertificatePdf(model: CertificateModel): Promise<Buffer> {
                 doc.heightOfString(pdfText(label), { width: labelW }),
                 doc.heightOfString(pdfText(value), { width: valueW }),
             );
-            ensureSpace(h + 6);
+            ensureSpace(h + 6 + tailReserve);
             const y = doc.y;
             doc.fillColor(MUTED).text(pdfText(label), LEFT, y, { width: labelW });
             doc.font(tone ? 'Helvetica-Bold' : 'Helvetica')
@@ -426,7 +431,8 @@ export function renderCertificatePdf(model: CertificateModel): Promise<Buffer> {
 
             drawRow(columns, true, true);
             for (const row of rows) {
-                if (doc.y + rowHeight(row, false) > CONTENT_BOTTOM) {
+                const isLastRow = row === rows[rows.length - 1];
+                if (doc.y + rowHeight(row, false) + (isLastRow ? tailReserve : 0) > CONTENT_BOTTOM) {
                     doc.addPage();
                     doc.y = 50;
                     drawRow(columns, true, true); // repeat the header on a new page
@@ -439,7 +445,7 @@ export function renderCertificatePdf(model: CertificateModel): Promise<Buffer> {
 
         const drawPhotos = (label: string, images: Buffer[], missing: number) => {
             const boxW = (WIDTH - 15) / 2;
-            const boxH = 170;
+            const boxH = 150;
             // Keep the label on the same page as its first row of photos.
             ensureSpace(images.length > 0 ? boxH + 26 : 40);
             doc.font('Helvetica').fontSize(9.5).fillColor(MUTED).text(pdfText(label), LEFT, doc.y, { width: WIDTH });
@@ -451,7 +457,7 @@ export function renderCertificatePdf(model: CertificateModel): Promise<Buffer> {
                 return;
             }
             for (let i = 0; i < images.length; i += 2) {
-                ensureSpace(boxH + 10);
+                ensureSpace(boxH + 10 + (i + 2 >= images.length && missing === 0 ? tailReserve : 0));
                 const y = doc.y;
                 images.slice(i, i + 2).forEach((img, j) => {
                     const x = LEFT + j * (boxW + 15);
@@ -471,7 +477,7 @@ export function renderCertificatePdf(model: CertificateModel): Promise<Buffer> {
         };
 
         const drawSignature = (label: string, image: Buffer | null) => {
-            ensureSpace(100);
+            ensureSpace(100 + tailReserve);
             doc.font('Helvetica').fontSize(9.5).fillColor(MUTED).text(pdfText(label), LEFT, doc.y, { width: WIDTH });
             doc.y += 4;
             const y = doc.y;
@@ -488,21 +494,35 @@ export function renderCertificatePdf(model: CertificateModel): Promise<Buffer> {
             doc.y = y + 92;
         };
 
-        for (const section of model.sections) {
+        // Rough height of an item's first unit, so a section title is never left
+        // stranded at the bottom of a page away from its content.
+        const firstUnitHeight = (item: CertificateItem): number => {
+            switch (item.kind) {
+                case 'value': return 24;
+                case 'text': return 50;
+                case 'table': return 80;
+                case 'photos': return item.images.length > 0 ? 150 + 26 : 40;
+                case 'signature': return 100;
+            }
+        };
+
+        model.sections.forEach((section, sectionIndex) => {
             if (section.title) {
-                ensureSpace(50);
+                ensureSpace(36 + (section.items[0] ? firstUnitHeight(section.items[0]) : 0));
                 doc.y += 6;
                 doc.font('Helvetica-Bold').fontSize(11.5).fillColor(INK).text(pdfText(section.title), LEFT, doc.y, { width: WIDTH });
                 doc.y += 2;
                 doc.moveTo(LEFT, doc.y).lineTo(RIGHT, doc.y).strokeColor(RULE).stroke();
                 doc.y += 6;
             }
-            for (const item of section.items) {
+            section.items.forEach((item, itemIndex) => {
+                const isLast = sectionIndex === model.sections.length - 1 && itemIndex === section.items.length - 1;
+                tailReserve = isLast ? ISSUED_BY_HEIGHT : 0;
                 if (item.kind === 'value') drawValue(item.label, item.value, item.tone);
                 else if (item.kind === 'text') {
                     doc.font('Helvetica').fontSize(9);
                     const h = doc.heightOfString(pdfText(item.text), { width: WIDTH - 16 });
-                    ensureSpace(h + 16);
+                    ensureSpace(h + 16 + tailReserve);
                     const y = doc.y;
                     doc.rect(LEFT, y, WIDTH, h + 12).fill('#f8fafc');
                     doc.fillColor('#334155').text(pdfText(item.text), LEFT + 8, y + 6, { width: WIDTH - 16 });
@@ -510,8 +530,9 @@ export function renderCertificatePdf(model: CertificateModel): Promise<Buffer> {
                 } else if (item.kind === 'table') drawTable(item.label, item.columns, item.rows);
                 else if (item.kind === 'photos') drawPhotos(item.label, item.images, item.missing);
                 else drawSignature(item.label, item.image);
-            }
-        }
+            });
+        });
+        tailReserve = 0;
 
         // --- Issued by ---
         ensureSpace(60);

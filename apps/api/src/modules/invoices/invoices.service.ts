@@ -1,12 +1,29 @@
+import type { Invoice, Prisma } from '@prisma/client';
 import { prisma } from '@fieldio/database';
+import { invoiceMoney } from '../payments/invoice-money';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
-import { notificationService } from '../../services/notifications/notification.service';
+import { notificationService, type CustomerDelivery } from '../../services/notifications/notification.service';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { countUnpricedLines, unpricedMessage } from './unpriced-lines';
 
+export const undeliveredText = (delivery: CustomerDelivery, what = 'This message'): string => {
+    switch (delivery.skipped) {
+        case 'disabled':
+            return `${what} is switched off in Settings > Notifications.`;
+        case 'opted_out':
+            return 'The customer has opted out of messages. Phone them, or ask them to turn updates back on.';
+        case 'failed':
+            return 'The email or SMS provider did not accept the message. Try again in a few minutes.';
+        default:
+            return 'The customer has no email address or mobile number on file. Add one, then send again.';
+    }
+};
+
+const notDeliveredMessage = (delivery: CustomerDelivery) => `Not sent: ${undeliveredText(delivery)}`;
+
 /** Job line ids frozen into an invoice's items snapshot. */
-const snapshotLineIds = (items: unknown): string[] =>
+export const snapshotLineIds = (items: unknown): string[] =>
     Array.isArray(items) ? items.map((i: any) => i?.id).filter((id): id is string => typeof id === 'string') : [];
 
 /** Round a money amount to whole cents (no 30-decimal Decimal drift). */
@@ -49,7 +66,7 @@ const propertyAddressLine = (property: any): string | null => {
  * (rate 0, tax 0); everything is rounded to whole cents.
  */
 export const buildInvoiceMoney = (
-    lineItems: { total: unknown }[],
+    lineItems: { total: unknown; unitCost?: unknown }[],
     billing: { taxNumber?: string | null; taxRate: number; taxLabel: string }
 ) => {
     const rate = supplierChargesVat(billing.taxNumber) ? billing.taxRate : 0;
@@ -57,7 +74,8 @@ export const buildInvoiceMoney = (
     const tax = round2((subtotal * rate) / 100);
     const total = round2(subtotal + tax);
     return {
-        items: lineItems,
+        // The snapshot is shown to customers and office roles; cost stays on the job line.
+        items: lineItems.map(({ unitCost: _unitCost, ...item }) => item),
         subtotal,
         tax,
         total,
@@ -66,6 +84,88 @@ export const buildInvoiceMoney = (
         taxLabel: billing.taxLabel,
         taxNumber: billing.taxNumber || null,
     };
+};
+
+/**
+ * Rebuilds a DRAFT invoice from its job inside the caller's transaction, with the
+ * same maths as createFromJob; the invoice number is kept. Refused once the draft
+ * has a payment or applied credit, because a rebuild would reset the balance.
+ *
+ * Returns null when a concurrent write changed the draft first. The caller must
+ * re-read or give up: overwriting would reopen an invoice that was just paid.
+ *
+ * `forPayment`: a credited draft whose total still matches the job stays payable,
+ * and an unchanged total is not audited.
+ */
+export const resyncDraftInTx = async (
+    tx: Prisma.TransactionClient,
+    invoice: Invoice,
+    userId: string,
+    opts: { forPayment?: boolean } = {}
+): Promise<Invoice | null> => {
+    const { companyId } = invoice;
+    if (invoice.status !== 'DRAFT') {
+        throw new AppError('Only a draft invoice can be refreshed from its job', StatusCodes.CONFLICT);
+    }
+
+    const job = await tx.job.findFirst({
+        where: { id: invoice.jobId, companyId, deletedAt: null },
+        include: { lineItems: true, company: true },
+    });
+    if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
+
+    const money = buildInvoiceMoney(job.lineItems, normalizeCompanySettings(job.company.settings).billing);
+    const previousTotal = Number(invoice.total);
+    const sameTotal = round2(previousTotal) === money.total;
+
+    const payment = await tx.payment.findFirst({ where: { invoiceId: invoice.id, companyId } });
+    const appliedCredit = await tx.creditNote.findFirst({
+        where: { invoiceId: invoice.id, companyId, status: 'APPLIED' },
+    });
+    if (payment || appliedCredit) {
+        if (opts.forPayment && sameTotal) return invoice;
+        throw new AppError(
+            payment
+                ? 'This invoice has a payment recorded and can no longer be refreshed'
+                : 'A credit note has been applied to this invoice and it can no longer be refreshed',
+            StatusCodes.CONFLICT
+        );
+    }
+
+    const written = await tx.invoice.updateMany({
+        where: { id: invoice.id, status: 'DRAFT', balance: invoice.balance },
+        data: {
+            items: money.items as any,
+            subtotal: money.subtotal,
+            tax: money.tax,
+            total: money.total,
+            balance: money.balance,
+            taxLabel: money.taxLabel,
+            taxRate: money.taxRate,
+            taxNumber: money.taxNumber,
+        },
+    });
+    if (written.count === 0) return null;
+
+    if (!opts.forPayment || !sameTotal) {
+        await tx.auditLog.create({
+            data: {
+                companyId,
+                userId,
+                action: 'INVOICE_RESYNCED_FROM_JOB',
+                entityId: invoice.id,
+                entityType: 'INVOICE',
+                metadata: {
+                    invoiceNumber: invoice.invoiceNumber,
+                    jobId: invoice.jobId,
+                    previousTotal,
+                    newTotal: money.total,
+                },
+            },
+        });
+    }
+
+    return tx.invoice.findUnique({ where: { id: invoice.id } });
 };
 
 export const invoiceService = {
@@ -130,7 +230,9 @@ export const invoiceService = {
                     customerAddress,
                     paymentReference: invoiceNumber,
                     status: 'DRAFT',
-                    dueDate: new Date(Date.now() + settings.billing.paymentTermsDays * 24 * 60 * 60 * 1000),
+                    dueDate: new Date(
+                        Date.now() + (job.customer?.paymentTermsDays ?? settings.billing.paymentTermsDays) * 24 * 60 * 60 * 1000
+                    ),
                 },
             });
 
@@ -138,81 +240,13 @@ export const invoiceService = {
         });
     },
 
-    /**
-     * Rebuild a DRAFT invoice from the job's current line items (the office fixed
-     * the job after the draft was generated). Same maths as createFromJob; the
-     * invoice number is kept. Refused once the invoice is sent/paid/void or has
-     * any payment against it.
-     */
+    /** The office fixed the job after the draft was generated: rebuild the draft from it. */
     resyncFromJob: async (id: string, companyId: string, userId: string) => {
         return prisma.$transaction(async (tx) => {
             const invoice = await tx.invoice.findFirst({ where: { id, companyId, deletedAt: null } });
             if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
-            if (invoice.status !== 'DRAFT') {
-                throw new AppError(
-                    'Only a draft invoice can be refreshed from its job',
-                    StatusCodes.CONFLICT
-                );
-            }
-            const payment = await tx.payment.findFirst({ where: { invoiceId: invoice.id, companyId } });
-            if (payment) {
-                throw new AppError(
-                    'This invoice has a payment recorded and can no longer be refreshed',
-                    StatusCodes.CONFLICT
-                );
-            }
-
-            // An applied credit note lowers the balance without a payment row; a
-            // rebuild would silently reset it to the full total.
-            const appliedCredit = await tx.creditNote.findFirst({
-                where: { invoiceId: invoice.id, companyId, status: 'APPLIED' },
-            });
-            if (appliedCredit) {
-                throw new AppError(
-                    'A credit note has been applied to this invoice and it can no longer be refreshed',
-                    StatusCodes.CONFLICT
-                );
-            }
-
-            const job = await tx.job.findFirst({
-                where: { id: invoice.jobId, companyId, deletedAt: null },
-                include: { lineItems: true, company: true },
-            });
-            if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
-
-            const settings = normalizeCompanySettings(job.company.settings);
-            const money = buildInvoiceMoney(job.lineItems, settings.billing);
-
-            const updated = await tx.invoice.update({
-                where: { id: invoice.id },
-                data: {
-                    items: money.items as any,
-                    subtotal: money.subtotal,
-                    tax: money.tax,
-                    total: money.total,
-                    balance: money.balance,
-                    taxLabel: money.taxLabel,
-                    taxRate: money.taxRate,
-                    taxNumber: money.taxNumber,
-                },
-            });
-
-            await tx.auditLog.create({
-                data: {
-                    companyId,
-                    userId,
-                    action: 'INVOICE_RESYNCED_FROM_JOB',
-                    entityId: invoice.id,
-                    entityType: 'INVOICE',
-                    metadata: {
-                        invoiceNumber: invoice.invoiceNumber,
-                        jobId: invoice.jobId,
-                        previousTotal: Number(invoice.total),
-                        newTotal: money.total,
-                    },
-                },
-            });
-
+            const updated = await resyncDraftInTx(tx, invoice, userId);
+            if (!updated) throw new AppError('Invoice is being updated, please retry', StatusCodes.CONFLICT);
             return updated;
         });
     },
@@ -255,7 +289,7 @@ export const invoiceService = {
         // Idempotent: look up an existing (non-voided) invoice for this job rather
         // than relying on the include, so a resend never duplicates.
         const existing = await prisma.invoice.findFirst({
-            where: { jobId, companyId, deletedAt: null },
+            where: { jobId, companyId, deletedAt: null, status: { not: 'VOID' } },
         });
         const alreadyInvoiced = !!existing;
         const invoice = existing ?? (await invoiceService.createFromJob(jobId, companyId));
@@ -267,13 +301,13 @@ export const invoiceService = {
             ? await prisma.invoice.update({ where: { id: invoice.id }, data: { status: 'SENT' } })
             : invoice;
 
-        await notificationService.notifyCustomer(job.customerId, companyId, 'INVOICE_SENT', {
+        const delivery = await notificationService.notifyCustomer(job.customerId, companyId, 'INVOICE_SENT', {
             invoiceId: invoice.id,
             invoiceNumber: invoice.invoiceNumber,
             total: Number(invoice.total),
         });
 
-        return { alreadyInvoiced, invoice: sent, customer: job.customer };
+        return { alreadyInvoiced, invoice: sent, customer: job.customer, delivery };
     },
 
     /**
@@ -324,7 +358,7 @@ export const invoiceService = {
             data: { status: invoice.status === 'DRAFT' ? 'SENT' : invoice.status },
         });
 
-        await notificationService.notifyCustomer(
+        const delivery = await notificationService.notifyCustomer(
             invoice.job.customerId,
             companyId,
             'INVOICE_SENT',
@@ -335,7 +369,7 @@ export const invoiceService = {
             }
         );
 
-        return updated;
+        return { invoice: updated, delivery, customer: invoice.job.customer };
     },
 
     /**
@@ -366,8 +400,13 @@ export const invoiceService = {
                 continue;
             }
             try {
-                await invoiceService.send(id, companyId);
-                results.push({ id, invoiceNumber: invoice.invoiceNumber, issued: true });
+                const { delivery } = await invoiceService.send(id, companyId);
+                results.push({
+                    id,
+                    invoiceNumber: invoice.invoiceNumber,
+                    issued: true,
+                    ...(delivery.channels.length === 0 ? { error: notDeliveredMessage(delivery) } : {}),
+                });
             } catch (e) {
                 const after = await prisma.invoice.findFirst({ where: { id, companyId }, select: { status: true } });
                 const issued = !!after && after.status !== 'DRAFT';
@@ -401,6 +440,7 @@ export const invoiceService = {
                     },
                 },
                 payments: { orderBy: { createdAt: 'desc' } },
+                refunds: { orderBy: { refundedAt: 'desc' } },
             },
         });
         if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
@@ -421,6 +461,16 @@ export const invoiceService = {
             note: (p.metadata as any)?.note ?? null,
             overpayment: Number((p.metadata as any)?.overpayment ?? 0),
             reversal: (p.metadata as any)?.reversal ?? null,
+        }));
+        const refunds = (((invoice as any).refunds ?? []) as any[]).map((r) => ({
+            id: r.id as string,
+            paymentId: (r.paymentId ?? null) as string | null,
+            creditNoteId: (r.creditNoteId ?? null) as string | null,
+            amount: Number(r.amount ?? 0),
+            method: r.method as string,
+            reference: (r.reference ?? null) as string | null,
+            reason: r.reason as string,
+            refundedAt: r.refundedAt,
         }));
 
         // Office-only detail payload: everything a detail page needs, incl. the
@@ -460,6 +510,7 @@ export const invoiceService = {
             voidReason: invoice.voidReason ?? null,
             createdAt: invoice.createdAt ?? null,
             payments,
+            refunds,
             job: { id: (invoice as any).job?.id ?? invoice.jobId, title: (invoice as any).job?.title ?? null },
             customer: {
                 id: (invoice as any).job?.customer?.id ?? null,
@@ -471,9 +522,42 @@ export const invoiceService = {
 
     /**
      * Void an invoice. The number is kept (never reused) and the record stays on
-     * file. Refused when a SUCCEEDED payment exists (refund or credit first) or
+     * file. Refused while any payment has not been refunded or reversed, or when
      * the invoice is already void. Clears the public token so the pay link dies.
      */
+    updateDueDate: async (id: string, companyId: string, userId: string, dueDate: Date) => {
+        return prisma.$transaction(async (tx) => {
+            const invoice = await tx.invoice.findFirst({ where: { id, companyId, deletedAt: null } });
+            if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+            if (invoice.status === 'VOID' || invoice.status === 'PAID') {
+                throw new AppError(`A ${invoice.status.toLowerCase()} invoice's due date can't be changed`, StatusCodes.CONFLICT);
+            }
+            const stillOverdue = dueDate.getTime() < Date.now() && Number(invoice.balance) > 0;
+            const updated = await tx.invoice.update({
+                where: { id: invoice.id },
+                data: {
+                    dueDate,
+                    ...(invoice.status === 'OVERDUE' && !stillOverdue ? { status: 'SENT' as const } : {}),
+                },
+            });
+            await tx.auditLog.create({
+                data: {
+                    companyId,
+                    userId,
+                    action: 'INVOICE_DUE_DATE_CHANGED',
+                    entityId: invoice.id,
+                    entityType: 'INVOICE',
+                    metadata: {
+                        invoiceNumber: invoice.invoiceNumber,
+                        previousDueDate: invoice.dueDate?.toISOString() ?? null,
+                        newDueDate: dueDate.toISOString(),
+                    },
+                },
+            });
+            return updated;
+        });
+    },
+
     void: async (id: string, companyId: string, reason: string) => {
         return prisma.$transaction(async (tx) => {
             const invoice = await tx.invoice.findFirst({ where: { id, companyId, deletedAt: null } });
@@ -481,10 +565,8 @@ export const invoiceService = {
             if (invoice.status === 'VOID') {
                 throw new AppError('Invoice is already void', StatusCodes.BAD_REQUEST);
             }
-            const settled = await tx.payment.findFirst({
-                where: { invoiceId: invoice.id, companyId, status: 'SUCCEEDED' },
-            });
-            if (settled) {
+            const { netPaidCents } = await invoiceMoney(tx, invoice);
+            if (netPaidCents !== 0) {
                 throw new AppError(
                     'This invoice has a recorded payment — refund or credit it first',
                     StatusCodes.BAD_REQUEST
@@ -533,7 +615,18 @@ export const invoiceService = {
             prisma.invoice.count({ where }),
         ]);
 
-        return { items, total, page, totalPages: Math.ceil(total / limit) };
+        // Invoices issued before unitCost was dropped from the snapshot still carry it.
+        const listed = items.map((inv) => ({
+            ...inv,
+            items: Array.isArray(inv.items)
+                ? inv.items.map((i: any) => {
+                      if (!i || typeof i !== 'object') return i;
+                      const { unitCost: _unitCost, ...rest } = i;
+                      return rest;
+                  })
+                : inv.items,
+        }));
+        return { items: listed, total, page, totalPages: Math.ceil(total / limit) };
     },
 
     // Completed jobs that have not been invoiced yet — powers the office
@@ -589,27 +682,39 @@ export const invoiceService = {
             include: { job: { include: { customer: true } } },
         });
         if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+        if (['DRAFT', 'VOID', 'PAID'].includes(invoice.status) || Number(invoice.balance) <= 0) {
+            throw new AppError(
+                `Nothing to chase: this invoice is ${invoice.status === 'DRAFT' ? 'not sent yet' : invoice.status.toLowerCase()}`,
+                StatusCodes.CONFLICT
+            );
+        }
 
-        await notificationService.notifyCustomer(
+        const delivery = await notificationService.notifyCustomer(
             invoice.job.customerId,
             companyId,
-            'INVOICE_SENT',
+            'INVOICE_REMINDER',
             {
                 invoiceId: invoice.id,
                 invoiceNumber: invoice.invoiceNumber,
-                total: Number(invoice.balance),
+                balance: Number(invoice.balance),
+                dueDate: invoice.dueDate,
             }
         );
+        const sent = delivery.channels.length > 0;
 
-        return { sent: true };
+        return {
+            sent,
+            channels: delivery.channels,
+            ...(sent ? {} : { error: notDeliveredMessage(delivery) }),
+        };
     },
 
     sendBulkReminders: async (ids: string[], companyId: string) => {
         const results: { id: string; sent: boolean; error?: string }[] = [];
         for (const id of ids) {
             try {
-                await invoiceService.sendReminder(id, companyId);
-                results.push({ id, sent: true });
+                const r = await invoiceService.sendReminder(id, companyId);
+                results.push({ id, sent: r.sent, ...(r.error ? { error: r.error } : {}) });
             } catch (e: any) {
                 results.push({ id, sent: false, error: e.message });
             }

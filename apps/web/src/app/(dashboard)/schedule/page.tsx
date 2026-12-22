@@ -38,6 +38,17 @@ import { patchJobSchedule, useOverlapConfirm } from "../../../components/schedul
 import { JobQuickView, type QuickViewJob } from "../../../components/schedule/job-quick-view";
 import { TechRoutePanel } from "../../../components/schedule/tech-route-panel";
 import { WeekBoard, type LeaveBlock } from "../../../components/schedule/week-board";
+import { BoardLegend } from "../../../components/schedule/board-legend";
+import { NOTIFY_CUSTOMER_LABEL, useNotifyCustomerPreference } from "../../../components/schedule/notify-preference";
+import { centreForAddress } from "../../../lib/sa-cities";
+import {
+    SA_CALENDAR,
+    SA_MONTH_VIEW,
+    companyTimeZone,
+    fromCalendarDate,
+    inCompanyZone,
+    toCalendarTime,
+} from "../../../lib/calendar-locale";
 import { useCompanySettings } from "../../../components/dashboard/technician/use-company-settings";
 import { toast } from "../../../components/ui/use-toast";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -46,12 +57,15 @@ import { useAuthStore } from "../../../store/auth";
 import { useRouter } from "next/navigation";
 import {
     calendarHoursRange,
+    closedDateOn,
     computeAvailability,
-    defaultDropStart,
     displayName,
     fcBusinessHours,
     hoursForDate,
+    crewLabel,
+    openingMinutes,
     type Availability,
+    type CrewMember,
 } from "../../../lib/schedule-utils";
 
 type ScheduleEvent = {
@@ -74,6 +88,7 @@ type ScheduleEvent = {
         priority?: string | null;
         jobTitle?: string | null;
         propertyId?: string | null;
+        crew?: CrewMember[];
     };
 };
 
@@ -159,7 +174,8 @@ const errorMessage = (err: unknown, fallback: string): string => {
     return fallback;
 };
 
-const isMidnight = (d: Date) => d.getHours() === 0 && d.getMinutes() === 0;
+// FullCalendar Dates carry the company's wall clock in their UTC fields.
+const isCalendarMidnight = (d: Date) => d.getUTCHours() === 0 && d.getUTCMinutes() === 0;
 
 const toQuickView = (event: ScheduleEvent): QuickViewJob => ({
     id: event.id,
@@ -173,6 +189,7 @@ const toQuickView = (event: ScheduleEvent): QuickViewJob => ({
     address: event.extendedProps.address,
     techName: event.extendedProps.techName,
     vanName: event.extendedProps.vanName,
+    crew: event.extendedProps.crew,
 });
 
 const toBoardEvent = (event: ScheduleEvent): BoardEvent => ({
@@ -190,6 +207,8 @@ const toBoardEvent = (event: ScheduleEvent): BoardEvent => ({
         address: event.extendedProps.address,
         techName: event.extendedProps.techName ?? undefined,
         vanName: event.extendedProps.vanName ?? undefined,
+        priority: event.extendedProps.priority ?? undefined,
+        crew: event.extendedProps.crew,
     },
 });
 
@@ -199,6 +218,9 @@ export default function SchedulePage() {
     const { accessToken } = useAuthStore();
     const { settings } = useCompanySettings();
     const businessHours = settings?.businessHours;
+    const closedDates = settings?.closedDates;
+    const timeZone = companyTimeZone(settings?.regional?.timezone);
+    const calendarNow = useCallback(() => toCalendarTime(new Date(), timeZone), [timeZone]);
     const calendarRef = useRef<FullCalendar | null>(null);
     const fullscreenRef = useRef<HTMLDivElement | null>(null);
     const [isFullscreen, setIsFullscreen] = useState(false);
@@ -234,7 +256,8 @@ export default function SchedulePage() {
     const [suggestJobId, setSuggestJobId] = useState<string | null>(null);
     const [reassignJob, setReassignJob] = useState<ScheduleEvent | null>(null);
     const { confirmOverlap, overlapDialog } = useOverlapConfirm();
-    const [notifyOnMove, setNotifyOnMove] = useState(false);
+    const [notifyOnMove, setNotifyOnMove] = useNotifyCustomerPreference();
+    const mapView = useMemo(() => centreForAddress(settings?.contact?.address), [settings?.contact?.address]);
     const [quickJob, setQuickJob] = useState<ScheduleEvent | null>(null);
     const [events, setEvents] = useState<ScheduleEvent[]>([]);
     const [todayEvents, setTodayEvents] = useState<ScheduleEvent[]>([]);
@@ -303,12 +326,16 @@ export default function SchedulePage() {
         enabled: view === "week",
     });
 
+    /** Takes the calendar's own range Dates. */
     const refreshCalendar = useCallback(async (start: Date, end: Date) => {
         const response = await api.get("/schedule/events", {
-            params: { start: start.toISOString(), end: end.toISOString() },
+            params: {
+                start: fromCalendarDate(start, timeZone).toISOString(),
+                end: fromCalendarDate(end, timeZone).toISOString(),
+            },
         });
         setEvents(response.data.data.events);
-    }, []);
+    }, [timeZone]);
 
     // Today's events feed the roster and the KPIs. They are fetched independently
     // of the visible calendar range so navigating weeks doesn't make everyone look
@@ -444,12 +471,14 @@ export default function SchedulePage() {
         };
 
         socket.on("job:created", onScheduleChange);
+        socket.on("job:updated", onScheduleChange);
         socket.on("schedule:updated", onScheduleChange);
         socket.on("tech:location", onTechLocation);
 
         return () => {
             // Only remove our own listeners; the socket is shared, so don't disconnect it.
             socket.off("job:created", onScheduleChange);
+            socket.off("job:updated", onScheduleChange);
             socket.off("schedule:updated", onScheduleChange);
             socket.off("tech:location", onTechLocation);
         };
@@ -585,7 +614,8 @@ export default function SchedulePage() {
         [boardIsToday, todayEvents, dayEvents, boardDayKey]
     );
     const boardEvents = useMemo(() => boardSource.map(toBoardEvent), [boardSource]);
-    const boardHours = hoursForDate(businessHours, boardDate);
+    const boardHours = hoursForDate(businessHours, boardDate, closedDates);
+    const boardClosedReason = closedDateOn(closedDates, boardDate)?.reason;
 
     const allLanes = useMemo<BoardLane[]>(
         () => [
@@ -699,14 +729,21 @@ export default function SchedulePage() {
     const calendarBusinessHours = useMemo(() => fcBusinessHours(businessHours), [businessHours]);
 
     const calendarEvents = useMemo(() => {
-        if (!selectedTechId) return events;
-        const vanIds = vanIdsByTech.get(selectedTechId);
-        return events.filter(
-            (e) =>
-                e.extendedProps.techId === selectedTechId ||
-                Boolean(e.extendedProps.vanId && vanIds?.has(e.extendedProps.vanId))
-        );
-    }, [events, selectedTechId, vanIdsByTech]);
+        const vanIds = selectedTechId ? vanIdsByTech.get(selectedTechId) : undefined;
+        const shown = selectedTechId
+            ? events.filter(
+                  (e) =>
+                      e.extendedProps.techId === selectedTechId ||
+                      Boolean(e.extendedProps.vanId && vanIds?.has(e.extendedProps.vanId)) ||
+                      Boolean(e.extendedProps.crew?.some((c) => c.id === selectedTechId))
+              )
+            : events;
+        return shown.map((e) => ({
+            ...e,
+            start: toCalendarTime(e.start, timeZone),
+            end: toCalendarTime(e.end, timeZone),
+        }));
+    }, [events, selectedTechId, vanIdsByTech, timeZone]);
 
     const onDatesSet = async (arg: Arg<"datesSet">) => {
         await refreshCalendar(arg.start, arg.end);
@@ -715,25 +752,26 @@ export default function SchedulePage() {
     const onEventDrop = async (info: Arg<"eventDrop"> | Arg<"eventResize">) => {
         const newStart = info.event.start;
         if (!newStart) return;
-        let start = newStart;
-        let end = info.event.end ?? new Date(start.getTime() + HOUR_MS);
+        let calendarStart = newStart;
+        let durationMs = info.event.end ? info.event.end.getTime() - newStart.getTime() : HOUR_MS;
         let adjusted = false;
 
         // A month-view move lands on a whole day. Keep the job's original time of
         // day when it had one; otherwise use opening time on that day.
-        if (info.event.allDay && isMidnight(newStart)) {
+        if (info.event.allDay && isCalendarMidnight(newStart)) {
             const oldStart = info.oldEvent.start;
             const oldEnd = info.oldEvent.end;
-            const duration = oldStart && oldEnd ? oldEnd.getTime() - oldStart.getTime() : HOUR_MS;
-            if (oldStart && !info.oldEvent.allDay && !isMidnight(oldStart)) {
-                start = new Date(newStart);
-                start.setHours(oldStart.getHours(), oldStart.getMinutes(), 0, 0);
-            } else {
-                start = defaultDropStart(newStart, businessHours);
-            }
-            end = new Date(start.getTime() + (duration > 0 ? duration : HOUR_MS));
+            const minutes =
+                oldStart && !info.oldEvent.allDay && !isCalendarMidnight(oldStart)
+                    ? oldStart.getUTCHours() * 60 + oldStart.getUTCMinutes()
+                    : openingMinutes(businessHours, newStart.getUTCDay());
+            const oldDuration = oldStart && oldEnd ? oldEnd.getTime() - oldStart.getTime() : HOUR_MS;
+            calendarStart = new Date(newStart.getTime() + minutes * 60_000);
+            durationMs = oldDuration > 0 ? oldDuration : HOUR_MS;
             adjusted = true;
         }
+        const start = fromCalendarDate(calendarStart, timeZone);
+        const end = new Date(start.getTime() + durationMs);
 
         try {
             const result = await patchJobSchedule(
@@ -745,7 +783,7 @@ export default function SchedulePage() {
                 info.revert();
                 return;
             }
-            toast({ title: `Rescheduled to ${format(start, "EEE d MMM, HH:mm")}` });
+            toast({ title: `Rescheduled to ${format(inCompanyZone(start, timeZone), "EEE d MMM, HH:mm")}` });
             // Calendar range is refetched so an adjusted all-day drop shows its real time.
             if (adjusted) refreshSchedule();
             else {
@@ -763,13 +801,20 @@ export default function SchedulePage() {
     const onExternalDrop = async (info: Arg<"eventReceive">) => {
         const jobId = info.event.id;
         const title = info.event.title;
-        const droppedStart = info.event.start ?? new Date();
+        const droppedStart = info.event.start;
+        if (!droppedStart) return;
         // Month view drops onto a whole day: book it at opening time for an hour.
-        const isDayDrop = info.event.allDay || isMidnight(droppedStart);
-        const start = isDayDrop ? defaultDropStart(droppedStart, businessHours) : droppedStart;
-        const end = isDayDrop
-            ? new Date(start.getTime() + HOUR_MS)
-            : info.event.end ?? new Date(start.getTime() + HOUR_MS);
+        const isDayDrop = info.event.allDay || isCalendarMidnight(droppedStart);
+        const start = fromCalendarDate(
+            isDayDrop
+                ? new Date(droppedStart.getTime() + openingMinutes(businessHours, droppedStart.getUTCDay()) * 60_000)
+                : droppedStart,
+            timeZone
+        );
+        const end =
+            !isDayDrop && info.event.end
+                ? fromCalendarDate(info.event.end, timeZone)
+                : new Date(start.getTime() + HOUR_MS);
         try {
             const result = await patchJobSchedule(
                 jobId,
@@ -813,7 +858,7 @@ export default function SchedulePage() {
     const onCalendarSelect = (info: Arg<"select">) => {
         calendarRef.current?.getApi().unselect();
         if (!info.view.type.startsWith("timeGrid")) return;
-        openQuickCreate(info.start, selectedTechId ? { id: selectedTechId, kind: "tech" } : undefined);
+        openQuickCreate(fromCalendarDate(info.start, timeZone), selectedTechId ? { id: selectedTechId, kind: "tech" } : undefined);
     };
 
     // Definite height: the board and calendar both scroll inside it.
@@ -843,7 +888,7 @@ export default function SchedulePage() {
                             onChange={(e) => setNotifyOnMove(e.target.checked)}
                             className="h-4 w-4 rounded border-border"
                         />
-                        Tell customers when I move a job
+                        {NOTIFY_CUSTOMER_LABEL}
                     </label>
                     <Button
                         variant={showUnscheduled ? "secondary" : "outline"}
@@ -983,7 +1028,9 @@ export default function SchedulePage() {
                                     <span className="text-sm font-medium" aria-live="polite">
                                         {format(boardDate, "EEEE d MMM yyyy")}
                                         {!boardHours && (
-                                            <span className="ml-2 text-xs font-normal text-muted-foreground">Closed</span>
+                                            <span className="ml-2 text-xs font-normal text-muted-foreground">
+                                                Closed{boardClosedReason ? ` (${boardClosedReason})` : ""}
+                                            </span>
                                         )}
                                     </span>
                                 </div>
@@ -1053,6 +1100,7 @@ export default function SchedulePage() {
                                         lanes={lanes}
                                         leave={weekLeave}
                                         businessHours={businessHours}
+                                        closedDates={closedDates}
                                         highlightLaneId={selectedTechId}
                                         onEventClick={(eventId) => openQuickViewById(eventId, weekQuery.data ?? [])}
                                         onMove={onBoardMove}
@@ -1090,13 +1138,15 @@ export default function SchedulePage() {
                                 )
                             ) : (
                                 <FullCalendar
+                                    // Remounts so an already-loaded range is refetched in the new zone.
+                                    key={timeZone}
                                     ref={calendarRef}
                                     plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
-                                    initialView="timeGridWeek"
-                                    firstDay={1}
-                                    // SA convention: 24-hour times (no ambiguous "1:00 - 2:00").
-                                    eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
-                                    slotLabelFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
+                                    initialView={window.innerWidth < 640 ? "timeGridDay" : "timeGridWeek"}
+                                    {...SA_CALENDAR}
+                                    views={{ dayGridMonth: SA_MONTH_VIEW }}
+                                    timeZone={timeZone}
+                                    now={calendarNow}
                                     headerToolbar={{
                                         left: "prev,next today",
                                         center: "title",
@@ -1115,7 +1165,7 @@ export default function SchedulePage() {
                                     select={onCalendarSelect}
                                     eventContent={(arg) => {
                                         const sub =
-                                            arg.event.extendedProps.techName ||
+                                            crewLabel(arg.event.extendedProps.crew) ||
                                             arg.event.extendedProps.vanName ||
                                             "Unassigned";
                                         return (
@@ -1135,6 +1185,7 @@ export default function SchedulePage() {
                                 />
                             )}
                         </div>
+                        {view !== "calendar" && <BoardLegend className="mt-2 px-1" />}
                     </CardContent>
                 </Card>
 
@@ -1148,7 +1199,13 @@ export default function SchedulePage() {
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="space-y-4 p-4">
-                            <DispatchMap techPoints={techPoints} jobPoints={jobPoints} />
+                            <DispatchMap
+                                key={mapView.centre.join(",")}
+                                techPoints={techPoints}
+                                jobPoints={jobPoints}
+                                centre={mapView.centre}
+                                zoom={mapView.zoom}
+                            />
                         </CardContent>
                     </Card>
 

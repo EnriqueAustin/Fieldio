@@ -22,6 +22,7 @@ import {
     DialogTitle,
     DialogDescription,
 } from "../../../components/ui/dialog";
+import { formatZAR, formatDate } from "../../../lib/utils";
 
 interface Invoice {
     id: string;
@@ -48,15 +49,6 @@ interface UninvoicedJob {
 }
 
 const STATUS_TABS = ["ALL", "DRAFT", "SENT", "PARTIAL", "PAID", "OVERDUE", "VOID"] as const;
-
-function formatCurrency(val: number) {
-    return new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(val);
-}
-
-function formatDate(d: string | null) {
-    if (!d) return "—";
-    return new Date(d).toLocaleDateString("en-ZA", { day: "2-digit", month: "short", year: "numeric" });
-}
 
 export default function InvoicesPage() {
     const LIMIT = 20;
@@ -310,13 +302,13 @@ export default function InvoicesPage() {
                             )}
                             <span>
                             {total} invoice{total !== 1 ? "s" : ""} · billed{" "}
-                            <span className="font-semibold text-foreground">{formatCurrency(totalBilled)}</span>
+                            <span className="font-semibold text-foreground">{formatZAR(totalBilled)}</span>
                             <span className="text-muted-foreground"> (this page, excl. void)</span>
                             </span>
                         </span>
                         <span>
                             Outstanding:{" "}
-                            <span className="font-semibold text-rose-600">{formatCurrency(outstanding)}</span>
+                            <span className="font-semibold text-rose-600">{formatZAR(outstanding)}</span>
                         </span>
                     </div>
                     <div className="divide-y divide-border/60">
@@ -358,10 +350,10 @@ export default function InvoicesPage() {
                                         </div>
                                     </div>
                                     <div className="text-right shrink-0">
-                                        <div className="font-semibold text-sm">{formatCurrency(Number(inv.total))}</div>
+                                        <div className="font-semibold text-sm">{formatZAR(Number(inv.total))}</div>
                                         {Number(inv.balance) > 0 && (
                                             <div className="text-[10px] text-rose-600">
-                                                {formatCurrency(Number(inv.balance))} due
+                                                {formatZAR(Number(inv.balance))} due
                                             </div>
                                         )}
                                     </div>
@@ -466,7 +458,7 @@ function CreateInvoiceDialog({ open, onOpenChange }: { open: boolean; onOpenChan
                                     <div className="min-w-0">
                                         <div className="text-sm font-medium truncate">{job.title}</div>
                                         <div className="text-xs text-muted-foreground truncate">
-                                            {job.customer?.name ?? "Unknown"} · {formatCurrency(subtotal)} (excl. VAT)
+                                            {job.customer?.name ?? "Unknown"} · {formatZAR(subtotal)} (excl. VAT)
                                         </div>
                                     </div>
                                     <Button

@@ -18,7 +18,7 @@ import {
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import api from '@/lib/api';
-import { cn } from '@/lib/utils';
+import { cn, formatZAR, formatDate } from '@/lib/utils';
 import { CustomerSitePicker, type CustomerSiteValue } from '@/components/pickers/customer-site-picker';
 
 type Project = {
@@ -44,7 +44,7 @@ const STATUS_CONFIG: Record<Project['status'], { label: string; className: strin
 
 function formatCurrency(val?: number) {
     if (!val) return '—';
-    return new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 }).format(val);
+    return formatZAR(val, { decimals: 0 });
 }
 
 export default function ProjectsPage() {
@@ -225,7 +225,7 @@ export default function ProjectsPage() {
                                                 {project.startDate && (
                                                     <span className="flex items-center gap-1">
                                                         <Calendar className="h-3 w-3" />
-                                                        {new Date(project.startDate).toLocaleDateString('en-ZA')}
+                                                        {formatDate(project.startDate)}
                                                     </span>
                                                 )}
                                                 {project.budget && (

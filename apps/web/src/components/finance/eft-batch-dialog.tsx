@@ -13,6 +13,7 @@ import {
     DialogDescription,
 } from "../ui/dialog";
 import { parseStatementText, type StatementLine } from "./statement-parser";
+import { formatZAR } from "../../lib/utils";
 
 interface InvoiceCandidate {
     id: string;
@@ -50,9 +51,7 @@ interface MatchResult {
     openInvoiceCount: number;
 }
 
-function fmt(val: number) {
-    return new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(val);
-}
+const fmt = formatZAR;
 
 /**
  * "Record EFT batch" flow (G-3): paste bank-statement lines or upload a CSV,

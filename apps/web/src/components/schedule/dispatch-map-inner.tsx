@@ -6,7 +6,6 @@ import { latLngBounds, type LatLngTuple } from "leaflet";
 import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
 import type { DispatchPoint } from "./dispatch-map";
 
-const JOHANNESBURG: LatLngTuple = [-26.2041, 28.0473];
 const TECH_COLOUR = "#2563eb";
 const JOB_COLOUR = "#f59e0b";
 
@@ -29,12 +28,18 @@ function FitToPoints({ points }: { points: DispatchPoint[] }) {
     return null;
 }
 
+const SOUTH_AFRICA: LatLngTuple = [-28.5, 24.7];
+
 export default function DispatchMapInner({
     techPoints,
     jobPoints,
+    centre = SOUTH_AFRICA,
+    zoom = 6,
 }: {
     techPoints: DispatchPoint[];
     jobPoints: DispatchPoint[];
+    centre?: LatLngTuple;
+    zoom?: number;
 }) {
     const validTechs = techPoints.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
     const validJobs = jobPoints.filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
@@ -44,8 +49,8 @@ export default function DispatchMapInner({
     return (
         <div className="relative isolate h-[320px] overflow-hidden rounded-xl" role="region" aria-label="Dispatch map">
             <MapContainer
-                center={JOHANNESBURG}
-                zoom={10}
+                center={centre}
+                zoom={zoom}
                 scrollWheelZoom={false}
                 className="h-full w-full"
             >

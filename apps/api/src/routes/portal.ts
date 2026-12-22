@@ -12,9 +12,12 @@ publicPortalRouter.post('/:token/estimates/:estimateId/decline', catchAsync(port
 publicPortalRouter.post('/:token/estimates/:estimateId/financing', catchAsync(portalController.requestFinancing));
 publicPortalRouter.get('/:token/jobs/:jobId/reschedule', catchAsync(portalController.getRescheduleOptions));
 publicPortalRouter.post('/:token/jobs/:jobId/reschedule', catchAsync(portalController.rescheduleJob));
+publicPortalRouter.put('/:token/messaging', catchAsync(portalController.setMessaging));
 
 export const portalRouter = Router();
 
 portalRouter.use(requireUser);
+const officeOnly = restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES', 'ACCOUNTANT');
 // A portal link exposes the customer's quotes and invoices: office roles only.
-portalRouter.post('/customers/:customerId/portal-link', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES', 'ACCOUNTANT'), catchAsync(portalController.generateLink));
+portalRouter.post('/customers/:customerId/portal-link', officeOnly, catchAsync(portalController.generateLink));
+portalRouter.delete('/customers/:customerId/portal-links', officeOnly, catchAsync(portalController.revokeLinks));

@@ -18,7 +18,7 @@ import { estimateService } from '../src/modules/estimates/estimates.service';
 const app = buildTestApp();
 const COMPANY = 'company_1';
 const FUTURE = new Date('2099-01-01T00:00:00.000Z');
-const sig = { signerName: 'Kabelo Nkosi', signatureUrl: 'https://cdn.test/sig.png' };
+const sig = { signerName: 'Kabelo Nkosi', signatureUrl: 'data:image/png;base64,AAAA' };
 const items = [
     { name: 'Geyser replacement', quantity: 1, unitPrice: 8000, total: 8000, type: 'MATERIAL' },
     { name: 'Labour', quantity: 2, unitPrice: 600, total: 1200, type: 'LABOR' },

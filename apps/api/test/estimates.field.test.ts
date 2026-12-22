@@ -16,7 +16,7 @@ const COMPANY = 'company_1';
 
 function seedJobWithPriceBook() {
     fakePrisma.job.seed([
-        { id: 'job_1', companyId: COMPANY, customerId: 'cust_1', projectId: null },
+        { id: 'job_1', companyId: COMPANY, customerId: 'cust_1', projectId: null, techId: 'user_test' },
     ]);
     fakePrisma.customer.seed([
         { id: 'cust_1', companyId: COMPANY, name: 'Acme', email: 'a@acme.test', phone: null },

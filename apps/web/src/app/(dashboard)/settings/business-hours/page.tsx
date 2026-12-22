@@ -10,6 +10,7 @@ import { Card, CardContent } from "../../../../components/ui/card";
 import { Input } from "../../../../components/ui/input";
 import { Label } from "../../../../components/ui/label";
 import { Switch } from "../../../../components/ui/switch";
+import { ClosedDatesCard } from "../../../../components/settings/closed-dates-card";
 import {
     defaultBusinessHours,
     normalizeCompanySettings,
@@ -174,6 +175,8 @@ export default function BusinessHoursPage() {
                     </Button>
                 </div>
             </form>
+
+            <ClosedDatesCard />
         </div>
     );
 }

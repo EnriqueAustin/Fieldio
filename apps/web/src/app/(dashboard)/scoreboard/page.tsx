@@ -6,6 +6,7 @@ import api from "../../../lib/api";
 import { Award, Briefcase, DollarSign, Activity, Clock } from "lucide-react";
 import { DateRangePicker, rangeToQuery, type RangeValue } from "../../../components/dashboard/date-range-picker";
 import { MiniBar } from "../../../components/dashboard/charts/mini-bar-chart";
+import { formatZAR } from "../../../lib/utils";
 
 interface ScoreRow {
     tech: { id: string; name: string };
@@ -16,7 +17,7 @@ interface ScoreRow {
     firstTimeFixRate: number;
 }
 
-const fmtMoney = (n: number) => `R ${Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+const fmtMoney = (n: number) => formatZAR(n, { decimals: 0 });
 
 export default function ScoreboardPage() {
     const [range, setRange] = useState<RangeValue>({ days: 30 });

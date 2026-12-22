@@ -43,20 +43,26 @@ function Balance({ c }: { c: Customer }) {
 
 const PAGE_SIZE = 24;
 
+const ArchivedTag = () => (
+    <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 align-middle text-[10px] font-semibold uppercase tracking-wide text-slate-600">Archived</span>
+);
+
 export default function CustomersPage() {
     const [search, setSearch] = useState("");
     const [submittedSearch, setSubmittedSearch] = useState("");
     const [page, setPage] = useState(1);
     const [owingOnly, setOwingOnly] = useState(false);
+    const [includeArchived, setIncludeArchived] = useState(false);
+    const listFilters = `${owingOnly ? "&owing=true" : ""}${includeArchived ? "&includeArchived=true" : ""}`;
 
     // The API pages at a fixed size; without paging the UI silently showed only
     // the first slice, so a company past that count could not reach the rest.
     const { data, isLoading: loading } = useQuery({
-        queryKey: ["customers", submittedSearch, page, owingOnly],
+        queryKey: ["customers", submittedSearch, page, owingOnly, includeArchived],
         queryFn: () =>
             api
                 .get(
-                    `/customers?search=${encodeURIComponent(submittedSearch)}&page=${page}&limit=${PAGE_SIZE}${owingOnly ? "&owing=true" : ""}`
+                    `/customers?search=${encodeURIComponent(submittedSearch)}&page=${page}&limit=${PAGE_SIZE}${listFilters}`
                 )
                 .then((res) => res.data.data),
         placeholderData: (prev) => prev,
@@ -86,7 +92,7 @@ export default function CustomersPage() {
             let pages = 1;
             do {
                 const res = await api
-                    .get(`/customers?search=${encodeURIComponent(submittedSearch)}&page=${p}&limit=${EXPORT_LIMIT}${owingOnly ? "&owing=true" : ""}`)
+                    .get(`/customers?search=${encodeURIComponent(submittedSearch)}&page=${p}&limit=${EXPORT_LIMIT}${listFilters}`)
                     .then((r) => r.data.data);
                 all.push(...((res?.items ?? []) as Customer[]));
                 pages = res?.totalPages ?? 1;
@@ -190,6 +196,18 @@ export default function CustomersPage() {
                         className="w-full rounded-lg border border-border bg-background/60 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]"
                     />
                 </form>
+                <label className="flex shrink-0 items-center gap-2 px-1 text-sm text-muted-foreground">
+                    <input
+                        type="checkbox"
+                        className="h-4 w-4"
+                        checked={includeArchived}
+                        onChange={(e) => {
+                            setIncludeArchived(e.target.checked);
+                            setPage(1);
+                        }}
+                    />
+                    Include archived
+                </label>
             </div>
 
             {loading ? (
@@ -241,6 +259,7 @@ export default function CustomersPage() {
                                             <Link href={`/customers/${c.id}`} className="font-medium hover:underline">
                                                 {c.name}
                                             </Link>
+                                            {c.status === "ARCHIVED" && <ArchivedTag />}
                                             {c.email && <p className="max-w-[14rem] truncate text-xs text-muted-foreground">{c.email}</p>}
                                         </td>
                                         <td className="whitespace-nowrap px-4 py-3 tabular-nums">
@@ -269,7 +288,10 @@ export default function CustomersPage() {
                             <Link key={c.id} href={`/customers/${c.id}`} className="surface-card block p-4">
                                 <div className="flex items-start justify-between gap-3">
                                     <div className="min-w-0">
-                                        <p className="truncate font-medium">{c.name}</p>
+                                        <p className="truncate font-medium">
+                                            {c.name}
+                                            {c.status === "ARCHIVED" && <ArchivedTag />}
+                                        </p>
                                         <p className="mt-0.5 text-xs text-muted-foreground">{lastJobLabel(c.lastJobAt)}</p>
                                     </div>
                                     <div className="shrink-0 text-sm">

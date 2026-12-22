@@ -15,13 +15,16 @@ datasource db {
 // -----------------------------------------------------------------------------
 
 model Company {
-  id              String   @id @default(uuid())
-  name            String
-  settings        Json? // Branding, Modules, Localization
+  id               String   @id @default(uuid())
+  name             String
+  settings         Json? // Branding, Modules, Localization
   // Last tax invoice number issued (SARS: sequential, never reused). Bumped atomically.
-  invoiceSequence Int      @default(0)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  invoiceSequence  Int      @default(0)
+  // Last quote / job number issued; bumped by BEFORE INSERT triggers on Estimate and Job.
+  estimateSequence Int      @default(0)
+  jobSequence      Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   users                 User[]
   customers             Customer[]
@@ -78,6 +81,7 @@ model Company {
   InventoryAlert        InventoryAlert[]
   KpiSnapshot           KpiSnapshot[]
   PushSubscription      PushSubscription[]
+  refunds               Refund[]
 }
 
 enum UserRole {
@@ -102,6 +106,12 @@ model User {
   branchId      String?
   email         String     @unique
   passwordHash  String
+
+  twoFactorSecret        String?
+  twoFactorEnabledAt     DateTime?
+  twoFactorLastStep      Int?
+  twoFactorRecoveryCodes String[]  @default([])
+
   firstName     String?
   lastName      String?
   role          UserRole   @default(TECHNICIAN)
@@ -134,6 +144,7 @@ model User {
   vanMemberships        VanMember[]
   smsAuthored           SmsMessage[]
   callsHandled          CallLog[]
+  refundsRecorded       Refund[]
 
   @@index([companyId])
   @@index([branchId])
@@ -190,6 +201,12 @@ model UserLocationPing {
 // CRM
 // -----------------------------------------------------------------------------
 
+enum CustomerType {
+  RESIDENTIAL
+  COMMERCIAL
+  BODY_CORPORATE
+}
+
 enum CustomerStatus {
   ACTIVE
   LEAD
@@ -206,30 +223,36 @@ enum LeadStage {
 }
 
 model Customer {
-  id             String         @id @default(uuid())
-  companyId      String
-  branchId       String?
-  name           String
-  email          String?
-  phone          String?
+  id                String         @id @default(uuid())
+  companyId         String
+  branchId          String?
+  name              String
+  email             String?
+  phone             String?
   // Tax invoice fields: SARS needs the buyer VAT number + address on invoices over R5,000.
-  vatNumber      String?
-  billingAddress String?
-  notes          String?
-  status         CustomerStatus @default(ACTIVE)
+  vatNumber         String?
+  billingAddress    String?
+  notes             String?
+  status            CustomerStatus @default(ACTIVE)
+  customerType      CustomerType   @default(RESIDENTIAL)
+  contactPerson     String?
+  // Null means the company's default payment terms apply.
+  paymentTermsDays  Int?
   // CRM / lead pipeline fields
-  leadStage      LeadStage      @default(NEW)
-  leadSourceId   String?
-  leadValue      Decimal?
-  lostReason     String?
-  wonAt          DateTime?
-  lostAt         DateTime?
-  tags           String[]       @default([])
+  leadStage         LeadStage      @default(NEW)
+  leadSourceId      String?
+  leadValue         Decimal?
+  lostReason        String?
+  wonAt             DateTime?
+  lostAt            DateTime?
+  tags              String[]       @default([])
   // Set when the customer replies STOP; no SMS or WhatsApp goes to their number until START.
   messagingOptOutAt DateTime?
-  deletedAt      DateTime?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  // Set together with messagingOptOutAt from the customer portal; a STOP reply leaves email on.
+  emailOptOutAt     DateTime?
+  deletedAt         DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
 
   company               Company                 @relation(fields: [companyId], references: [id])
   branch                Branch?                 @relation(fields: [branchId], references: [id])
@@ -249,6 +272,7 @@ model Customer {
   documents             DocumentFile[]
   statements            CustomerStatement[]
   creditNotes           CreditNote[]
+  refunds               Refund[]
 
   @@index([companyId])
   @@index([leadSourceId])
@@ -340,6 +364,8 @@ model Job {
   techId                String?
   vanId                 String?
   templateId            String?
+  // Per-company sequential number (J-00001), assigned by a DB trigger on insert.
+  number                Int?
   status                JobStatus   @default(REQUESTED)
   priority              JobPriority @default(MEDIUM)
   title                 String
@@ -395,6 +421,7 @@ model Job {
   permits                  Permit[]
   subcontractorAssignments SubcontractorAssignment[]
 
+  @@unique([companyId, number])
   @@index([companyId])
   @@index([techId])
   @@index([vanId])
@@ -465,6 +492,9 @@ model JobChecklist {
   id          String    @id @default(uuid())
   jobId       String
   label       String
+  // Only required items block completion.
+  required    Boolean   @default(false)
+  position    Int       @default(0)
   isCompleted Boolean   @default(false)
   completedAt DateTime?
 
@@ -491,6 +521,10 @@ model Estimate {
   projectId          String?
   customerId         String
   jobId              String?        @unique
+  // Per-company sequential number (Q-00001), assigned by a DB trigger on insert.
+  number             Int?
+  // Job type the converted job gets (drives required forms and checklist).
+  templateId         String?
   status             EstimateStatus @default(DRAFT)
   items              Json? // Snapshot of line items
   // VAT breakdown (null on quotes created before VAT was tracked).
@@ -529,8 +563,10 @@ model Estimate {
   project        Project?         @relation(fields: [projectId], references: [id])
   customer       Customer         @relation(fields: [customerId], references: [id])
   job            Job?             @relation(fields: [jobId], references: [id])
+  template       JobTemplate?     @relation(fields: [templateId], references: [id])
   EstimateOption EstimateOption[]
 
+  @@unique([companyId, number])
   @@index([companyId])
   @@index([status, followupLastSentAt])
 }
@@ -597,6 +633,7 @@ model Invoice {
   payments      Payment[]
   creditNotes   CreditNote[]
   dunningEvents DunningEvent[]
+  refunds       Refund[]
 
   @@unique([companyId, invoiceNumber])
   @@index([companyId])
@@ -636,11 +673,43 @@ model Payment {
   createdAt             DateTime      @default(now())
   updatedAt             DateTime      @updatedAt
 
-  company Company @relation(fields: [companyId], references: [id])
-  invoice Invoice @relation(fields: [invoiceId], references: [id])
+  company Company  @relation(fields: [companyId], references: [id])
+  invoice Invoice  @relation(fields: [invoiceId], references: [id])
+  refunds Refund[]
 
   @@index([invoiceId])
   @@index([companyId])
+}
+
+// Money handed back to a customer, against a payment or unused credit. The payment
+// itself stays SUCCEEDED; PaymentStatus.REFUNDED means a mis-keyed payment was reversed.
+model Refund {
+  id           String        @id @default(uuid())
+  companyId    String
+  customerId   String
+  invoiceId    String?
+  paymentId    String?
+  creditNoteId String?
+  amount       Decimal
+  method       PaymentMethod
+  reference    String?
+  reason       String
+  refundedAt   DateTime      @default(now())
+  createdById  String
+  createdAt    DateTime      @default(now())
+
+  company    Company     @relation(fields: [companyId], references: [id])
+  customer   Customer    @relation(fields: [customerId], references: [id])
+  invoice    Invoice?    @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  payment    Payment?    @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  creditNote CreditNote? @relation(fields: [creditNoteId], references: [id], onDelete: Restrict)
+  createdBy  User        @relation(fields: [createdById], references: [id])
+
+  @@index([companyId, refundedAt])
+  @@index([customerId])
+  @@index([invoiceId])
+  @@index([paymentId])
+  @@index([creditNoteId])
 }
 
 enum IntegrationStatus {
@@ -725,7 +794,8 @@ model Notification {
 model AuditLog {
   id         String   @id @default(uuid())
   companyId  String
-  userId     String
+  // Null when a customer acted through the public portal.
+  userId     String?
   action     String
   entityId   String
   entityType String
@@ -733,7 +803,7 @@ model AuditLog {
   createdAt  DateTime @default(now())
 
   company Company @relation(fields: [companyId], references: [id])
-  user    User    @relation(fields: [userId], references: [id])
+  user    User?   @relation(fields: [userId], references: [id], onDelete: Restrict)
 
   @@index([companyId])
   @@index([entityId])
@@ -1731,14 +1801,15 @@ model JobTemplate {
   requiredSkills     String[]    @default([])
   // Snapshotted defaults
   defaultLineItems   Json? // [{ name, qty, unitPrice, type }]
-  defaultChecklist   Json? // [{ label }]
+  defaultChecklist   Json? // [{ label, required }]
   defaultDescription String?
   active             Boolean     @default(true)
   createdAt          DateTime    @default(now())
   updatedAt          DateTime    @updatedAt
 
-  company Company @relation(fields: [companyId], references: [id])
-  jobs    Job[]
+  company   Company    @relation(fields: [companyId], references: [id])
+  jobs      Job[]
+  estimates Estimate[]
 
   @@unique([companyId, name])
   @@index([companyId])
@@ -1974,6 +2045,7 @@ model CreditNote {
   company  Company  @relation(fields: [companyId], references: [id])
   customer Customer @relation(fields: [customerId], references: [id])
   invoice  Invoice? @relation(fields: [invoiceId], references: [id])
+  refunds  Refund[]
 
   @@unique([companyId, number])
   @@index([companyId])

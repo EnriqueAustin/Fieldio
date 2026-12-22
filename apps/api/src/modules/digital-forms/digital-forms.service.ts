@@ -1,6 +1,9 @@
+import { isDeepStrictEqual } from 'node:util';
+import { assertSignatureSource } from '../../services/stored-file';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
+import { assertOwned } from '../../utils/ownership';
 import { z } from 'zod';
 import {
     answerForRole,
@@ -124,6 +127,8 @@ async function toSignedSubmissionView<T extends SubmissionRow>(s: T, opts: { inc
     return { ...view, data: Object.fromEntries(entries) };
 }
 
+const DUPLICATE_WINDOW_MS = 10 * 60_000;
+
 export const digitalFormsService = {
     createTemplate: async (companyId: string, input: z.infer<typeof createTemplateSchema>) => {
         const parsed = createTemplateSchema.parse(input);
@@ -203,10 +208,13 @@ export const digitalFormsService = {
                 where: { companyId, jobId },
                 select: {
                     id: true,
+                    companyId: true,
                     templateId: true,
                     userId: true,
                     signatureUrl: true,
                     createdAt: true,
+                    data: true,
+                    template: { select: { schema: true } },
                     user: { select: { firstName: true, lastName: true } },
                 },
                 orderBy: { createdAt: 'desc' },
@@ -224,7 +232,41 @@ export const digitalFormsService = {
         const job = await prisma.job.findFirst({ where: { id: jobId, companyId }, select: { templateId: true } });
         const withGate = templates.map((t) => ({ ...t, requiredForJob: isRequiredForJob(t.schema, job?.templateId) }));
 
-        return { templates: withGate, submissions, canIssueCoC };
+        // A submitted form reopens read-only on the phone, so ship the answers and
+        // the schema they were filled against (photos signed; no delivery state).
+        const submissionViews = await Promise.all(
+            submissions.map(async (s) => {
+                const view = await toSignedSubmissionView(s, { includeLink: false });
+                return {
+                    id: s.id,
+                    templateId: s.templateId,
+                    userId: s.userId,
+                    signatureUrl: s.signatureUrl,
+                    createdAt: s.createdAt,
+                    user: s.user,
+                    answers: view.data,
+                    schema: view.templateSnapshot?.schema ?? s.template?.schema ?? null,
+                };
+            })
+        );
+
+        // Tell a tech without the permission who can issue the CoC, so the locked
+        // card can name a person instead of a dead end.
+        let cocIssuers: string[] = [];
+        if (!canIssueCoC && templates.some((t) => Boolean((t.schema as Record<string, unknown> | null)?.requiresCoc))) {
+            const users = await prisma.user.findMany({
+                where: { companyId, status: 'ACTIVE' },
+                select: { firstName: true, lastName: true, permissions: true },
+                take: 200,
+            });
+            cocIssuers = users
+                .filter((u) => Boolean((u.permissions as Record<string, unknown> | null)?.canIssueCoC))
+                .map((u) => [u.firstName, u.lastName].filter(Boolean).join(' '))
+                .filter(Boolean)
+                .slice(0, 5);
+        }
+
+        return { templates: withGate, submissions: submissionViews, canIssueCoC, cocIssuers };
     },
 
     submitForm: async (companyId: string, userId: string, input: z.infer<typeof submitFormSchema>, userRole?: string) => {
@@ -262,6 +304,8 @@ export const digitalFormsService = {
             }
         }
 
+        await assertOwned(companyId, { propertyAssetId: parsed.propertyAssetId });
+
         // Photo answers may only reference photos already on this job.
         const resolvePhotos: PhotoResolver = async (ids) => {
             if (!job) return new Map();
@@ -287,7 +331,8 @@ export const digitalFormsService = {
 
         // readTemplateSchema gives every field a key, so `f.key` is set here.
         const signatureKey = schema.fields.find((f) => f.type === 'signature' && typeof answers[f.key ?? ''] === 'string')?.key;
-        const signatureUrl = parsed.signatureUrl ?? (signatureKey ? (answers[signatureKey] as string) : undefined);
+        const givenSignature = parsed.signatureUrl || (signatureKey ? (answers[signatureKey] as string) : undefined);
+        const signatureUrl = givenSignature ? assertSignatureSource(givenSignature, companyId) : undefined;
 
         // The certificate goes to this customer, so never trust the client's id:
         // a job's form always belongs to the job's customer; otherwise the id
@@ -302,6 +347,27 @@ export const digitalFormsService = {
             });
             if (!customer) throw new AppError('Customer not found', StatusCodes.NOT_FOUND);
             customerId = customer.id;
+        }
+
+        // A second tap or a second phone sending the same answers must not issue another
+        // certificate; a corrected form (different answers) is allowed and kept alongside.
+        if (job) {
+            const recent = await prisma.digitalFormSubmission.findMany({
+                where: {
+                    companyId,
+                    jobId: job.id,
+                    templateId: template.id,
+                    createdAt: { gte: new Date(Date.now() - DUPLICATE_WINDOW_MS) },
+                },
+                select: { data: true },
+            });
+            // Compare answers only, order-insensitively: JSONB reorders keys and auto-send adds meta.
+            if (recent.some((r) => isDeepStrictEqual(readAnswers(r.data), readAnswers(data)))) {
+                throw new AppError(
+                    `"${template.name}" was just submitted for this job with the same answers`,
+                    StatusCodes.CONFLICT
+                );
+            }
         }
 
         const submission = await prisma.digitalFormSubmission.create({

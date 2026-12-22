@@ -1,10 +1,12 @@
 import type { Prisma } from "@prisma/client";
+import { config } from "../../config/env";
 import { prisma } from "@fieldio/database";
 import { logger } from "../../utils/logger";
 import { normalizeCompanySettings } from "../company/company-settings";
 import { whatsappService } from "../../services/notifications/whatsapp.service";
 import { smsService } from "../../services/notifications/sms.service";
 import { emailService } from "../../services/notifications/email.service";
+import { OPT_OUT_FOOTER } from "../../services/notifications/opt-out";
 
 // Hint only: these also match "flood lights", "smoke detector", "not urgent",
 // so they never set priority or change the customer's message.
@@ -218,6 +220,14 @@ export async function acknowledgeBooking(
   try {
     const settings = normalizeCompanySettings(company.settings as any);
     if (!settings.notifications?.enabled) return;
+    // Without the bot check, anyone could use the form to message other people's numbers.
+    if (process.env.NODE_ENV === "production" && !config.TURNSTILE_SECRET_KEY) {
+      logger.warn(
+        { companyId: company.id },
+        "Booking acknowledgement skipped: TURNSTILE_SECRET_KEY is not set",
+      );
+      return;
+    }
     if (
       !(await ackAllowed(company.id, booking.id, booking.phone, booking.email))
     ) {
@@ -258,6 +268,8 @@ export async function acknowledgeBooking(
 
     const phone = toSaE164(booking.phone);
     if (phone) {
+      // First contact with this number: tell them how to stop messages (POPIA).
+      const textWithOptOut = `${text} ${OPT_OUT_FOOTER}`;
       const useWhatsapp =
         settings.integrations?.whatsapp?.enabled &&
         whatsappService.isConfigured();
@@ -265,12 +277,17 @@ export async function acknowledgeBooking(
       if (useWhatsapp) {
         await whatsappService.sendUpdate(phone, {
           companyName: company.name,
-          body: text,
+          body: textWithOptOut,
           companyId: company.id,
           template: "booking_received",
         });
       } else {
-        await smsService.sendText(phone, text, company.id, "booking_received");
+        await smsService.sendText(
+          phone,
+          textWithOptOut,
+          company.id,
+          "booking_received",
+        );
       }
     }
     if (booking.email) {

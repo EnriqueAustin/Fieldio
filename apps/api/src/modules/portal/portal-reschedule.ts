@@ -1,3 +1,4 @@
+import { findClosedDate, type ClosedDate } from '../company/closed-dates';
 import type { CompanySettings } from '../company/company-settings';
 
 export type RescheduleRules = CompanySettings['portal']['selfReschedule'];
@@ -92,6 +93,7 @@ export function computeSlots(opts: {
     timeZone: string;
     busy: Slot[];
     now: Date;
+    closedDates?: ClosedDate[];
 }): Slot[] {
     const { job, rules, timeZone, busy, now } = opts;
     const durationMs = jobDurationMinutes(job) * 60000;
@@ -108,6 +110,7 @@ export function computeSlots(opts: {
         const y = day.getUTCFullYear();
         const m = day.getUTCMonth();
         const d = day.getUTCDate();
+        if (findClosedDate(opts.closedDates, y, m + 1, d)) continue;
         const dayEnd = zonedInstant(y, m, d, rules.dayEndHour, timeZone).getTime();
 
         for (

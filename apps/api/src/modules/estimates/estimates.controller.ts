@@ -18,7 +18,8 @@ export const estimateController = {
         const estimate = await estimateService.createFromField(
             req.user!.companyId,
             req.user!.role,
-            req.body
+            req.body,
+            req.user!.userId
         );
         res.status(StatusCodes.CREATED).json({ status: 'success', data: { estimate } });
     },

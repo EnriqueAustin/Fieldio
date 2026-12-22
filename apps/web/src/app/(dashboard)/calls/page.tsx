@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import api from "../../../lib/api";
 import { Phone, PhoneIncoming, PhoneOutgoing, PhoneMissed } from "lucide-react";
+import { formatDateTime } from "../../../lib/utils";
 
 export default function CallsPage() {
     const { data: calls = [], isLoading } = useQuery({
@@ -45,7 +46,7 @@ export default function CallsPage() {
                                 <td>{c.customer?.name ?? <span className="text-slate-400 italic">unknown</span>}</td>
                                 <td className="uppercase text-xs">{c.status}</td>
                                 <td>{Math.floor(c.durationSec / 60)}:{String(c.durationSec % 60).padStart(2, "0")}</td>
-                                <td className="text-xs">{new Date(c.startedAt).toLocaleString()}</td>
+                                <td className="text-xs">{formatDateTime(c.startedAt)}</td>
                             </tr>
                         ))}
                         {calls.length === 0 && !isLoading && (

@@ -48,9 +48,11 @@ What to fill in, in `.env.prod`:
 | `APP_DOMAIN`, `API_DOMAIN`, `ACME_EMAIL`     | Your two hostnames, and an email address for certificate notices.                                                                                                                                                                                                                                               |
 | `POSTGRES_PASSWORD`                          | A long random value: `openssl rand -hex 24`.                                                                                                                                                                                                                                                                    |
 | `JWT_SECRET`, `JWT_REFRESH_SECRET`           | Two **different** values, each from `openssl rand -hex 32`.                                                                                                                                                                                                                                                     |
+| `DATA_ENCRYPTION_KEY` | `openssl rand -hex 32`. Encrypts PayFast keys and two-step sign-in secrets. Keep a copy: if it is lost, those must be entered again. |
+| `BACKUP_PASSPHRASE` | `openssl rand -hex 32`. Encrypts the nightly backups. Keep a copy off the server, or the backups can't be restored. |
 | `VAPID_*`                                    | Run `npx web-push generate-vapid-keys` once. Phone job alerts need these, and HTTPS.                                                                                                                                                                                                                            |
 | `SENTRY_DSN`                                 | From sentry.io → your project → Client Keys. Leave it empty to switch Sentry off. Only server errors (5xx) are sent, without request bodies or cookies.                                                                                                                                                         |
-| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Cloudflare dashboard → Turnstile → add a widget for `APP_DOMAIN` (free). This puts an "I am human" check on the public booking form, which can send SMS. Leave both empty to switch it off.                                                                                                                     |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Cloudflare dashboard → Turnstile → add a widget for `APP_DOMAIN` (free). This puts an "I am human" check on the public booking form, which can send SMS. Without it, the form still works but customers get no automatic "we've got your request" message.                                                                                                                     |
 | `RESEND_API_KEY`, `EMAIL_FROM`               | Verify your sending domain in Resend first.                                                                                                                                                                                                                                                                     |
 | `TWILIO_*`                                   | Customer texts (booking received, on the way, invoices). Use a South African number that can send SMS, or a registered sender ID.                                                                                                                                                                               |
 | `WHATSAPP_*`                                 | Optional. Fill these in only after the templates in section 8 are approved. Until then leave them empty and everything goes by SMS. |
@@ -103,6 +105,13 @@ Then, with the owner, in the app:
 
   ```bash
   rclone copy /path/to/fieldio/deploy/backups remote:fieldio-backups --max-age 48h
+  ```
+
+- **Encryption:** with `BACKUP_PASSPHRASE` set, files end in `.sql.gz.enc`. Decrypt one before restoring it:
+
+  ```bash
+  openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:BACKUP_PASSPHRASE \
+    -in fieldio-YYYYmmdd-HHMM.sql.gz.enc -out fieldio-YYYYmmdd-HHMM.sql.gz
   ```
 
 - **Test a restore** before you rely on it. This restores into a scratch database:

@@ -285,7 +285,7 @@ describe('notificationService.notifyUser web push', () => {
         expect(body.body).toBe('Thabo Dlamini approved quote #est_1234.');
         expect(JSON.stringify(body)).not.toMatch(/4250|R \d/);
         // The in-app feed keeps the amount for the office.
-        expect(fakePrisma.notification.rows[0].message).toContain('R 4250.00');
+        expect(fakePrisma.notification.rows[0].message).toContain('R 4 250,00');
     });
 
     it('is a no-op when VAPID keys are not configured', async () => {

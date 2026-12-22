@@ -6,12 +6,12 @@ import { z } from 'zod';
 const createPropertySchema = z.object({
     customerId: z.string(),
     addressLine1: z.string(),
-    addressLine2: z.string().optional(),
+    addressLine2: z.string().nullish(),
     city: z.string(),
     state: z.string(),
     zip: z.string(),
-    geoLat: z.number().optional(),
-    geoLng: z.number().optional(),
+    geoLat: z.number().nullish(),
+    geoLng: z.number().nullish(),
 });
 
 const createAssetSchema = z.object({
@@ -63,10 +63,11 @@ export const propertyService = {
         });
     },
 
-    create: async (companyId: string, input: z.infer<typeof createPropertySchema>) => {
+    create: async (companyId: string, input: unknown) => {
+        const parsed = createPropertySchema.parse(input);
         // Verify customer belongs to company
         const customer = await prisma.customer.findFirst({
-            where: { id: input.customerId, companyId }
+            where: { id: parsed.customerId, companyId }
         });
 
         if (!customer) {
@@ -75,8 +76,8 @@ export const propertyService = {
 
         return prisma.property.create({
             data: {
+                ...parsed,
                 companyId,
-                ...input,
             },
         });
     },

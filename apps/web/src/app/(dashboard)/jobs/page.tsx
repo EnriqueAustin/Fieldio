@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import api from "../../../lib/api";
@@ -21,10 +21,12 @@ import {
     X,
 } from "lucide-react";
 import { cn, displayName } from "../../../lib/utils";
-import { downloadCsv, csvDate, csvSlug, type CsvColumn } from "../../../lib/csv";
+import { downloadCsv, csvSlug, type CsvColumn } from "../../../lib/csv";
+import { socket } from "../../../lib/socket";
 import { toast } from "../../../components/ui/use-toast";
 import { JobsBulkBar } from "../../../components/jobs/jobs-bulk-bar";
 import { useAuthStore } from "../../../store/auth";
+import { jobRef } from "../../../lib/doc-numbers";
 
 interface Person {
     id: string;
@@ -35,13 +37,14 @@ interface Person {
 
 interface Job {
     id: string;
+    number?: number | null;
     title: string;
     status: string;
     priority: string;
     scheduledStart: string | null;
     scheduledEnd?: string | null;
     actualEnd?: string | null;
-    customer: { name: string };
+    customer: { name: string; phone?: string | null };
     property?: { addressLine1: string; city: string } | null;
     tech: Person | null;
     van?: { id: string; name: string } | null;
@@ -81,6 +84,20 @@ const WHEN_OPTIONS = [
 type WhenValue = (typeof WHEN_OPTIONS)[number]["value"];
 
 const LIMIT = 25;
+
+const STATUS_LABEL: Record<string, string> = {
+    REQUESTED: "Requested",
+    ASSIGNED: "Scheduled",
+    EN_ROUTE: "En route",
+    ON_SITE: "On site",
+    PAUSED: "Paused",
+    COMPLETED: "Completed",
+    CANCELED: "Cancelled",
+};
+const PRIORITY_LABEL: Record<string, string> = { EMERGENCY: "Emergency", HIGH: "High", MEDIUM: "Medium", LOW: "Low" };
+const jobNumber = (job: Job) => (job.number ? `J-${String(job.number).padStart(5, "0")}` : "");
+const localDate = (iso?: string | null) => (iso ? format(new Date(iso), "yyyy-MM-dd") : "");
+const localTime = (iso?: string | null) => (iso ? format(new Date(iso), "HH:mm") : "");
 
 interface Branch {
     id: string;
@@ -176,6 +193,7 @@ function PriorityTag({ priority }: { priority: string }) {
 export default function JobsPage() {
     const router = useRouter();
     const searchParams = useSearchParams();
+    const queryClient = useQueryClient();
 
     const statusParam = searchParams.get("status") ?? "ALL";
     const tab: TabValue = TABS.some((t) => t.value === statusParam) ? (statusParam as TabValue) : "ALL";
@@ -256,6 +274,21 @@ export default function JobsPage() {
 
     const jobs = data?.items ?? [];
 
+    // A tech's status change or a dispatcher's move elsewhere updates this list and its tab counts.
+    useEffect(() => {
+        const refresh = () => {
+            void queryClient.invalidateQueries({ queryKey: ["jobs"] });
+            void queryClient.invalidateQueries({ queryKey: ["jobs-counts"] });
+        };
+        if (!socket.connected) socket.connect();
+        socket.on("job:updated", refresh);
+        socket.on("job:created", refresh);
+        return () => {
+            socket.off("job:updated", refresh);
+            socket.off("job:created", refresh);
+        };
+    }, [queryClient]);
+
     const role = useAuthStore((s) => s.user?.role);
     const canBulk = role === "ADMIN" || role === "OFFICE" || role === "DISPATCHER";
     const [selected, setSelected] = useState<Map<string, string>>(new Map());
@@ -312,13 +345,16 @@ export default function JobsPage() {
             } while (p <= pages && all.length < EXPORT_CAP);
 
             const cols: CsvColumn<Job>[] = [
-                { header: "Job ID", value: (j) => j.id },
+                { header: "Job #", value: (j) => jobNumber(j) },
                 { header: "Title", value: (j) => j.title },
                 { header: "Customer", value: (j) => j.customer?.name ?? "" },
+                { header: "Phone", value: (j) => j.customer?.phone ?? "" },
                 { header: "Address", value: (j) => [j.property?.addressLine1, j.property?.city].filter(Boolean).join(", ") },
-                { header: "Status", value: (j) => j.status },
-                { header: "Priority", value: (j) => j.priority },
-                { header: "Scheduled", value: (j) => csvDate(j.scheduledStart) },
+                { header: "Status", value: (j) => STATUS_LABEL[j.status] ?? j.status },
+                { header: "Priority", value: (j) => PRIORITY_LABEL[j.priority] ?? j.priority },
+                { header: "Scheduled date", value: (j) => localDate(j.scheduledStart) },
+                { header: "Start", value: (j) => localTime(j.scheduledStart) },
+                { header: "End", value: (j) => localTime(j.scheduledEnd) },
                 { header: "Technician", value: (j) => (j.tech ? displayName(j.tech, j.tech.email) : j.van?.name ?? "") },
             ];
             const parts = ["jobs", tab !== "ALL" ? csvSlug(tab) : "", when, q ? csvSlug(q) : ""].filter(Boolean);
@@ -419,7 +455,7 @@ export default function JobsPage() {
                         type="search"
                         value={queryInput}
                         onChange={(e) => setQueryInput(e.target.value)}
-                        placeholder="Search all jobs by title, customer, address or job #"
+                        placeholder="Search all jobs by title, customer, phone, address or job #"
                         aria-label="Search jobs"
                         className="h-9 w-full rounded-lg border border-border bg-background pl-9 pr-3 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[hsl(var(--ring))]"
                     />
@@ -583,7 +619,7 @@ export default function JobsPage() {
                                                     <PriorityTag priority={job.priority} />
                                                 </div>
                                                 <div className="mt-0.5 font-mono text-xs text-muted-foreground">
-                                                    #{job.id.substring(0, 8)}
+                                                    {jobRef(job)}
                                                 </div>
                                             </td>
                                             <td className="max-w-[260px] px-5 py-3">

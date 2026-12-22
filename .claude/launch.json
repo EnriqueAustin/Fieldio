@@ -24,7 +24,9 @@
       "port": 3010,
       "autoPort": false,
       "cwd": "apps/web",
-      "env": { "NEXT_DIST_DIR": ".next-prod" }
+      "env": {
+        "NEXT_DIST_DIR": ".next-prod"
+      }
     },
     {
       "name": "api-prod-check",
@@ -33,7 +35,81 @@
       "port": 3011,
       "autoPort": false,
       "cwd": "apps/api",
-      "env": { "PORT": "3011", "WEB_URL": "http://localhost:3010" }
+      "env": {
+        "PORT": "3011",
+        "WEB_URL": "http://localhost:3010"
+      }
+    },
+    {
+      "name": "landing",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["astro", "dev", "--port", "4321"],
+      "port": 4321,
+      "autoPort": false,
+      "cwd": "docs/development/landing"
+    },
+    {
+      "name": "landing-demo",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "../fieldio-landing/node_modules/astro/bin/astro.mjs",
+        "preview",
+        "--root",
+        "../fieldio-landing",
+        "--port",
+        "4322",
+        "--host"
+      ],
+      "port": 4322,
+      "autoPort": false
+    },
+    {
+      "name": "qa-s3",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "apps/api/scripts/fake-s3.mjs",
+        ".qa/s3data",
+        "9100"
+      ],
+      "port": 9100,
+      "autoPort": false
+    },
+    {
+      "name": "qa-api",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["tsx", "src/server.ts"],
+      "port": 3021,
+      "autoPort": false,
+      "cwd": "apps/api",
+      "env": {
+        "PORT": "3021",
+        "DATABASE_URL": "postgresql://postgres:postgres@localhost:5434/fieldio_qa?schema=public",
+        "API_URL": "http://localhost:3021",
+        "WEB_URL": "http://localhost:3020",
+        "S3_ENDPOINT": "http://localhost:9100",
+        "S3_BUCKET": "fieldio-qa",
+        "S3_ACCESS_KEY_ID": "qa-local",
+        "S3_SECRET_ACCESS_KEY": "qa-local-not-a-secret",
+        "STRIPE_SECRET_KEY": "",
+        "RESEND_API_KEY": "",
+        "TWILIO_ACCOUNT_SID": "",
+        "TWILIO_AUTH_TOKEN": "",
+        "WHATSAPP_API_TOKEN": "",
+        "VAPID_PUBLIC_KEY": "",
+        "VAPID_PRIVATE_KEY": "",
+        "SENTRY_DSN": ""
+      }
+    },
+    {
+      "name": "qa-web",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["next", "start", "-p", "3020"],
+      "port": 3020,
+      "autoPort": false,
+      "cwd": "apps/web",
+      "env": {
+        "NEXT_DIST_DIR": ".next-qa"
+      }
     }
   ]
 }

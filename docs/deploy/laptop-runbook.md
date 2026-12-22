@@ -245,7 +245,7 @@ fieldio exec api node dist/create-company.js --company "Test Plumbing" --email y
 
 ## 10. Nightly encrypted off-site backups
 
-The repo already has a `backup` container. It writes `deploy/backups/fieldio-YYYYmmdd-HHMM.sql.gz` at 02:00 SAST, and once more every time it starts, and keeps 14 days on the laptop. Job signatures are stored in the database, so they’re in these dumps. Photos and files are in R2. These steps copy both off the laptop, encrypted.
+The repo already has a `backup` container. It writes `deploy/backups/fieldio-YYYYmmdd-HHMM.sql.gz` (ending in `.sql.gz.enc` when `BACKUP_PASSPHRASE` is set in `.env.prod`) at 02:00 SAST, and once more every time it starts, and keeps 14 days on the laptop. Job signatures are stored in the database, so they’re in these dumps. Photos and files are in R2. These steps copy both off the laptop, encrypted.
 
 - [ ] Backblaze B2: make a free account (the first 10 GB are free), a private bucket named `fieldio-offsite`, and an application key limited to that bucket with Read and Write access.
 - [ ] B2 lifecycle rules on the bucket, so old dumps clear themselves: prefix `db/daily/` hidden after 35 days, prefix `db/monthly/` hidden after 400 days, both deleted 1 day after hiding. No rule for `files/`, so photos stay.
@@ -255,6 +255,7 @@ The repo already has a `backup` container. It writes `deploy/backups/fieldio-YYY
    - `r2`: type s3, provider Cloudflare, the fieldio-backup-read keys, and the R2 endpoint.
    - `b2`: type b2, with the B2 key ID and key.
    - `offsite`: type crypt, remote `b2:fieldio-offsite`, filename encryption standard, directory name encryption false (so the lifecycle prefixes still match), and let rclone generate both passwords.
+- [ ] If you set `BACKUP_PASSPHRASE`, put it in your password manager too: encrypted dumps can't be restored without it.
 - [ ] Put both crypt passwords in your password manager now. Without them nobody, you included, can read the backups.
 - [ ] Check both ends: `sudo rclone ls r2:fieldio-files | head` lists files once you’ve uploaded a photo, and `sudo rclone lsd b2:fieldio-offsite` answers without an error.
 - [ ] Save this as `/opt/fieldio/bin/offsite-backup.sh`, paste in your backup check’s ping URL, and run `sudo chmod 700` on it:
@@ -271,11 +272,14 @@ trap 'die "command failed on line $LINENO"' ERR
 hc /start
 
 # 1. The newest dump must exist, be under 26 hours old, unbroken and not tiny.
-latest=$(ls -1t "$DEPLOY"/backups/fieldio-*.sql.gz 2>/dev/null | head -n1 || true)
+latest=$(ls -1t "$DEPLOY"/backups/fieldio-*.sql.gz* 2>/dev/null | head -n1 || true)
 [ -n "$latest" ] || die "no dump in $DEPLOY/backups"
 age=$(( $(date +%s) - $(stat -c %Y "$latest") ))
 [ "$age" -lt 93600 ] || die "newest dump is stale: $latest"
-gzip -t "$latest" || die "dump is corrupt: $latest"
+case "$latest" in
+  *.enc) [ "$(head -c 8 "$latest")" = "Salted__" ] || die "encrypted dump is corrupt: $latest" ;;
+  *) gzip -t "$latest" || die "dump is corrupt: $latest" ;;
+esac
 [ "$(stat -c %s "$latest")" -gt 10000 ] || die "dump is suspiciously small: $latest"
 
 # 2. Database: every night, plus a monthly copy on the 1st.
@@ -374,7 +378,11 @@ Do this before the first paying firm, then on the first Monday of each month. A 
 ```bash
 mkdir -p ~/restore-test && cd ~/restore-test
 sudo rclone copy offsite:db/daily/ . --max-age 26h
-f=$(ls -1t fieldio-*.sql.gz | head -n1)
+f=$(ls -1t fieldio-*.sql.gz* | head -n1)
+# Encrypted dumps: asks for BACKUP_PASSPHRASE.
+case "$f" in *.enc)
+  openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$f" -out "${f%.enc}" && f="${f%.enc}" ;;
+esac
 docker run -d --name restore-pg -e POSTGRES_PASSWORD=test postgres:16-alpine
 sleep 10
 gunzip -c "$f" | docker exec -i restore-pg psql -U postgres -q
@@ -388,7 +396,7 @@ docker exec restore-pg psql -U postgres -c 'select count(*) from "Company"' -c '
 - [ ] Write down the date and the three counts.
 - [ ] Once, before the first paying firm, rehearse a full rebuild on another PC: install Docker, clone the repo, copy `.env.prod` from B2, start Postgres alone with `fieldio up -d postgres`, restore the dump as below, then start the rest. This is the plan if the laptop dies.
 
-Restoring production for real, only if the live database is lost or damaged. It replaces everything since that dump.
+Restoring production for real, only if the live database is lost or damaged. It replaces everything since that dump. If the dump ends in `.enc`, decrypt it first with the `openssl` command from the restore test above.
 
 ```bash
 fieldio stop api web

@@ -1,11 +1,13 @@
 import { prisma } from '@fieldio/database';
+import { assertSignatureSource, isImageDataUrl } from '../../services/stored-file';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 import { socketService } from '../../services/socket.service';
 import { notificationService } from '../../services/notifications/notification.service';
 import { PUBLIC_USER_SELECT } from '../../utils/publicSelects';
-import { closeOpenEntries } from '../time-tracking/timeTracking.service';
+import { closeOpenEntries, timeSplitByJob } from '../time-tracking/timeTracking.service';
+import { clockCrewMates, notifyCrewMates } from './crew-clock';
 import { formatInTimeZone, getCompanyTimezone, startOfDayInTimeZone } from '../../utils/timezone';
 import { getMissingRequiredForm } from '../digital-forms/digital-forms.service';
 import { config } from '../../config/env';
@@ -17,8 +19,13 @@ import { previousAssignees } from '../../utils/reassignment';
 // scheduling.service imports jobsService too; the cycle is safe because neither
 // side touches the other at module load, only inside function calls.
 import { assertNoScheduleConflict } from '../scheduling/scheduling.service';
+import { sendCoalesced } from '../scheduling/notify-coalesce';
 import { signPhotoList, signStoredUrl } from '../../services/photo-urls';
 import { LINE_ITEM_NEEDS_PRICING, LINE_ITEM_PRICED, unpricedLineItemIds } from './line-pricing';
+import { addTemplateChecklistToJob, checklistFromTemplate, findJobTemplateForCompany } from '../job-templates/job-templates.service';
+import { jobRef } from '../../utils/doc-numbers';
+import { computeJobCosting } from '../analytics/job-costing';
+import { findCustomerIdsByPhone } from '../customers/phone-search';
 
 const createJobSchema = z.object({
     projectId: z.string().uuid().optional().nullable(),
@@ -38,11 +45,16 @@ const createJobSchema = z.object({
         unitPrice: z.number().min(0),
         type: z.enum(['SERVICE', 'MATERIAL', 'LABOR']).default('SERVICE'),
     })).optional(),
-    checklist: z.array(z.string().min(1)).optional(),
+    checklist: z.array(z.union([
+        z.string().min(1),
+        z.object({ label: z.string().trim().min(1).max(200), required: z.boolean().default(false) }),
+    ])).optional(),
+    templateId: z.string().uuid().optional().nullable(),
 });
 
 const updateJobSchema = z.object({
     projectId: z.string().uuid().optional().nullable(),
+    templateId: z.string().uuid().nullable().optional(),
     title: z.string().min(1).optional(),
     description: z.string().optional(),
     priority: z.enum(['LOW', 'MEDIUM', 'HIGH', 'EMERGENCY']).optional(),
@@ -61,7 +73,7 @@ const addNoteSchema = z.object({
 
 const addSignatureSchema = z.object({
     signerName: z.string().min(1),
-    signatureDataUrl: z.string().optional(),
+    signatureDataUrl: z.string().refine(isImageDataUrl, 'Signature must be a drawn image').optional(),
     signatureUrl: z.string().optional(),
 });
 
@@ -83,8 +95,35 @@ const updateLineItemSchema = z.object({
 });
 
 const addChecklistSchema = z.object({
-    label: z.string().min(1),
+    label: z.string().trim().min(1).max(200),
+    required: z.boolean().optional(),
 });
+
+const updateChecklistItemSchema = z.object({
+    label: z.string().trim().min(1).max(200).optional(),
+    required: z.boolean().optional(),
+});
+
+/** Per person and job, so a burst of edits reaches the phone once instead of every time. */
+function pushCoalesced(companyId: string, userId: string, jobId: string, run: () => Promise<unknown>) {
+    return sendCoalesced(`${companyId}:${userId}:${jobId}`, run, (err) =>
+        logger.warn({ jobId, err: err instanceof Error ? err.message : String(err) }, 'Job push failed'));
+}
+
+// Cost prices and margin are for the owner and the back office, not dispatch or call-taking.
+const COST_HIDDEN_ROLES = ['DISPATCHER', 'CSR'];
+
+const TECH_QUANTITY_TYPES: string[] = ['LABOR', 'MATERIAL'];
+
+// Invoices issued before items stopped carrying cost still have unitCost in their JSON snapshot.
+const withoutUnitCost = (items: unknown): unknown =>
+    Array.isArray(items)
+        ? items.map((item) => {
+              if (!item || typeof item !== 'object') return item;
+              const { unitCost: _unitCost, ...rest } = item as Record<string, unknown>;
+              return rest;
+          })
+        : items;
 
 const quickCreateSchema = z.object({
     projectId: z.string().uuid().optional().nullable(),
@@ -238,10 +277,10 @@ async function notifyJobBooked(
     if (job.techId) {
         const tech = await prisma.user.findUnique({ where: { id: job.techId } });
         if (tech) {
-            await notificationService.notifyUser(
+            await pushCoalesced(companyId, tech.id, job.id, () => notificationService.notifyUser(
                 tech.id, companyId, 'JOB_ASSIGNED',
                 'New job assigned', `You have been assigned to: ${job.title}`, jobPushLink(job.id)
-            );
+            ));
             const techName = [tech.firstName, tech.lastName].filter(Boolean).join(' ') || tech.email;
             // `event` routes this through the "Booking confirmation" toggle.
             await notificationService.notifyCustomer(job.customerId, companyId, 'APPOINTMENT_REMINDER', {
@@ -260,10 +299,10 @@ async function notifyJobBooked(
         });
         for (const member of vanMembers) {
             if (member.userId !== job.techId) {
-                await notificationService.notifyUser(
+                await pushCoalesced(companyId, member.userId, job.id, () => notificationService.notifyUser(
                     member.userId, companyId, 'JOB_ASSIGNED',
                     'New van job', `Your van has been assigned to: ${job.title}`, jobPushLink(job.id)
-                );
+                ));
             }
         }
     }
@@ -294,18 +333,18 @@ async function notifyVanChange(
 
     for (const userId of new Set(oldCrew)) {
         if (stillOn.has(userId)) continue;
-        await notificationService.notifyUser(
+        await pushCoalesced(companyId, userId, job.id, () => notificationService.notifyUser(
             userId, companyId, 'ALERT',
             'Job reassigned', `${job.title} is no longer on your schedule`, jobRemovedPushLink(job.id)
-        );
+        ));
     }
     for (const userId of new Set(newCrew)) {
         // The new lead tech already got "New job assigned" from the caller.
         if (alreadyOn.has(userId) || userId === after.techId) continue;
-        await notificationService.notifyUser(
+        await pushCoalesced(companyId, userId, job.id, () => notificationService.notifyUser(
             userId, companyId, 'JOB_ASSIGNED',
             'New van job', `Your van has been assigned to: ${job.title}`, jobPushLink(job.id)
-        );
+        ));
     }
 }
 
@@ -436,7 +475,7 @@ async function getJobNotes(companyId: string, jobIds: string[]) {
         createdAt: note.createdAt,
         author: {
             ...note.user,
-            name: [note.user.firstName, note.user.lastName].filter(Boolean).join(' ') || note.user.email,
+            name: [note.user?.firstName, note.user?.lastName].filter(Boolean).join(' ') || (note.user?.email ?? ''),
         },
         };
     });
@@ -502,55 +541,7 @@ export async function withUnitCosts<T extends { name: string; priceBookItemId?: 
     });
 }
 
-/**
- * Office job costing. Revenue is what the job is billed at; costs are material
- * cost snapshots, labour (clocked time x each person's hourly cost) and receipt
- * expenses. Missing cost data is counted, never guessed, so the office can see
- * when the margin is incomplete.
- */
-export function computeJobCosting(input: {
-    lineItems: Array<{ type: string; quantity: number; total: unknown; unitCost?: unknown }>;
-    expenses: Array<{ amount: unknown }>;
-    timeEntries: Array<{ seconds: number; hourlyCost: unknown }>;
-}) {
-    const n = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
-    const sumBy = (type: string) =>
-        input.lineItems.filter((li) => li.type === type).reduce((acc, li) => acc + n(li.total), 0);
-    const totalRevenue = input.lineItems.reduce((acc, li) => acc + n(li.total), 0);
-    const materials = input.lineItems.filter((li) => li.type === 'MATERIAL');
-    const materialsCost = materials.reduce(
-        (acc, li) => acc + (li.unitCost == null ? 0 : n(li.unitCost) * li.quantity),
-        0,
-    );
-    const materialsMissingCost = materials.filter((li) => li.unitCost == null).length;
-    const labourSeconds = input.timeEntries.reduce((acc, t) => acc + Math.max(0, t.seconds), 0);
-    const labourCost = input.timeEntries.reduce(
-        (acc, t) => acc + (t.hourlyCost == null ? 0 : (Math.max(0, t.seconds) / 3600) * n(t.hourlyCost)),
-        0,
-    );
-    const labourMissingRate = input.timeEntries.some((t) => t.hourlyCost == null && t.seconds > 0);
-    const totalExpenses = input.expenses.reduce((acc, e) => acc + n(e.amount), 0);
-    const totalCost = materialsCost + labourCost + totalExpenses;
-    const margin = totalRevenue - totalCost;
-    const r2 = (v: number) => Math.round(v * 100) / 100;
-    return {
-        totalRevenue: r2(totalRevenue),
-        materialsRevenue: r2(sumBy('MATERIAL')),
-        laborRevenue: r2(sumBy('LABOR')),
-        serviceRevenue: r2(sumBy('SERVICE')),
-        materialsCost: r2(materialsCost),
-        labourHours: r2(labourSeconds / 3600),
-        labourCost: r2(labourCost),
-        totalExpenses: r2(totalExpenses),
-        totalCost: r2(totalCost),
-        margin: r2(margin),
-        marginPct: totalRevenue > 0 ? Math.round((margin / totalRevenue) * 1000) / 10 : null,
-        // The margin is only trustworthy when nothing is unknown.
-        materialsMissingCost,
-        labourMissingRate,
-        complete: materialsMissingCost === 0 && !labourMissingRate,
-    };
-}
+export { computeJobCosting };
 
 export interface JobListFilters {
     // Scheduled window, e.g. today or this week.
@@ -560,6 +551,8 @@ export interface JobListFilters {
     uninvoiced?: boolean;
     // Free text: title, customer, site address, or the short job id.
     q?: string;
+    // Customers whose phone matches `q`; resolved by getAll/getListCounts.
+    phoneCustomerIds?: string[];
     // A user id, or "unassigned" for jobs with neither a tech nor a van.
     techId?: string;
     sort?: 'recent' | 'scheduled';
@@ -614,11 +607,19 @@ export function buildJobListWhere(
                 { customer: { name: contains } },
                 { property: { addressLine1: contains } },
                 { property: { city: contains } },
+                ...(f.phoneCustomerIds?.length ? [{ customerId: { in: f.phoneCustomerIds } }] : []),
                 ...(/^[0-9a-f-]{4,36}$/i.test(q) ? [{ id: { startsWith: q.toLowerCase() } }] : []),
             ],
         });
     }
     return { AND: and };
+}
+
+/** Phone numbers are stored as free text, so a number typed in any format is matched by its digits. */
+async function withPhoneMatches(companyId: string, opts: JobListFilters): Promise<JobListFilters> {
+    const q = opts.q?.trim();
+    if (!q || opts.phoneCustomerIds) return opts;
+    return { ...opts, phoneCustomerIds: await findCustomerIdsByPhone(companyId, q) };
 }
 
 export const jobsService = {
@@ -643,11 +644,13 @@ export const jobsService = {
         }
 
         await assertJobLinksInCompany(companyId, { vanId: parsed.vanId, projectId: parsed.projectId });
+        const jobType = parsed.templateId ? await findJobTemplateForCompany(prisma, companyId, parsed.templateId) : null;
 
         const scheduledStart = parsed.scheduledStart ? new Date(parsed.scheduledStart) : null;
         const scheduledEnd = resolveScheduledEnd(
             scheduledStart,
             parsed.scheduledEnd ? new Date(parsed.scheduledEnd) : null,
+            jobType?.defaultDurationMin,
         );
 
         // Same double-booking guard as the dispatch board (tech, van and crew).
@@ -667,6 +670,8 @@ export const jobsService = {
                     propertyId: parsed.propertyId,
                     techId: parsed.techId,
                     vanId: parsed.vanId ?? null,
+                    templateId: jobType?.id ?? null,
+                    requiredSkills: jobType?.requiredSkills ?? undefined,
                     title: parsed.title,
                     description: parsed.description,
                     priority: parsed.priority ?? 'MEDIUM',
@@ -696,12 +701,15 @@ export const jobsService = {
 
             if (parsed.checklist?.length) {
                 await tx.jobChecklist.createMany({
-                    data: parsed.checklist.map((label) => ({
+                    data: parsed.checklist.map((entry, position) => ({
                         jobId: created.id,
-                        label,
+                        label: typeof entry === 'string' ? entry : entry.label,
+                        required: typeof entry === 'string' ? false : entry.required,
+                        position,
                     })),
                 });
             }
+            if (jobType) await addTemplateChecklistToJob(tx, created.id, jobType);
 
             await tx.auditLog.create({
                 data: {
@@ -750,6 +758,9 @@ export const jobsService = {
             vanId: parsed.vanId !== job.vanId ? parsed.vanId : undefined,
             projectId: parsed.projectId !== job.projectId ? parsed.projectId : undefined,
         });
+        const newJobType = parsed.templateId && parsed.templateId !== job.templateId
+            ? await findJobTemplateForCompany(prisma, companyId, parsed.templateId)
+            : null;
 
         // When the schedule is touched, the stored result must not be a start with no end.
         let scheduledStart: Date | null | undefined;
@@ -784,6 +795,11 @@ export const jobsService = {
             include: { customer: true, property: true, tech: { select: PUBLIC_USER_SELECT }, van: true },
         });
 
+        // A job given a type (e.g. one made from a quote) picks up that type's checklist.
+        if (newJobType && updated.status !== 'COMPLETED' && updated.status !== 'CANCELED') {
+            await addTemplateChecklistToJob(prisma, id, newJobType);
+        }
+
         await prisma.auditLog.create({
             data: {
                 companyId, userId,
@@ -795,10 +811,11 @@ export const jobsService = {
         });
 
         if (wasUnassigned && parsed.techId) {
-            await notificationService.notifyUser(
-                parsed.techId, companyId, 'JOB_ASSIGNED',
+            const newTechId = parsed.techId;
+            await pushCoalesced(companyId, newTechId, id, () => notificationService.notifyUser(
+                newTechId, companyId, 'JOB_ASSIGNED',
                 'New job assigned', `You have been assigned to: ${updated.title}`, jobPushLink(id)
-            );
+            ));
             const tech = await prisma.user.findUnique({ where: { id: parsed.techId } });
             if (tech) {
                 const techName = [tech.firstName, tech.lastName].filter(Boolean).join(' ') || tech.email;
@@ -811,19 +828,22 @@ export const jobsService = {
             }
         } else if (parsed.techId && job.techId && parsed.techId !== job.techId) {
             // Tech-to-tech reassign: in-app only, same wording as the schedule board.
-            await notificationService.notifyUser(
-                parsed.techId, companyId, 'JOB_ASSIGNED',
+            const newTechId = parsed.techId;
+            const oldTechId = job.techId;
+            await pushCoalesced(companyId, newTechId, id, () => notificationService.notifyUser(
+                newTechId, companyId, 'JOB_ASSIGNED',
                 'New job assigned', `You have been assigned to: ${updated.title}`, jobPushLink(id)
-            );
-            await notificationService.notifyUser(
-                job.techId, companyId, 'ALERT',
+            ));
+            await pushCoalesced(companyId, oldTechId, id, () => notificationService.notifyUser(
+                oldTechId, companyId, 'ALERT',
                 'Job reassigned', `${updated.title} is no longer on your schedule`, jobRemovedPushLink(id)
-            );
+            ));
         } else if (parsed.techId === null && job.techId) {
-            await notificationService.notifyUser(
-                job.techId, companyId, 'ALERT',
+            const oldTechId = job.techId;
+            await pushCoalesced(companyId, oldTechId, id, () => notificationService.notifyUser(
+                oldTechId, companyId, 'ALERT',
                 'Job reassigned', `${updated.title} is no longer on your schedule`, jobRemovedPushLink(id)
-            );
+            ));
         }
 
         if (parsed.vanId !== undefined && parsed.vanId !== job.vanId) {
@@ -1001,6 +1021,70 @@ export const jobsService = {
         return { ...item, needsPricing };
     },
 
+    /** Technician correction of a quantity (e.g. 3 h worked, not the 4 h quoted). Price is never touched or returned. */
+    setLineItemQuantity: async (jobId: string, itemId: string, companyId: string, userId: string, quantity: number) => {
+        const parsedQuantity = z.number().positive().max(100000).parse(quantity);
+        const job = await prisma.job.findFirst({ where: { id: jobId, companyId, deletedAt: null } });
+        if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
+        await assertTechAssigned(job, companyId, userId, 'You can only modify items on jobs assigned to you or your van');
+
+        const existing = await prisma.jobLineItem.findFirst({ where: { id: itemId, jobId } });
+        if (!existing) throw new AppError('Line item not found', StatusCodes.NOT_FOUND);
+        // Hours worked and material used are field facts; a SERVICE line is a quoted price the office owns.
+        if (!TECH_QUANTITY_TYPES.includes(existing.type)) {
+            throw new AppError('Only labour and material quantities can be changed on site', StatusCodes.FORBIDDEN);
+        }
+        await assertLineItemsEditable(jobId, companyId);
+
+        // Van stock moves with the change, the same whole-unit way addLineItem deducts it.
+        const stockDelta = Math.floor(parsedQuantity) - Math.floor(existing.quantity);
+        let stock: Awaited<ReturnType<typeof findStockForLine>> = null;
+        if (existing.type === 'MATERIAL' && stockDelta !== 0) {
+            const pb = existing.priceBookItemId
+                ? await prisma.priceBookItem.findFirst({ where: { id: existing.priceBookItemId, companyId }, select: { sku: true } })
+                : null;
+            stock = await findStockForLine(companyId, job, { name: existing.name, sku: pb?.sku ?? null });
+        }
+
+        const item = await prisma.$transaction(async (tx) => {
+            const updated = await tx.jobLineItem.update({
+                where: { id: itemId },
+                data: { quantity: parsedQuantity, total: parsedQuantity * Number(existing.unitPrice) },
+            });
+            if (stock) {
+                const take = stockDelta > 0 ? Math.min(stockDelta, Math.max(0, stock.quantity)) : stockDelta;
+                if (take !== 0) {
+                    await tx.inventoryItem.update({ where: { id: stock.id }, data: { quantity: { decrement: take } } });
+                }
+            }
+            const description = `${existing.name}: quantity ${existing.quantity} → ${parsedQuantity}`;
+            await tx.auditLog.create({
+                data: {
+                    companyId,
+                    userId,
+                    action: 'JOB_LINE_QUANTITY_CHANGED',
+                    entityId: jobId,
+                    entityType: 'JOB',
+                    metadata: { lineItemId: itemId, oldQuantity: existing.quantity, newQuantity: parsedQuantity, description },
+                },
+            });
+            await tx.jobTimelineEvent.create({
+                data: {
+                    companyId,
+                    jobId,
+                    type: 'LINE_QUANTITY_CHANGED',
+                    message: description,
+                    metadata: { lineItemId: itemId, oldQuantity: existing.quantity, newQuantity: parsedQuantity },
+                    actorId: userId,
+                },
+            });
+            return updated;
+        });
+        const { unitPrice: _unitPrice, total: _total, unitCost: _unitCost, ...priceFree } = item;
+        socketService.emitToCompany(companyId, 'job:lineitem:updated', { jobId, item: { ...item } });
+        return priceFree;
+    },
+
     removeLineItem: async (jobId: string, itemId: string, companyId: string, userId?: string, userRole?: string) => {
         const job = await prisma.job.findFirst({ where: { id: jobId, companyId, deletedAt: null } });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
@@ -1048,11 +1132,34 @@ export const jobsService = {
             }
         }
 
+        const last = await prisma.jobChecklist.findFirst({
+            where: { jobId },
+            orderBy: { position: 'desc' },
+            select: { position: true },
+        });
         const item = await prisma.jobChecklist.create({
-            data: { jobId, label: parsed.label },
+            data: {
+                jobId,
+                label: parsed.label,
+                // Only the office decides what blocks completion.
+                required: userRole !== 'TECHNICIAN' && parsed.required === true,
+                position: (last?.position ?? -1) + 1,
+            },
         });
 
         socketService.emitToCompany(companyId, 'job:checklist:added', { jobId, item });
+        return item;
+    },
+
+    updateChecklistItem: async (jobId: string, checkId: string, companyId: string, input: unknown) => {
+        const parsed = updateChecklistItemSchema.parse(input);
+        const job = await prisma.job.findFirst({ where: { id: jobId, companyId, deletedAt: null }, select: { id: true } });
+        if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
+        const existing = await prisma.jobChecklist.findFirst({ where: { id: checkId, jobId } });
+        if (!existing) throw new AppError('Checklist item not found', StatusCodes.NOT_FOUND);
+
+        const item = await prisma.jobChecklist.update({ where: { id: checkId }, data: parsed });
+        socketService.emitToCompany(companyId, 'job:checklist_updated', { jobId, checklistId: checkId, isCompleted: item.isCompleted });
         return item;
     },
 
@@ -1077,7 +1184,8 @@ export const jobsService = {
                 tech: { select: { id: true, email: true, firstName: true, lastName: true, avatarUrl: true } },
                 van: { include: { members: { include: { user: { select: { id: true, email: true, firstName: true, lastName: true } } } } } },
                 lineItems: true,
-                checklist: { orderBy: { id: 'asc' } },
+                checklist: { orderBy: [{ position: 'asc' }, { id: 'asc' }] },
+                template: { select: { id: true, name: true } },
                 estimate: true,
                 invoice: true,
                 photos: { orderBy: { createdAt: 'desc' } },
@@ -1116,8 +1224,9 @@ export const jobsService = {
 
         // Costing is office-only; techs never get it (stripped below), so skip the
         // extra time-entry read for them.
+        const hideCosts = !!userRole && COST_HIDDEN_ROLES.includes(userRole);
         let costSummary: ReturnType<typeof computeJobCosting> | null = null;
-        if (userRole !== 'TECHNICIAN') {
+        if (userRole !== 'TECHNICIAN' && !hideCosts) {
             const entries = await prisma.timeEntry.findMany({
                 where: { companyId, jobId: job.id },
                 select: { startTime: true, endTime: true, duration: true, user: { select: { hourlyCost: true } } },
@@ -1167,6 +1276,26 @@ export const jobsService = {
         }
 
         const unpriced = await unpricedLineItemIds(companyId, job.id);
+        if (hideCosts) {
+            const { invoice, expenses, ...rest } = job;
+            return {
+                ...rest,
+                lineItems: job.lineItems.map(({ unitCost: _cost, ...li }) => ({ ...li, needsPricing: unpriced.has(li.id) })),
+                invoice: invoice && { ...invoice, items: withoutUnitCost(invoice.items) },
+                // Expense amounts are company costs; dispatch only needs to know receipts exist.
+                expenses: [],
+                expenseCount: expenses.length,
+                // Supplier orders carry buy prices.
+                purchaseOrders: job.purchaseOrders.map(({ subtotal: _s, tax: _t, total: _tt, ...po }) => ({
+                    ...po,
+                    items: Array.isArray(po.items)
+                        ? (po.items as any[]).map((i) => ({ name: i?.name, qty: i?.qty }))
+                        : [],
+                })),
+                notes,
+                costSummary: null,
+            };
+        }
         return {
             ...job,
             lineItems: job.lineItems.map((li) => ({ ...li, needsPricing: unpriced.has(li.id) })),
@@ -1198,13 +1327,19 @@ export const jobsService = {
         const listInclude = {
             customer: { select: { id: true, name: true, phone: true, email: true } },
             property: true,
-            checklist: { orderBy: { id: 'asc' as const } },
+            checklist: { orderBy: [{ position: 'asc' as const }, { id: 'asc' as const }] },
             photos: { orderBy: { createdAt: 'desc' as const } },
             signatures: { orderBy: { signedAt: 'desc' as const } },
             lineItems: true,
             van: { select: { id: true, name: true } },
-            // Timestamp only — techs must never see invoice amounts/totals.
-            invoice: { select: { createdAt: true } },
+            // Timestamp and status only — techs must never see invoice amounts/totals.
+            invoice: { select: { createdAt: true, status: true } },
+            // Only what this tech logged themselves, so they can see it saved.
+            expenses: {
+                where: { userId },
+                orderBy: { date: 'desc' as const },
+                select: { id: true, description: true, amount: true, category: true, date: true, receiptUrl: true },
+            },
         };
 
         const [openJobs, completedTodayJobs] = await Promise.all([
@@ -1250,6 +1385,8 @@ export const jobsService = {
             notesByJobId.set(note.jobId, existing);
         }
 
+        const timeSplits = await timeSplitByJob(companyId, userId, jobs.map((j) => j.id));
+
         // Techs record what they used (item + quantity) but must not see what the
         // company charges — strip pricing from line items before returning them.
         // The raw `invoice` relation is dropped in favour of a bare timestamp so no
@@ -1258,7 +1395,7 @@ export const jobsService = {
         // job-detail GET still returns them for the signoff view.
         return jobs.map((job) => {
             // summaryPdfUrl points at the priced PDF, so it never goes to a tech.
-            const { invoice, summaryPdfUrl: _pdf, signatures, ...rest } = job as typeof job & {
+            const { invoice, summaryPdfUrl: _pdf, signatures, expenses, ...rest } = job as typeof job & {
                 summaryPdfUrl?: string | null;
                 signatures?: Array<{ id: string; signerName: string; signedAt: Date }>;
             };
@@ -1271,6 +1408,10 @@ export const jobsService = {
                     signedAt: s.signedAt,
                 })),
                 invoicedAt: invoice?.createdAt ?? null,
+                timeSplit: timeSplits.get(job.id) ?? null,
+                invoicePaid: invoice?.status === 'PAID',
+                lineItemsLocked: !!invoice && invoice.status !== 'DRAFT' && invoice.status !== 'VOID',
+                myExpenses: (expenses ?? []).map(({ receiptUrl, ...e }) => ({ ...e, hasReceipt: !!receiptUrl })),
                 // Only completed-today jobs reach this list in COMPLETED status.
                 completedToday: job.status === 'COMPLETED',
                 notes: notesByJobId.get(job.id) ?? [],
@@ -1287,7 +1428,7 @@ export const jobsService = {
         opts: JobListFilters = {},
     ) => {
         const skip = (page - 1) * limit;
-        const where = buildJobListWhere(companyId, { ...opts, status, branchId });
+        const where = buildJobListWhere(companyId, { ...(await withPhoneMatches(companyId, opts)), status, branchId });
         const windowed = Boolean(opts.from || opts.to);
         const orderBy: any =
             status === 'TO_INVOICE'
@@ -1303,7 +1444,7 @@ export const jobsService = {
                 take: limit,
                 orderBy,
                 include: {
-                    customer: { select: { name: true } },
+                    customer: { select: { name: true, phone: true } },
                     property: { select: { addressLine1: true, city: true } },
                     tech: { select: { id: true, email: true, firstName: true, lastName: true } },
                     van: { select: { id: true, name: true } },
@@ -1318,6 +1459,7 @@ export const jobsService = {
     /** Badge counts for the jobs list tabs under the same search/tech/date/branch
      *  filters as the list (status itself is what's being counted). */
     getListCounts: async (companyId: string, branchId: string | undefined, opts: JobListFilters = {}) => {
+        opts = await withPhoneMatches(companyId, opts);
         const base = buildJobListWhere(companyId, { ...opts, branchId });
         const [byStatus, unscheduled, toInvoice] = await Promise.all([
             prisma.job.groupBy({ by: ['status'], where: base, _count: { _all: true } }),
@@ -1380,10 +1522,10 @@ export const jobsService = {
         }
 
         if (status === 'COMPLETED' && job.checklist.length > 0) {
-            const incomplete = job.checklist.filter(c => !c.isCompleted);
+            const incomplete = job.checklist.filter(c => c.required && !c.isCompleted);
             if (incomplete.length > 0) {
                 throw new AppError(
-                    `Cannot complete job: ${incomplete.length} checklist item${incomplete.length > 1 ? 's' : ''} not done`,
+                    `Cannot complete job: ${incomplete.length} required checklist item${incomplete.length > 1 ? 's' : ''} not done`,
                     StatusCodes.BAD_REQUEST
                 );
             }
@@ -1506,6 +1648,15 @@ export const jobsService = {
                         description: `Auto-clocked on ${status}`,
                     },
                 });
+            }
+        }
+
+        // Van/crew job: the rest of the crew is clocked with the person who tapped,
+        // and told about it, so a two-person job bills and reports both.
+        if (updatedJob.techId || updatedJob.vanId) {
+            const crewMates = await clockCrewMates(companyId, updatedJob, clockUserId ?? null, status, effective);
+            if (actorRole === 'TECHNICIAN' && userId && job.status !== status && !isStale) {
+                void notifyCrewMates(companyId, updatedJob, crewMates, userId, status);
             }
         }
 
@@ -1659,7 +1810,7 @@ export const jobsService = {
             createdAt: note.createdAt,
             author: {
                 ...note.user,
-                name: [note.user.firstName, note.user.lastName].filter(Boolean).join(' ') || note.user.email,
+                name: [note.user?.firstName, note.user?.lastName].filter(Boolean).join(' ') || (note.user?.email ?? ''),
             },
         };
 
@@ -1707,7 +1858,7 @@ export const jobsService = {
                 jobId,
                 signerName: parsed.signerName,
                 signatureDataUrl: parsed.signatureDataUrl,
-                signatureUrl: parsed.signatureUrl,
+                signatureUrl: parsed.signatureUrl ? assertSignatureSource(parsed.signatureUrl, companyId) : undefined,
             },
         });
 
@@ -1862,10 +2013,10 @@ export const jobsService = {
                         })),
                     });
                 }
-                const tplChecklist = (template.defaultChecklist as any[]) ?? [];
+                const tplChecklist = checklistFromTemplate(template);
                 if (tplChecklist.length) {
                     await tx.jobChecklist.createMany({
-                        data: tplChecklist.map((c) => ({ jobId: job.id, label: c.label })),
+                        data: tplChecklist.map((c) => ({ jobId: job.id, ...c })),
                     });
                 }
             }
@@ -2133,7 +2284,7 @@ export const jobsService = {
     followUp: async (id: string, companyId: string, userId: string, input: { title?: string; note?: string } = {}) => {
         const source = await prisma.job.findFirst({ where: { id, companyId, deletedAt: null } });
         if (!source) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
-        const ref = '#' + source.id.slice(0, 8);
+        const ref = jobRef(source);
         const title = (input.title?.trim() || 'Follow-up: ' + source.title).slice(0, 200);
         const description = ['Follow-up to job ' + ref + ' (' + source.title + ').', input.note?.trim()]
             .filter(Boolean)
@@ -2155,7 +2306,7 @@ export const jobsService = {
             include: { customer: true, property: true },
         });
         await prisma.jobTimelineEvent.create({
-            data: { companyId, jobId: source.id, type: 'NOTE', message: 'Follow-up job created: ' + job.id.slice(0, 8), actorId: userId },
+            data: { companyId, jobId: source.id, type: 'NOTE', message: 'Follow-up job created: ' + jobRef(job), actorId: userId },
         }).catch(() => undefined);
         return job;
     },

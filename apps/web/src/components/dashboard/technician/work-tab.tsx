@@ -55,7 +55,8 @@ export function WorkTab({
                 newItem={lineItems.newItem}
                 setNewItem={lineItems.setNewItem}
                 filteredPB={lineItems.filteredPB}
-                onSelectPBItem={lineItems.selectPBItem}
+                onSelectPBItem={(item) => lineItems.addPriceBookItem(job.id, item)}
+                onSetQuantity={(itemId, quantity) => lineItems.setQuantity(job.id, itemId, quantity)}
                 onAddLineItem={() => lineItems.addLineItem(job.id)}
                 onRemoveLineItem={(itemId) => lineItems.removeLineItem(job.id, itemId)}
             />
@@ -81,6 +82,7 @@ export function WorkTab({
                 setNewExpense={expenses.setNewExpense}
                 setExpenseReceipt={expenses.setExpenseReceipt}
                 onSubmit={() => expenses.submitExpense(job.id)}
+                expenses={job.myExpenses ?? []}
             />
         </>
     );

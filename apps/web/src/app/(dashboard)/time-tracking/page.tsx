@@ -18,7 +18,7 @@ import {
     Table, TableBody, TableCell, TableHead,
     TableHeader, TableRow
 } from '@/components/ui/table';
-import { cn, displayName } from '@/lib/utils';
+import { cn, displayName, formatTime, formatDateTime } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth';
 import api from '@/lib/api';
 import { MyHours } from './my-hours';
@@ -351,14 +351,11 @@ function OfficeTimesheet() {
                                                     </Badge>
                                                 </TableCell>
                                                 <TableCell className="whitespace-nowrap text-sm">
-                                                    {new Date(entry.startTime).toLocaleString('en-ZA', {
-                                                        day: '2-digit', month: 'short',
-                                                        hour: '2-digit', minute: '2-digit',
-                                                    })}
+                                                    {formatDateTime(entry.startTime)}
                                                 </TableCell>
                                                 <TableCell className="whitespace-nowrap text-sm">
                                                     {entry.endTime
-                                                        ? new Date(entry.endTime).toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit' })
+                                                        ? formatTime(entry.endTime)
                                                         : <LiveTimer startTime={entry.startTime} />
                                                     }
                                                 </TableCell>

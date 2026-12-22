@@ -76,6 +76,12 @@ function seed() {
         {
             id: 'est1', companyId: CO, customerId: 'custA', status: 'SENT', total: 1150, viewCount: 3, followupCount: 2,
             items: [{ name: 'Valve', quantity: 2, unitPrice: 500, total: 1000, unitCost: 220, margin: 0.56, internalNote: 'cheap supplier' }],
+            EstimateOption: [
+                {
+                    id: 'opt1', estimateId: 'est1', name: 'Premium', description: null, total: 2300, accepted: false,
+                    items: [{ name: 'Brass valve', quantity: 2, unitPrice: 1000, total: 2000, unitCost: 700 }],
+                },
+            ],
         },
     ]);
 }
@@ -97,7 +103,7 @@ describe('GET /public/portal/:token/jobs/:jobId', () => {
 
         expect(job.title).toBe('Geyser replacement');
         expect(job.lineItems).toEqual([
-            { name: '150L geyser', description: null, quantity: 1, unitPrice: 9500, total: 9500, type: 'MATERIAL' },
+            { name: '150L geyser', description: null, quantity: 1, type: 'MATERIAL' },
         ]);
         for (const hidden of ['companyId', 'customerId', 'techId', 'vanId', 'customerTrackingToken', 'slaDueAt', 'summaryPdfUrl']) {
             expect(job).not.toHaveProperty(hidden);
@@ -142,7 +148,7 @@ describe('portal quote payloads', () => {
     it('returns a whitelisted quote after approval', async () => {
         const res = await request(app)
             .post('/public/portal/tok-A/estimates/est1/approve')
-            .send({ signerName: 'Alice', signatureUrl: 'https://cdn.test/sig.png' });
+            .send({ signerName: 'Alice', signatureUrl: 'data:image/png;base64,AAAA' });
         expect(res.status).toBe(200);
         const est = res.body.data.estimate;
         expect(est).toMatchObject({ id: 'est1', status: 'APPROVED', signerName: 'Alice' });
@@ -161,6 +167,60 @@ describe('portal quote payloads', () => {
     });
 });
 
+describe('portal quote options and job documents', () => {
+    it('lists quote options with customer-safe lines', async () => {
+        const res = await request(app).get('/public/portal/tok-A');
+        const est = res.body.data.estimates.find((e: { id: string }) => e.id === 'est1');
+        expect(est.options).toEqual([
+            {
+                id: 'opt1', name: 'Premium', description: null, total: 2300, accepted: false,
+                items: [{ name: 'Brass valve', quantity: 2, unitPrice: 1000, total: 2000 }],
+            },
+        ]);
+        expect(est).not.toHaveProperty('EstimateOption');
+        expect(JSON.stringify(res.body)).not.toContain('700');
+    });
+
+    it('gives the job page the summary PDF and certificate links, never the stored paths', async () => {
+        fakePrisma.digitalFormSubmission.seed([
+            {
+                id: 'sub1', companyId: CO, jobId: 'job1', createdAt: new Date('2026-12-10'), pdfUrl: null, data: {},
+                template: { name: 'Gas CoC', schema: { customerFacing: true, certificateTitle: 'Gas Certificate of Compliance', sections: [] } },
+                user: { firstName: 'Bongani', lastName: 'Dlamini' },
+            },
+        ]);
+        const res = await request(app).get('/public/portal/tok-A/jobs/job1');
+        const job = res.body.data.job;
+        expect(job.summaryUrl).toContain('/summaries/s.pdf');
+        expect(job).not.toHaveProperty('summaryPdfUrl');
+        expect(job.documents).toHaveLength(1);
+        for (const doc of job.documents) expect(doc.url).toMatch(/\/public\/certificates\/sub1\.[0-9a-f]{48}\/pdf$/);
+    });
+
+    it("never shows another customer's job", async () => {
+        fakePrisma.customer.seed([{ id: 'custB', companyId: CO, name: 'Bob', email: null, phone: null }]);
+        fakePrisma.job.seed([{ id: 'jobB', companyId: CO, customerId: 'custB', title: 'Bob job', status: 'COMPLETED' }]);
+        await request(app).get('/public/portal/tok-A/jobs/jobB').expect(404);
+    });
+});
+
+describe('expired link', () => {
+    it('still tells the customer who to contact', async () => {
+        fakePrisma.company.seed([{ id: 'coX', name: 'Expired Plumbing', settings: { contact: { phone: '011 555 0100', email: 'office@expired.test' } } }]);
+        fakePrisma.customer.seed([{ id: 'custX', companyId: 'coX', name: 'Xavier', email: null, phone: null }]);
+        fakePrisma.customerPortalToken.seed([{ id: 'tx', token: 'tok-old', customerId: 'custX', companyId: 'coX', expiresAt: new Date('2000-01-01') }]);
+        const res = await request(app).get('/public/portal/tok-old');
+        expect(res.status).toBe(410);
+        expect(res.body.company).toEqual({ name: 'Expired Plumbing', phone: '011 555 0100', email: 'office@expired.test' });
+    });
+
+    it('reveals nothing for an unknown token', async () => {
+        const res = await request(app).get('/public/portal/no-such');
+        expect(res.status).toBe(404);
+        expect(res.body.company).toBeUndefined();
+    });
+});
+
 describe('deleted customer', () => {
     it('treats a deleted customer’s link exactly like an unknown one', async () => {
         const gone = await request(app).get('/public/portal/tok-gone');
@@ -176,7 +236,7 @@ describe('deleted customer', () => {
         await request(app).get('/public/portal/tok-gone/jobs/jobGone').expect(404);
         await request(app)
             .post('/public/portal/tok-gone/estimates/estGone/approve')
-            .send({ signerName: 'Gone', signatureUrl: 'https://cdn.test/sig.png' })
+            .send({ signerName: 'Gone', signatureUrl: 'data:image/png;base64,AAAA' })
             .expect(404);
         expect(fakePrisma.estimate.rows.find((e: { id: string }) => e.id === 'estGone').status).toBe('SENT');
     });

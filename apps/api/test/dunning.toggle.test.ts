@@ -7,11 +7,17 @@ const db = vi.hoisted(() => ({
     dunningEvent: { create: vi.fn() },
 }));
 const sendRaw = vi.hoisted(() => vi.fn());
+const sendText = vi.hoisted(() => vi.fn());
 
 vi.mock('@fieldio/database', () => ({ prisma: db }));
 vi.mock('../src/services/notifications/email.service', () => ({ emailService: { sendRaw } }));
-vi.mock('../src/services/notifications/sms.service', () => ({ smsService: { sendText: vi.fn() } }));
-vi.mock('../src/services/notifications/whatsapp.service', () => ({ whatsappService: { sendUpdate: vi.fn() } }));
+vi.mock('../src/services/notifications/sms.service', () => ({ smsService: { sendText } }));
+vi.mock('../src/services/notifications/whatsapp.service', () => ({
+    whatsappService: { sendUpdate: vi.fn(), isConfigured: () => false },
+}));
+vi.mock('../src/services/notifications/notification.service', () => ({
+    moneyFormatter: () => (n: unknown) => `R ${Number(n).toFixed(2)}`,
+}));
 vi.mock('../src/modules/payments/payments.service', () => ({
     paymentsService: { getPayLinkForInvoice: vi.fn().mockResolvedValue('https://pay.test/x') },
 }));
@@ -40,6 +46,8 @@ const withInvoices = (r: typeof rows) => {
 
 beforeEach(() => {
     vi.clearAllMocks();
+    sendRaw.mockResolvedValue({ ok: true });
+    sendText.mockResolvedValue({ ok: true });
     db.dunningRule.findMany.mockResolvedValue([
         { id: 'r1', daysAfterDue: 3, channel: 'EMAIL', subject: 'Invoice {{invoice.number}}', body: 'Hi {{customer.name}}, {{invoice.total}} is due. {{oops}}' },
     ]);
@@ -79,5 +87,52 @@ describe('dunning sweep company toggle', () => {
         expect(companyId).toBe('c_on');
         expect(subject).toBe('Invoice INV-1');
         expect(body).toBe('Hi Sipho, R 1150.00 is due. ');
+    });
+
+    it('escalates one step at a time instead of jumping to the last rule', async () => {
+        const inv = { ...invoiceFor('c_on', { modules: { dunning: true } }), dueDate: new Date(Date.now() - 45 * 86_400_000) };
+        withInvoices([inv]);
+        db.dunningRule.findMany.mockResolvedValue([
+            { id: 'r3', daysAfterDue: 3, channel: 'EMAIL', subject: 'First', body: 'Friendly reminder {{number}}' },
+            { id: 'r7', daysAfterDue: 7, channel: 'SMS', body: 'Second {{number}}' },
+            { id: 'r14', daysAfterDue: 14, channel: 'WHATSAPP', body: 'Final notice {{number}}' },
+        ]);
+        await dunningService.runSweep();
+        expect(sendRaw).toHaveBeenCalledTimes(1);
+        expect(sendRaw.mock.calls[0][1]).toBe('First');
+        expect(db.invoice.update.mock.calls[0][0].data.dunningLevel).toBe(3);
+    });
+
+    it('waits between reminders', async () => {
+        const inv = { ...invoiceFor('c_on', { modules: { dunning: true } }), dunningLastSentAt: new Date(Date.now() - 86_400_000) };
+        withInvoices([inv]);
+        expect((await dunningService.runSweep()).sent).toBe(0);
+        expect(sendRaw).not.toHaveBeenCalled();
+    });
+
+    it('falls back to SMS when an email rule meets a customer with no email', async () => {
+        const inv = invoiceFor('c_on', { modules: { dunning: true } });
+        inv.job.customer = { name: 'Thabo', email: null, phone: '+27821230404' } as any;
+        withInvoices([inv]);
+        const res = await dunningService.runSweep();
+        expect(res.sent).toBe(1);
+        expect(sendText).toHaveBeenCalledTimes(1);
+        expect(sendText.mock.calls[0][1]).toMatch(/^Mthembu Plumbing: /);
+    });
+
+    it('records a failure instead of a send when the customer cannot be reached', async () => {
+        const inv = invoiceFor('c_on', { modules: { dunning: true } });
+        inv.job.customer = { name: 'Body Corp', email: null, phone: null } as any;
+        withInvoices([inv]);
+        const res = await dunningService.runSweep();
+        expect(res.sent).toBe(0);
+        expect(res.failed).toBe(1);
+        expect(db.dunningEvent.create.mock.calls[0][0].data.status).toBe('FAILED');
+    });
+
+    it('limits a manual run to the caller company', async () => {
+        withInvoices([invoiceFor('c_on', { modules: { dunning: true } })]);
+        await dunningService.runSweep('c_on');
+        expect(db.company.findMany.mock.calls[0][0].where).toEqual({ id: 'c_on' });
     });
 });

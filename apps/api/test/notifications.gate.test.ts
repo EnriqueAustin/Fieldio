@@ -237,7 +237,7 @@ describe('notifyCustomer gate — custom templates', () => {
 
         expect(emailRaw).toHaveBeenCalledTimes(1);
         expect(emailRaw.mock.calls[0][1]).toBe('Invoice INV-00042');
-        expect(emailRaw.mock.calls[0][2]).toBe('ZAR 115.00 due - pay: https://pay.test/inv1');
+        expect(emailRaw.mock.calls[0][2]).toBe('R 115,00 due - pay: https://pay.test/inv1');
     });
 });
 
@@ -280,5 +280,13 @@ describe('en route SMS', () => {
         const [body] = smsBodies();
         expect(body).not.toMatch(/Track live/);
         expect(body).toContain('Mthembu Plumbing');
+    });
+});
+
+describe('payment receipts and the master switch', () => {
+    it('follows the customer-messages master switch', async () => {
+        const { resolveCustomerNotification } = await import('../src/services/notifications/notification.service');
+        expect(resolveCustomerNotification({ enabled: false, templates: {} } as any, 'PAYMENT_RECEIPT').send).toBe(false);
+        expect(resolveCustomerNotification({ enabled: true, templates: {} } as any, 'PAYMENT_RECEIPT').send).toBe(true);
     });
 });

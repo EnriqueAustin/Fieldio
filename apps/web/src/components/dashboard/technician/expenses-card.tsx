@@ -1,10 +1,15 @@
 "use client";
 
 import { useState, type Dispatch, type SetStateAction } from "react";
-import { Plus, X } from "lucide-react";
+import { format } from "date-fns";
+import { CloudOff, Plus, Receipt, X } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../../ui/card";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
+import { formatCurrency } from "../../../lib/company-settings";
+import { useCompanySettings } from "./use-company-settings";
+import type { MyExpense } from "./types";
+import { formatZAR } from "../../../lib/utils";
 
 interface ExpenseDraft {
     description: string;
@@ -17,10 +22,13 @@ interface ExpensesCardProps {
     setNewExpense: Dispatch<SetStateAction<ExpenseDraft>>;
     setExpenseReceipt: Dispatch<SetStateAction<File | null>>;
     onSubmit: () => void;
+    /** Expenses this tech already logged on the job. */
+    expenses: MyExpense[];
 }
 
-export function ExpensesCard({ newExpense, setNewExpense, setExpenseReceipt, onSubmit }: ExpensesCardProps) {
+export function ExpensesCard({ newExpense, setNewExpense, setExpenseReceipt, onSubmit, expenses }: ExpensesCardProps) {
     const [open, setOpen] = useState(false);
+    const { settings } = useCompanySettings();
 
     const handleSubmit = () => {
         onSubmit();
@@ -43,10 +51,35 @@ export function ExpensesCard({ newExpense, setNewExpense, setExpenseReceipt, onS
                 </Button>
             </CardHeader>
             <CardContent className="space-y-4">
+                {expenses.length > 0 && (
+                    <ul className="space-y-2" aria-label="Expenses logged on this job">
+                        {expenses.map((expense) => (
+                            <li key={expense.id} className="flex items-center gap-3 rounded-xl border p-3">
+                                {expense.pending ? (
+                                    <CloudOff className="h-4 w-4 shrink-0 text-blue-500" aria-hidden="true" />
+                                ) : (
+                                    <Receipt className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+                                )}
+                                <div className="min-w-0 flex-1">
+                                    <div className="truncate text-sm font-medium">{expense.description}</div>
+                                    <div className="text-xs text-muted-foreground">
+                                        {expense.pending ? "Will send when online" : format(new Date(expense.date), "d MMM, HH:mm")}
+                                        {expense.hasReceipt ? " · receipt attached" : ""}
+                                    </div>
+                                </div>
+                                <span className="shrink-0 text-sm font-semibold tabular-nums">
+                                    {settings ? formatCurrency(Number(expense.amount), settings) : formatZAR(expense.amount)}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                )}
                 {!open ? (
-                    <div className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-                        Bought parts or materials for this job? Tap “Add expense” to log it with a receipt photo.
-                    </div>
+                    expenses.length === 0 && (
+                        <div className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+                            Bought parts or materials for this job? Tap “Add expense” to log it with a receipt photo.
+                        </div>
+                    )
                 ) : (
                 <div className="rounded-xl border p-4 space-y-3">
                     <div className="grid grid-cols-[1fr,100px] gap-2">

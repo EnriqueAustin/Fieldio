@@ -251,7 +251,7 @@ describe('GET /public/track/:token', () => {
         expect(data.techLocation.ageSeconds).toBeGreaterThanOrEqual(55);
         expect(data.etaMinutes).toBe(15);
         expect(data.eta).toMatchObject({ minutes: 15, basis: 'live' });
-        expect(data.company).toEqual({ name: 'Mthembu Plumbing', phone: '031 555 0100' });
+        expect(data.company).toEqual({ name: 'Mthembu Plumbing', phone: '031 555 0100', logoDataUrl: null });
     });
 
     it("never reveals the tech's surname", async () => {

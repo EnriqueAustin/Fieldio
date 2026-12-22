@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "../../../lib/api";
 import { MessageSquare, Send, Phone, Clock } from "lucide-react";
+import { formatTime } from "../../../lib/utils";
 
 interface Thread {
     id: string;
@@ -133,7 +134,7 @@ export default function InboxPage() {
                                         <div>{m.body}</div>
                                         <div className={`text-[10px] mt-1 flex items-center gap-1 ${m.direction === "OUTBOUND" ? "text-blue-200" : "text-slate-500"}`}>
                                             <Clock className="h-2.5 w-2.5" />
-                                            {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                            {formatTime(m.createdAt)}
                                         </div>
                                     </div>
                                 ))}

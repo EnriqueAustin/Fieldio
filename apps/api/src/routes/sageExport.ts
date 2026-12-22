@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { csvText } from '../utils/csv';
 import crypto from 'crypto';
 import { requireUser, restrictTo } from '../middleware/auth';
 import { catchAsync } from '../utils/catchAsync';
@@ -9,6 +10,7 @@ import { AppError } from '../middleware/error';
 import { dateInput, toZonedInstant } from '../utils/date-range';
 import { getCompanyTimezone } from '../utils/timezone';
 import { round2, supplierChargesVat } from '../modules/invoices/invoices.service';
+import { loadJobCostings } from '../modules/analytics/job-costing';
 
 export const sageExportRouter = Router();
 
@@ -22,7 +24,6 @@ const parseIds = (raw: unknown): string[] | null => {
     return ids.length ? Array.from(new Set(ids)) : null;
 };
 
-const csvText = (v: string | null | undefined) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 const csvDate = (d: Date | null | undefined) => (d ? d.toISOString().split('T')[0] : '');
 const money = (n: number) => round2(n).toFixed(2);
 
@@ -273,7 +274,8 @@ sageExportRouter.post('/sage/invoices/mark-exported', catchAsync(async (req: Req
 
 /**
  * Customer receipts for Sage: successful payments positive; a reversed payment
- * also gets a negative row dated when it was reversed.
+ * also gets a negative row dated when it was reversed, and each refund a negative
+ * row dated when the money was handed back.
  */
 sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Response) => {
     const companyId = req.user!.companyId;
@@ -294,18 +296,35 @@ sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Resp
         orderBy: { updatedAt: 'asc' },
     });
 
+    const refunds = await prisma.refund.findMany({
+        where: { companyId, ...(range ? { refundedAt: range } : {}) },
+        select: {
+            amount: true, method: true, reference: true, refundedAt: true,
+            customer: { select: { name: true } },
+            invoice: { select: { invoiceNumber: true, customerName: true } },
+            creditNote: { select: { number: true } },
+        },
+        orderBy: { refundedAt: 'asc' },
+    });
+
     const reversedAt = (p: (typeof receipts)[number]) => {
         const meta = p.metadata as { reversedAt?: unknown; reversal?: { reversedAt?: unknown } } | null;
         const raw = meta?.reversal?.reversedAt ?? meta?.reversedAt;
         const d = typeof raw === 'string' ? new Date(raw) : null;
         return d && !Number.isNaN(d.getTime()) ? d : p.updatedAt;
     };
+    // The office's bank reference (recorded with the payment) beats the invoice's EFT reference.
+    const paymentReference = (p: (typeof receipts)[number]) => {
+        const meta = p.metadata as { reference?: unknown } | null;
+        const own = typeof meta?.reference === 'string' ? meta.reference.trim() : '';
+        return own || (p.invoice?.paymentReference ?? p.invoice?.invoiceNumber ?? '');
+    };
     const row = (p: (typeof receipts)[number], type: 'RECEIPT' | 'REVERSAL', date: Date, sign: 1 | -1) => [
         type,
         csvDate(date),
         csvText(p.invoice?.customerName ?? p.invoice?.job?.customer?.name ?? ''),
         csvText(p.invoice?.invoiceNumber),
-        csvText(p.invoice?.paymentReference ?? p.invoice?.invoiceNumber ?? ''),
+        csvText(paymentReference(p)),
         p.method,
         money(sign * Number(p.amount)),
     ].join(',');
@@ -315,6 +334,15 @@ sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Resp
         ...reversed
             .filter((p) => !range || ((!range.gte || reversedAt(p) >= range.gte) && (!range.lte || reversedAt(p) <= range.lte)))
             .map((p) => row(p, 'REVERSAL', reversedAt(p), -1)),
+        ...refunds.map((r) => [
+            'REFUND',
+            csvDate(r.refundedAt),
+            csvText(r.invoice?.customerName ?? r.customer?.name ?? ''),
+            csvText(r.invoice?.invoiceNumber),
+            csvText(r.reference ?? r.creditNote?.number ?? r.invoice?.invoiceNumber ?? ''),
+            r.method,
+            money(-Number(r.amount)),
+        ].join(',')),
     ];
 
     const csv = ['Type,Date,CustomerName,InvoiceNumber,Reference,Method,Amount', ...rows].join('\n');
@@ -369,28 +397,27 @@ sageExportRouter.get('/sage/customers', catchAsync(async (req: Request, res: Res
     const companyId = req.user!.companyId;
 
     const customers = await prisma.customer.findMany({
-        where: { companyId, deletedAt: null },
+        where: { companyId, deletedAt: null, status: { not: 'ARCHIVED' } },
         include: {
             properties: { take: 1, orderBy: { id: 'asc' } },
         },
         orderBy: { name: 'asc' },
     });
 
-    const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
     const header = 'Name,Email,Phone,AddressLine1,AddressLine2,City,Province,PostalCode,Status,Notes';
     const rows = customers.map(c => {
         const p = c.properties[0];
         return [
-            esc(c.name),
-            c.email ?? '',
-            c.phone ?? '',
-            esc(p?.addressLine1 ?? ''),
-            esc(p?.addressLine2 ?? ''),
-            esc(p?.city ?? ''),
-            esc(p?.state ?? ''),
-            p?.zip ?? '',
+            csvText(c.name),
+            csvText(c.email),
+            csvText(c.phone),
+            csvText(p?.addressLine1),
+            csvText(p?.addressLine2),
+            csvText(p?.city),
+            csvText(p?.state),
+            csvText(p?.zip),
             c.status,
-            esc(c.notes ?? ''),
+            csvText(c.notes),
         ].join(',');
     });
 
@@ -406,7 +433,7 @@ sageExportRouter.get('/sage/job-costing', catchAsync(async (req: Request, res: R
 
     const where: any = { companyId, deletedAt: null, ...(range ? { createdAt: range } : {}) };
 
-    const jobs = await prisma.job.findMany({
+    const allJobs = await prisma.job.findMany({
         where,
         include: {
             customer: { select: { name: true } },
@@ -416,35 +443,31 @@ sageExportRouter.get('/sage/job-costing', catchAsync(async (req: Request, res: R
         },
         orderBy: { createdAt: 'asc' },
     });
+    // Same rule as the job-costing report: a voided invoice takes the job out of revenue and margin.
+    const jobs = allJobs.filter((j) => j.invoice?.status !== 'VOID');
 
-    const header = 'JobTitle,CustomerName,Status,MaterialsCost,LaborRevenue,ServiceRevenue,TotalRevenue,Expenses,InvoiceTotal,InvoiceStatus,Margin';
+    const costings = await loadJobCostings(companyId, jobs);
+    const header = 'JobTitle,CustomerName,Status,MaterialsCost,LaborRevenue,ServiceRevenue,TotalRevenue,Expenses,InvoiceTotal,InvoiceStatus,Margin,LabourCost,TotalCost,MarginPercent,CostingComplete';
     const rows = jobs.map(job => {
-        const materialsCost = job.lineItems
-            .filter(li => li.type === 'MATERIAL')
-            .reduce((s, li) => s + Number(li.total), 0);
-        const laborRevenue = job.lineItems
-            .filter(li => li.type === 'LABOR')
-            .reduce((s, li) => s + Number(li.total), 0);
-        const serviceRevenue = job.lineItems
-            .filter(li => li.type === 'SERVICE')
-            .reduce((s, li) => s + Number(li.total), 0);
-        const totalRevenue = job.lineItems.reduce((s, li) => s + Number(li.total), 0);
-        const totalExpenses = job.expenses.reduce((s, e) => s + Number(e.amount), 0);
+        const c = costings.get(job.id)!;
         const invoiceTotal = job.invoice ? Number(job.invoice.total) : 0;
-        const margin = totalRevenue - materialsCost - totalExpenses;
 
         return [
-            `"${job.title.replace(/"/g, '""')}"`,
-            `"${(job.customer?.name ?? '').replace(/"/g, '""')}"`,
+            csvText(job.title),
+            csvText(job.customer?.name),
             job.status,
-            materialsCost.toFixed(2),
-            laborRevenue.toFixed(2),
-            serviceRevenue.toFixed(2),
-            totalRevenue.toFixed(2),
-            totalExpenses.toFixed(2),
+            c.materialsCost.toFixed(2),
+            c.laborRevenue.toFixed(2),
+            c.serviceRevenue.toFixed(2),
+            c.totalRevenue.toFixed(2),
+            c.totalExpenses.toFixed(2),
             invoiceTotal.toFixed(2),
             job.invoice?.status ?? 'NO_INVOICE',
-            margin.toFixed(2),
+            c.margin.toFixed(2),
+            c.labourCost.toFixed(2),
+            c.totalCost.toFixed(2),
+            c.marginPct === null ? '' : c.marginPct.toFixed(1),
+            c.complete ? 'Yes' : 'No',
         ].join(',');
     });
 

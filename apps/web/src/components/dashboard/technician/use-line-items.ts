@@ -14,7 +14,7 @@ const ASSIGNED_JOBS_KEY = ["technician-assigned-jobs"];
 export function useLineItems(priceBookItems: PriceBookItem[]) {
     const queryClient = useQueryClient();
     const [pbSearch, setPbSearch] = useState("");
-    const [newItem, setNewItem] = useState({ name: "", quantity: 1, type: "SERVICE" as string, priceBookItemId: "" });
+    const [newItem, setNewItem] = useState({ name: "", quantity: 1, type: "MATERIAL" as string, priceBookItemId: "" });
 
     const lineItemMutation = useMutation<unknown, any, { jobId: string; name: string; quantity: number; unitPrice: number; type: string; priceBookItemId?: string }>({
         mutationKey: OFFLINE_KEYS.lineItemAdd,
@@ -27,6 +27,17 @@ export function useLineItems(priceBookItems: PriceBookItem[]) {
         mutationKey: OFFLINE_KEYS.lineItemRemove,
     });
 
+    const quantityMutation = useMutation<unknown, any, { jobId: string; itemId: string; quantity: number }>({
+        mutationKey: OFFLINE_KEYS.lineItemQty,
+        onError: (error: any) => {
+            toast({
+                title: "Could not change quantity",
+                description: error?.response?.data?.message ?? "Please try again.",
+                variant: "destructive",
+            });
+        },
+    });
+
     const filteredPB = priceBookItems.filter(
         (item) => pbSearch && (
             item.name.toLowerCase().includes(pbSearch.toLowerCase()) ||
@@ -34,9 +45,22 @@ export function useLineItems(priceBookItems: PriceBookItem[]) {
         )
     );
 
-    const selectPBItem = (item: PriceBookItem) => {
-        setNewItem({ name: item.name, quantity: 1, type: item.type, priceBookItemId: item.id });
+    /** One tap adds a price-book item (quantity 1); the quantity is corrected on its row. */
+    const addPriceBookItem = (jobId: string, item: PriceBookItem) => {
+        lineItemMutation.mutate({
+            jobId,
+            name: item.name,
+            quantity: 1,
+            unitPrice: 0,
+            type: item.type,
+            priceBookItemId: item.id,
+        });
         setPbSearch("");
+    };
+
+    const setQuantity = (jobId: string, itemId: string, quantity: number) => {
+        if (!(quantity > 0) || itemId.startsWith("temp-")) return;
+        quantityMutation.mutate({ jobId, itemId, quantity });
     };
 
     const addLineItem = (jobId: string) => {
@@ -52,7 +76,7 @@ export function useLineItems(priceBookItems: PriceBookItem[]) {
             type: newItem.type,
             priceBookItemId: newItem.priceBookItemId || undefined,
         });
-        setNewItem({ name: "", quantity: 1, type: "SERVICE", priceBookItemId: "" });
+        setNewItem({ name: "", quantity: 1, type: "MATERIAL", priceBookItemId: "" });
         setPbSearch("");
     };
 
@@ -89,5 +113,5 @@ export function useLineItems(priceBookItems: PriceBookItem[]) {
         removeLineItemMutation.mutate({ jobId, itemId });
     };
 
-    return { pbSearch, setPbSearch, newItem, setNewItem, filteredPB, selectPBItem, addLineItem, removeLineItem };
+    return { pbSearch, setPbSearch, newItem, setNewItem, filteredPB, addPriceBookItem, addLineItem, removeLineItem, setQuantity };
 }

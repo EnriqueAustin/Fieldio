@@ -2,11 +2,11 @@
 
 import type { ReactNode } from "react";
 import { Phone, X } from "lucide-react";
+import { formatZAR, formatDate as formatStandardDate } from "../../../lib/utils";
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
 
-export const rand = (n: number) =>
-    `R ${n.toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+export const rand = (n: number) => formatZAR(n);
 
 /** Normalise a phone number for a tel: link (keeps a leading +). */
 export const telHref = (phone: string) => `tel:${phone.replace(/[^\d+]/g, "")}`;
@@ -48,3 +48,15 @@ export function PortalSheet({ title, subtitle, onClose, children }: {
         </div>
     );
 }
+
+/** The first useful message from an API error body: a field-level one when present, else the general one. */
+export function apiErrorMessage(body: unknown, fallback: string): string {
+    const b = body as { message?: string; errors?: Array<{ message?: string }> } | null;
+    return b?.errors?.find((e) => e.message)?.message || b?.message || fallback;
+}
+
+/** "Q-00012" when the quote has a number, otherwise a short code from its id. */
+export const quoteRef = (est: { id: string; number?: number | null }) =>
+    est.number != null ? `Q-${String(est.number).padStart(5, "0")}` : `#${est.id.slice(0, 8).toUpperCase()}`;
+
+export const formatDate = (iso: string | null | undefined) => formatStandardDate(iso, "");

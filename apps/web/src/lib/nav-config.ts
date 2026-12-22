@@ -161,6 +161,16 @@ const officeGroups: NavGroup[] = [
         ],
     },
     {
+        label: "Operations",
+        items: [
+            { label: "Vans / Teams", href: "/vans", icon: Truck },
+            { label: "Labour Hours", href: "/time-tracking", icon: Clock },
+            { label: "Job Templates", href: "/job-templates", icon: FilePlus },
+            { label: "Digital Forms", href: "/forms", icon: FileSignature },
+            { label: "Price Book", href: "/settings/price-book", icon: BookOpen },
+        ],
+    },
+    {
         label: "Insights",
         items: [
             { label: "Reports", href: "/reports", icon: BarChart3 },

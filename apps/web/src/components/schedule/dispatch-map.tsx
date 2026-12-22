@@ -29,13 +29,18 @@ const DispatchMapInner = dynamic(() => import("./dispatch-map-inner"), {
 export function DispatchMap({
     techPoints,
     jobPoints,
+    centre,
+    zoom,
 }: {
     techPoints: DispatchPoint[];
     jobPoints: DispatchPoint[];
+    /** Where to look when nothing is live yet, e.g. the company's city. */
+    centre?: [number, number];
+    zoom?: number;
 }) {
     return (
         <div className="rounded-2xl border border-border bg-background p-3">
-            <DispatchMapInner techPoints={techPoints} jobPoints={jobPoints} />
+            <DispatchMapInner techPoints={techPoints} jobPoints={jobPoints} centre={centre} zoom={zoom} />
 
             <div className="mt-3 flex flex-wrap gap-2 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-1 ring-1 ring-border">

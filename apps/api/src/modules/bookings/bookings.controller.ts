@@ -3,10 +3,12 @@ import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
+import { logger } from '../../utils/logger';
 import { socketService } from '../../services/socket.service';
+import { notificationService } from '../../services/notifications/notification.service';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { computeBookingWindows, isOfferedWindowStart, type BusinessHours } from './booking-slots';
-import { acknowledgeBooking, looksUrgent, resolveBookingCustomer, resolveBookingProperty } from './booking-intake';
+import { acknowledgeBooking, looksUrgent, resolveBookingCustomer, resolveBookingProperty, toSaE164 } from './booking-intake';
 import { assertHuman } from './turnstile';
 
 const WINDOW_MINUTES = 120;
@@ -45,21 +47,30 @@ async function openWindows(company: { id: string; settings: unknown }, now = new
         busy,
         horizonDays,
         windowMinutes: WINDOW_MINUTES,
+        closedDates: settings.closedDates,
     });
     return { timeZone, windows };
 }
 
-// Anonymous form: every field is bounded.
+const PHONE_HINT = 'Enter a valid phone number, for example 082 123 4567';
+
+/** South African numbers in any common format, or an international number with a leading +. */
+function isPlausiblePhone(value: string) {
+    if (!/^[+\d\s()\-.]+$/.test(value)) return false;
+    return toSaE164(value) !== null || /^\+\d{8,15}$/.test(value.replace(/[^\d+]/g, ''));
+}
+
+// Anonymous form: every field is bounded, with a message the customer can act on.
 const publicSubmitSchema = z.object({
-    name: z.string().trim().min(2).max(80),
-    email: z.string().trim().email().max(200).optional(),
-    phone: z.string().trim().min(7).max(30).optional(),
-    addressLine1: z.string().trim().max(200).optional(),
-    city: z.string().trim().max(80).optional(),
+    name: z.string().trim().min(2, 'Please enter your name').max(80, 'Name must be 80 characters or fewer'),
+    email: z.string().trim().email('Enter a valid email address').max(200, 'Email must be 200 characters or fewer').optional(),
+    phone: z.string().trim().max(30, 'Phone number must be 30 characters or fewer').refine(isPlausiblePhone, PHONE_HINT).optional(),
+    addressLine1: z.string().trim().max(200, 'Street address must be 200 characters or fewer').optional(),
+    city: z.string().trim().max(80, 'Suburb or town must be 80 characters or fewer').optional(),
     state: z.string().trim().max(80).optional(),
-    zip: z.string().trim().max(20).optional(),
-    serviceType: z.string().trim().max(120).optional(),
-    description: z.string().trim().min(5).max(2000),
+    zip: z.string().trim().max(20, 'Postal code must be 20 characters or fewer').optional(),
+    serviceType: z.string().trim().max(120, 'Type of work must be 120 characters or fewer').optional(),
+    description: z.string().trim().min(5, 'Please tell us a little more about the problem').max(2000, 'Please keep the description to 2000 characters or fewer'),
     preferredDate: z.string().datetime().optional(),
     urgent: z.boolean().optional(),
     captchaToken: z.string().max(4096).optional(),
@@ -108,6 +119,9 @@ export const bookingsController = {
 
         socketService.emitToCompany(companyId, 'booking:received', booking);
         void acknowledgeBooking(company, booking, WINDOW_MINUTES);
+        void notificationService
+            .notifyStaff(companyId, booking.urgent ? 'Urgent web booking' : 'New web booking', `${booking.name ?? 'A customer'} asked for a visit on the booking page. Open Bookings to reply.`)
+            .catch((err) => logger.warn({ err, companyId }, 'Booking staff alert failed'));
         res.status(StatusCodes.CREATED).json({ status: 'success', data: { booking } });
     },
 

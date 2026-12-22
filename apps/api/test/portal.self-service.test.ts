@@ -81,8 +81,7 @@ describe('portal financing offers', () => {
 
         const small = res.body.data.estimates.find((e: any) => e.id === 'estSmall');
         expect(small.financingOffers).toEqual([]);
-        const draft = res.body.data.estimates.find((e: any) => e.id === 'estDraft');
-        expect(draft.financingOffers).toEqual([]);
+        expect(res.body.data.estimates.some((e: any) => e.id === 'estDraft')).toBe(false);
     });
 
     it('shows no offers when the company has financing switched off', async () => {
@@ -171,6 +170,13 @@ describe('computeSlots', () => {
             expect(overlaps).toBe(false);
         }
         expect(slots[0].start.toISOString()).toBe('2026-11-03T10:00:00.000Z');
+    });
+
+    it('never offers a company closed date', () => {
+        const slots = computeSlots({
+            job, rules: rules({ horizonDays: 7 }), timeZone: TZ, busy: [], now, closedDates: [{ date: '2026-11-03' }],
+        });
+        expect(slots[0].start.toISOString()).toBe('2026-11-04T06:00:00.000Z');
     });
 
     it('eligibility: disabled, wrong status, too close, and limit reached', () => {

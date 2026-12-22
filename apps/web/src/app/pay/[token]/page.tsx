@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { LegalLinks } from '@/components/public/legal-links';
 import { defaultCompanySettings, formatCurrency, normalizeCompanySettings } from '@/lib/company-settings';
+import { formatDate } from "../../../lib/utils";
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -56,6 +57,7 @@ type PublicInvoice = {
         } | null;
     };
     payments: Array<{ amount: number; method: string; date: string | null; status: string }>;
+    refunds?: Array<{ amount: number; date: string | null }>;
 };
 
 export default function PayPage() {
@@ -111,7 +113,19 @@ export default function PayPage() {
     };
 
     if (loading) return <Center>Loading…</Center>;
-    if (!invoice) return <Center>{error ?? 'Invoice not found'}</Center>;
+    if (!invoice) {
+        return (
+            <Center>
+                <div className="max-w-sm px-6 text-center">
+                    <p className="font-medium text-slate-900">{error ?? 'Invoice not found'}</p>
+                    <p className="mt-2 text-sm">
+                        This link may have expired or been copied incorrectly. Please contact the company that sent
+                        it and ask for a new link.
+                    </p>
+                </div>
+            </Center>
+        );
+    }
 
     const balance = Number(invoice.balance);
     const isPaid = invoice.status === 'PAID' || balance <= 0;
@@ -128,12 +142,16 @@ export default function PayPage() {
               .join(', ')
         : '';
     const settledPayments = invoice.payments.filter((p) => p.status === 'SUCCEEDED');
+    const isOverdue =
+        !isPaid &&
+        (invoice.status === 'OVERDUE' || (!!invoice.dueDate && new Date(invoice.dueDate).getTime() < Date.now()));
+    const phoneHref = invoice.company.phone ? `tel:${invoice.company.phone.replace(/[^\d+]/g, '')}` : null;
 
     return (
-        <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(56,189,248,0.16),_transparent_32%),linear-gradient(180deg,_#f8fafc_0%,_#eef2ff_100%)] py-12 px-4">
+        <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(56,189,248,0.16),_transparent_32%),linear-gradient(180deg,_#f8fafc_0%,_#eef2ff_100%)] py-6 px-3 sm:py-12 sm:px-4">
             <div className="max-w-4xl mx-auto grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
                 <div className="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="px-8 py-6 border-b border-slate-200 bg-slate-50 flex items-start justify-between gap-4">
+                <div className="px-5 sm:px-8 py-6 border-b border-slate-200 bg-slate-50 flex flex-wrap items-start justify-between gap-4">
                     <div>
                         <p className="text-xs uppercase tracking-[0.24em] text-slate-500">{invoice.company.name}</p>
                         <h1 className="text-2xl font-semibold mt-1">{invoice.heading || 'Invoice'}</h1>
@@ -148,7 +166,7 @@ export default function PayPage() {
                     </a>
                 </div>
 
-                <div className="px-8 py-6 space-y-4">
+                <div className="px-5 sm:px-8 py-6 space-y-4">
                     {invoice.jobTitle && <Row label="Service">{invoice.jobTitle}</Row>}
                     <Row label="Invoice">{invoice.invoiceNumber || invoice.id.slice(0, 8).toUpperCase()}</Row>
                     <Row label="Supplier">{invoice.company.name}</Row>
@@ -161,40 +179,38 @@ export default function PayPage() {
                     {invoice.customer.name && <Row label="Customer">{invoice.customer.name}</Row>}
                     {address && <Row label="Address">{address}</Row>}
                     {invoice.issuedAt && (
-                        <Row label="Issued">{new Date(invoice.issuedAt).toLocaleDateString('en-ZA')}</Row>
+                        <Row label="Issued">{formatDate(invoice.issuedAt)}</Row>
                     )}
                     {invoice.dueDate && (
-                        <Row label="Due">{new Date(invoice.dueDate).toLocaleDateString('en-ZA')}</Row>
+                        <Row label="Due">
+                            <span className={isOverdue ? 'font-medium text-rose-700' : undefined}>
+                                {formatDate(invoice.dueDate)}
+                                {isOverdue ? ' (overdue)' : ''}
+                            </span>
+                        </Row>
                     )}
                 </div>
 
                 {/* Line items breakdown */}
                 {invoice.items.length > 0 && (
-                    <div className="px-8 py-4 border-t border-slate-200">
-                        <table className="w-full text-sm">
-                            <thead>
-                                <tr className="text-xs text-slate-500 uppercase tracking-wider">
-                                    <th className="text-left py-2">Item</th>
-                                    <th className="text-right py-2">Qty</th>
-                                    <th className="text-right py-2">Price</th>
-                                    <th className="text-right py-2">Total</th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                                {invoice.items.map((item, idx) => (
-                                    <tr key={idx}>
-                                        <td className="py-2 text-slate-700">{item.name}</td>
-                                        <td className="py-2 text-right text-slate-600">{item.quantity}</td>
-                                        <td className="py-2 text-right text-slate-600">{money(item.unitPrice)}</td>
-                                        <td className="py-2 text-right font-medium">{money(item.total)}</td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
+                    <div className="px-5 sm:px-8 py-4 border-t border-slate-200">
+                        <ul className="divide-y divide-slate-100">
+                            {invoice.items.map((item, idx) => (
+                                <li key={idx} className="flex items-start justify-between gap-3 py-2.5 text-sm">
+                                    <div className="min-w-0">
+                                        <p className="break-words text-slate-700">{item.name}</p>
+                                        <p className="text-xs text-slate-500 tabular-nums">
+                                            {item.quantity} × {money(item.unitPrice)}
+                                        </p>
+                                    </div>
+                                    <span className="shrink-0 font-medium tabular-nums">{money(item.total)}</span>
+                                </li>
+                            ))}
+                        </ul>
                     </div>
                 )}
 
-                <div className="px-8 py-6 border-t border-slate-200 bg-slate-50">
+                <div className="px-5 sm:px-8 py-6 border-t border-slate-200 bg-slate-50">
                     <div className="space-y-2">
                         <div className="flex items-baseline justify-between">
                             <span className="text-sm text-slate-600">Subtotal (excl. {invoice.taxLabel})</span>
@@ -211,9 +227,17 @@ export default function PayPage() {
                         {settledPayments.map((p, idx) => (
                             <div key={idx} className="flex items-baseline justify-between text-sm text-slate-600">
                                 <span>
-                                    Paid{p.date ? ` ${new Date(p.date).toLocaleDateString('en-ZA')}` : ''}
+                                    Paid{p.date ? ` ${formatDate(p.date)}` : ''}
                                 </span>
                                 <span>−{money(p.amount)}</span>
+                            </div>
+                        ))}
+                        {(invoice.refunds ?? []).map((r, idx) => (
+                            <div key={`refund-${idx}`} className="flex items-baseline justify-between text-sm text-slate-600">
+                                <span>
+                                    Refunded{r.date ? ` ${formatDate(r.date)}` : ''}
+                                </span>
+                                <span>{money(r.amount)}</span>
                             </div>
                         ))}
                         <div className="flex items-baseline justify-between">
@@ -223,7 +247,7 @@ export default function PayPage() {
                     </div>
                 </div>
 
-                <div className="px-8 py-6 border-t border-slate-200">
+                <div className="px-5 sm:px-8 py-6 border-t border-slate-200">
                     {status === 'success' && (
                         <div className="mb-4 p-3 rounded-lg bg-emerald-50 text-emerald-800 text-sm">
                             Payment received — thank you!
@@ -244,6 +268,31 @@ export default function PayPage() {
                         <div className="text-center text-emerald-700 font-medium">Paid in full</div>
                     ) : (
                         <div className="space-y-3">
+                            {isOverdue && (
+                                <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">
+                                    <p className="font-medium">
+                                        This invoice was due on {invoice.dueDate ? formatDate(invoice.dueDate) : 'an earlier date'}.
+                                    </p>
+                                    <p className="mt-1">
+                                        Please pay {money(balance)} now{eft || hasOnlineOption ? '' : ' or contact us to arrange payment'}.
+                                        If you have already paid or there is a problem, please get in touch.
+                                    </p>
+                                    {(phoneHref || invoice.company.email) && (
+                                        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                                            {phoneHref && (
+                                                <a href={phoneHref} className="inline-flex min-h-11 items-center justify-center rounded-xl bg-rose-700 px-4 text-sm font-medium text-white hover:bg-rose-800">
+                                                    Call {invoice.company.phone}
+                                                </a>
+                                            )}
+                                            {invoice.company.email && (
+                                                <a href={`mailto:${invoice.company.email}?subject=${encodeURIComponent(`Invoice ${invoice.invoiceNumber ?? ''}`.trim())}`} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-rose-300 bg-white px-4 text-sm font-medium text-rose-900 hover:bg-rose-100">
+                                                    Email us
+                                                </a>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
                             {canPayByPayFast && (
                                 <button
                                     onClick={startPayFast}
@@ -265,7 +314,7 @@ export default function PayPage() {
                             {!hasOnlineOption && (
                                 <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                                     {eft
-                                        ? 'Please pay by EFT using the bank details provided.'
+                                        ? 'Please pay by EFT using the bank details in the payment details section, with the reference shown.'
                                         : 'Please contact us to arrange payment.'}
                                 </div>
                             )}

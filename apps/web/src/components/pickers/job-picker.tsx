@@ -56,7 +56,7 @@ export function JobPicker({ value, onChange, placeholder = "Select a job", limit
     }, [jobs, query]);
 
     const label = (j: PickerJob) => {
-        const parts = [j.customer?.name, j.scheduledStart ? format(new Date(j.scheduledStart), "MMM d, yyyy") : null]
+        const parts = [j.customer?.name, j.scheduledStart ? format(new Date(j.scheduledStart), "d MMM yyyy") : null]
             .filter(Boolean)
             .join(" · ");
         return { title: j.title, sub: parts };

@@ -17,12 +17,14 @@ interface TrackerData {
         title: string;
         status: JobStatus;
         scheduledStart: string | null;
+        /** Present once the API reports when the visit finished. */
+        actualEnd?: string | null;
         techName: string;
         techAvatar: string | null;
     };
     customer: { name: string } | null;
     property: { addressLine1: string; city: string; geoLat: number | null; geoLng: number | null } | null;
-    company: { name: string | null; phone: string | null };
+    company: { name: string | null; phone: string | null; logoDataUrl?: string | null };
     /** Only sent while the job is EN_ROUTE. */
     techLocation: { lat: number; lng: number; createdAt: string; ageSeconds: number } | null;
     etaMinutes: number | null;
@@ -179,14 +181,25 @@ function TrackerView({ data, ageOffsetSeconds }: { data: TrackerData; ageOffsetS
         [property?.geoLat, property?.geoLng]
     );
     const address = property ? [property.addressLine1, property.city].filter(Boolean).join(", ") : null;
+    const finished = FINISHED.includes(job.status);
+    const formatWhen = (iso: string) =>
+        new Date(iso).toLocaleString("en-ZA", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
 
     return (
         <Shell>
             <Card>
-                <div className="text-xs font-medium uppercase tracking-wide text-slate-500">{companyName}</div>
-                <h1 className="mt-1 text-lg font-semibold">{job.title}</h1>
+                <div className="flex items-center gap-3">
+                    {company.logoDataUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={company.logoDataUrl} alt={`${companyName} logo`} className="h-10 max-w-[120px] object-contain" />
+                    ) : null}
+                    <div className="min-w-0 text-sm font-semibold uppercase tracking-wide text-slate-600">{companyName}</div>
+                </div>
+                <h1 className="mt-2 text-lg font-semibold">{job.title}</h1>
                 {customer?.name ? (
-                    <p className="mt-0.5 text-sm text-slate-600">Hi {customer.name}, here&apos;s your live update.</p>
+                    <p className="mt-0.5 text-sm text-slate-600">
+                        {finished ? `Hi ${customer.name}, here's how your visit went.` : `Hi ${customer.name}, here's your live update.`}
+                    </p>
                 ) : null}
             </Card>
 
@@ -209,19 +222,28 @@ function TrackerView({ data, ageOffsetSeconds }: { data: TrackerData; ageOffsetS
 
             <Card>
                 <dl className="space-y-3">
-                    <Row icon={<User className="h-4 w-4" />} label="Technician" value={job.techName || "Being assigned"} />
-                    {job.scheduledStart ? (
+                    <Row
+                        icon={
+                            job.techAvatar ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={job.techAvatar} alt="" className="h-6 w-6 rounded-full object-cover" />
+                            ) : (
+                                <User className="h-4 w-4" />
+                            )
+                        }
+                        label="Technician"
+                        value={job.techName || "Being assigned"}
+                    />
+                    {job.status === "COMPLETED" ? (
                         <Row
-                            icon={<Clock className="h-4 w-4" />}
-                            label="Scheduled"
-                            value={new Date(job.scheduledStart).toLocaleString("en-ZA", {
-                                weekday: "short",
-                                day: "numeric",
-                                month: "short",
-                                hour: "2-digit",
-                                minute: "2-digit",
-                            })}
+                            icon={<CheckCircle2 className="h-4 w-4" />}
+                            label="Status"
+                            value={job.actualEnd ? `Completed ${formatWhen(job.actualEnd)}` : "Completed"}
                         />
+                    ) : job.status === "CANCELED" ? (
+                        <Row icon={<XCircle className="h-4 w-4" />} label="Status" value="Cancelled" />
+                    ) : job.scheduledStart ? (
+                        <Row icon={<Clock className="h-4 w-4" />} label="Scheduled" value={formatWhen(job.scheduledStart)} />
                     ) : null}
                     {address ? <Row icon={<MapPin className="h-4 w-4" />} label="Address" value={address} /> : null}
                 </dl>

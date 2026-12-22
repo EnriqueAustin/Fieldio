@@ -38,6 +38,14 @@ describe('computeFreeSlots', () => {
         ]);
     });
 
+    it('skips company closed dates', () => {
+        const slots = run(new Map(), { limit: 2, closedDates: [{ date: '2026-12-21' }, { date: '2026-12-22' }] });
+        expect(slots.map((s) => s.start.toISOString())).toEqual([
+            sast('2026-12-23T08:00:00').toISOString(),
+            sast('2026-12-23T09:00:00').toISOString(),
+        ]);
+    });
+
     it('skips times when every tech is booked and names who is free', () => {
         const busy = new Map([
             ['a', [{ start: sast('2026-12-21T08:00:00'), end: sast('2026-12-21T12:00:00') }]],

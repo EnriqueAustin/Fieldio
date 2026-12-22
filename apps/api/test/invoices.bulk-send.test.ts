@@ -24,6 +24,7 @@ const invoice = (id: string, status: string, companyId = COMPANY) => ({
 beforeEach(() => {
     fakePrisma.$reset();
     vi.mocked(notificationService.notifyCustomer).mockReset();
+    vi.mocked(notificationService.notifyCustomer).mockResolvedValue({ channels: ['EMAIL'] });
     fakePrisma.invoice.seed([
         invoice('d1', 'DRAFT'),
         invoice('d2', 'DRAFT'),
@@ -36,6 +37,19 @@ beforeEach(() => {
 const status = (id: string) => fakePrisma.invoice.rows.find((r: any) => r.id === id).status;
 
 describe('POST /finance/invoices/bulk-send', () => {
+    it('reports an issued invoice that reached no one instead of calling it sent', async () => {
+        vi.mocked(notificationService.notifyCustomer).mockResolvedValue({ channels: [], skipped: 'no_contact' });
+        const res = await request(app)
+            .post('/finance/invoices/bulk-send')
+            .set('Authorization', authHeader({ role: 'OFFICE' }))
+            .send({ ids: ['d1'] });
+
+        expect(res.status).toBe(200);
+        const [result] = res.body.data.results;
+        expect(result.issued).toBe(true);
+        expect(result.error).toMatch(/no email address or mobile number/);
+    });
+
     it('issues and sends each selected draft, with honest per-invoice results', async () => {
         const res = await request(app)
             .post('/finance/invoices/bulk-send')
@@ -47,7 +61,7 @@ describe('POST /finance/invoices/bulk-send', () => {
         expect(issued).toBe(2);
         expect(failed).toBe(4);
         expect(results.find((r: any) => r.id === 'd1')).toMatchObject({ issued: true });
-expect(results.find((r: any) => r.id === 'd1').error).toBeUndefined();
+        expect(results.find((r: any) => r.id === 'd1').error).toBeUndefined();
         expect(results.find((r: any) => r.id === 's1').error).toMatch(/draft/i);
         expect(results.find((r: any) => r.id === 'v1').issued).toBe(false);
         expect(results.find((r: any) => r.id === 'x1').error).toBe('Invoice not found');

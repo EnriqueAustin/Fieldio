@@ -18,8 +18,7 @@ const TECH = 'user_test'; // matches authHeader default userId
 
 // Seed a completed, assigned job with embedded relations. The fake Prisma returns
 // rows as-is (includes are not modelled), so createFromJob reads lineItems/company
-// from the embedded shape. No company row is seeded, so notifyCustomer short-circuits
-// and no real email/SMS is attempted.
+// from the embedded shape. No provider keys are set, so sends go to the dev stub.
 function seedJob(overrides: Record<string, any> = {}) {
     fakePrisma.job.seed([
         {
@@ -48,6 +47,7 @@ beforeEach(() => {
     seedJob();
     // The atomic invoice-number counter lives on the company row.
     fakePrisma.company.seed([{ id: COMPANY, name: 'Acme Co', invoiceSequence: 0, settings: { billing: { taxNumber: '4123456789' } } }]);
+    fakePrisma.customer.seed([{ id: 'cust_1', companyId: COMPANY, name: 'Acme', email: 'jane@acme.test', phone: '+27821234567' }]);
 });
 
 describe('POST /finance/jobs/:jobId/field-invoice', () => {
@@ -67,6 +67,85 @@ describe('POST /finance/jobs/:jobId/field-invoice', () => {
         const inv = await fakePrisma.invoice.findFirst({ where: { jobId: 'job_1' } });
         expect(inv).toBeTruthy();
         expect(inv.status).toBe('SENT');
+    });
+
+    it('texts the pay link to a customer with no email and says so', async () => {
+        fakePrisma.customer.rows.splice(0);
+        fakePrisma.customer.seed([{ id: 'cust_1', companyId: COMPANY, name: 'Khumalo', email: null, phone: '+27821230404' }]);
+        fakePrisma.job.rows.splice(0);
+        seedJob({ customer: { id: 'cust_1', name: 'Khumalo', email: null, phone: '+27821230404' } });
+
+        const res = await request(app)
+            .post('/finance/jobs/job_1/field-invoice')
+            .set('Authorization', authHeader({ role: 'TECHNICIAN', userId: TECH }))
+            .send({});
+
+        expect(res.status).toBe(200);
+        expect(res.body.data.sent).toBe(true);
+        expect(res.body.data.channels).toEqual(['SMS']);
+        expect(res.body.data.sentTo).toBe('•••0404');
+    });
+
+    it('does not claim a send when the customer has no email or mobile', async () => {
+        fakePrisma.customer.rows.splice(0);
+        fakePrisma.customer.seed([{ id: 'cust_1', companyId: COMPANY, name: 'Body Corp', email: null, phone: '0315550303' }]);
+        fakePrisma.job.rows.splice(0);
+        seedJob({ customer: { id: 'cust_1', name: 'Body Corp', email: null, phone: '0315550303' } });
+
+        const res = await request(app)
+            .post('/finance/jobs/job_1/field-invoice')
+            .set('Authorization', authHeader({ role: 'TECHNICIAN', userId: TECH }))
+            .send({});
+
+        expect(res.status).toBe(200);
+        expect(res.body.data.sent).toBe(false);
+        expect(res.body.data.sentTo).toBeNull();
+        expect(res.body.data.notSentReason).toMatch(/no email address or mobile number/);
+    });
+
+    it('says the provider failed, not that contacts are missing, when sending errors', async () => {
+        const { emailService } = await import('../src/services/notifications/email.service');
+        const { smsService } = await import('../src/services/notifications/sms.service');
+        const e = vi.spyOn(emailService, 'sendInvoice').mockResolvedValue({ ok: false } as any);
+        const t = vi.spyOn(smsService, 'sendInvoice').mockResolvedValue({ ok: false } as any);
+
+        const res = await request(app)
+            .post('/finance/jobs/job_1/field-invoice')
+            .set('Authorization', authHeader({ role: 'TECHNICIAN', userId: TECH }))
+            .send({});
+        e.mockRestore();
+        t.mockRestore();
+
+        expect(res.body.data.sent).toBe(false);
+        expect(res.body.data.notSentReason).toMatch(/provider did not accept/);
+    });
+
+    it('explains a STOP opt-out when SMS was the only channel', async () => {
+        fakePrisma.customer.rows.splice(0);
+        fakePrisma.customer.seed([{ id: 'cust_1', companyId: COMPANY, name: 'Khumalo', email: null, phone: '+27821230404', messagingOptOutAt: new Date() }]);
+        fakePrisma.job.rows.splice(0);
+        seedJob({ customer: { id: 'cust_1', name: 'Khumalo', email: null, phone: '+27821230404' } });
+
+        const res = await request(app)
+            .post('/finance/jobs/job_1/field-invoice')
+            .set('Authorization', authHeader({ role: 'TECHNICIAN', userId: TECH }))
+            .send({});
+        expect(res.body.data.sent).toBe(false);
+        expect(res.body.data.notSentReason).toMatch(/opted out/);
+    });
+
+    it('does not send the customer a voided invoice', async () => {
+        const voided = { id: 'inv_void', companyId: COMPANY, jobId: 'job_1', status: 'VOID', total: 391, balance: 0, deletedAt: null };
+        fakePrisma.invoice.seed([voided]);
+        fakePrisma.job.rows.splice(0);
+        seedJob({ invoice: voided });
+
+        const res = await request(app)
+            .post('/finance/jobs/job_1/field-invoice')
+            .set('Authorization', authHeader({ role: 'TECHNICIAN', userId: TECH }))
+            .send({});
+        expect(res.status).toBe(400);
+        expect(res.body.message ?? res.body.error?.message).toMatch(/voided/);
     });
 
     it('returns NO amounts to a TECHNICIAN', async () => {

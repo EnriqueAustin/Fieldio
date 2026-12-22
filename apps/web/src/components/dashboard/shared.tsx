@@ -1,7 +1,7 @@
 "use client";
 
 import { TrendingUp } from "lucide-react";
-import { cn } from "../../lib/utils";
+import { cn, formatZAR } from "../../lib/utils";
 
 export const STATUS_STYLES: Record<string, string> = {
     REQUESTED: "bg-slate-50 text-slate-700 ring-slate-200",
@@ -21,12 +21,7 @@ export const STATUS_DOT: Record<string, string> = {
     CANCELED: "bg-rose-500",
 };
 
-export const formatMoney = (amount: number) =>
-    new Intl.NumberFormat("en-ZA", {
-        style: "currency",
-        currency: "ZAR",
-        maximumFractionDigits: 2,
-    }).format(Number(amount || 0));
+export const formatMoney = (amount: number) => formatZAR(amount);
 
 export function StatusPill({ status }: { status: string }) {
     return (

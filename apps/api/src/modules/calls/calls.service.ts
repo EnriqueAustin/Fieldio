@@ -3,6 +3,16 @@ import { socketService } from '../../services/socket.service';
 
 const last9 = (p: string) => p.replace(/[^0-9]/g, '').slice(-9);
 
+/** Needs a full number: a short or withheld one would match unrelated customers. */
+const findCustomerByPhone = async (companyId: string, phone?: string | null) => {
+    const tail = last9(phone ?? '');
+    if (tail.length < 9) return null;
+    return prisma.customer.findFirst({
+        where: { companyId, phone: { contains: tail } },
+        select: { id: true, name: true, phone: true },
+    });
+};
+
 const CALLBACK_WINDOW_DAYS = 14;
 const UNANSWERED = ['MISSED', 'VOICEMAIL'] as const;
 
@@ -81,10 +91,8 @@ export const callsService = {
     }) => {
         // Resolve customer by phone
         const phone = params.direction === 'INBOUND' ? params.fromNumber : params.toNumber;
-        const customer = await prisma.customer.findFirst({
-            where: { companyId: params.companyId, phone: { contains: last9(phone) } },
-            select: { id: true, name: true },
-        });
+        const match = await findCustomerByPhone(params.companyId, phone);
+        const customer = match && { id: match.id, name: match.name };
         const call = await prisma.callLog.create({
             data: {
                 companyId: params.companyId,
@@ -106,10 +114,7 @@ export const callsService = {
 
     /** Inbound ring screen-pop event. */
     notifyIncoming: async (companyId: string, fromNumber: string) => {
-        const customer = await prisma.customer.findFirst({
-            where: { companyId, phone: { contains: last9(fromNumber) } },
-            select: { id: true, name: true, phone: true },
-        });
+        const customer = await findCustomerByPhone(companyId, fromNumber);
         socketService.emitToCompany(companyId, 'call:incoming', {
             fromNumber,
             customer,

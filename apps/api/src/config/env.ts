@@ -123,6 +123,10 @@ export const envSchema = z.object({
     S3_SECRET_ACCESS_KEY: z.string().optional(),
     S3_PUBLIC_URL: z.string().optional(),
 
+    // Encrypts payment-gateway keys and two-step sign-in secrets in the database.
+    // Losing or changing it makes those already saved unreadable.
+    DATA_ENCRYPTION_KEY: z.preprocess(blankToUndefined, z.string().min(32).optional()),
+
     // Maps
     MAPBOX_TOKEN: z.string().optional(),
 

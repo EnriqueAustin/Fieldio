@@ -235,7 +235,7 @@ export function FormFillSheet({
     };
 
     return (
-        <div className="fixed inset-0 z-50 flex flex-col bg-background">
+        <div className="fixed inset-0 z-[60] flex flex-col bg-background">
             {/* Header */}
             <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
                 <button
@@ -294,7 +294,7 @@ export function FormFillSheet({
             </div>
 
             {/* Sticky submit */}
-            <div className="border-t border-border bg-background px-4 py-3">
+            <div className="border-t border-border bg-background px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
                 <button
                     type="button"
                     disabled={!canSubmit || isSubmitting}

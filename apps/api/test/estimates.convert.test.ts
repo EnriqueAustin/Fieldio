@@ -104,7 +104,7 @@ describe('POST /finance/estimates/:id/convert', () => {
         expect(res.status).toBe(200);
 
         const job = res.body.data.job;
-        expect(job.title).toBe('Replace geyser element (+1 more)');
+        expect(job.title).toBe('Replace geyser element');
         expect(job.title).not.toMatch(/Job from Estimate/);
         // The office picked the site (this customer has two).
         expect(job.propertyId).toBe('prop_1');

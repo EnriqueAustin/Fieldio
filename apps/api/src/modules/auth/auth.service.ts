@@ -5,6 +5,8 @@ import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import {
     SessionTokenPayload,
+    isCurrentPassword,
+    passwordVersion,
     signAccessToken,
     signRefreshToken,
     verifyRefreshToken,
@@ -15,8 +17,12 @@ import { pushService } from '../push/push.service';
 import { invalidateSessionUser } from '../../middleware/auth';
 import { socketService } from '../../services/socket.service';
 import { config } from '../../config/env';
+import { consumeSecondFactor } from './two-factor.service';
 
 const BCRYPT_ROUNDS = 12;
+
+// Compared when the email is unknown, so the reply takes as long as for a real account.
+const NO_ACCOUNT_HASH = '$2a$12$1QtjsOd4JS3eSGYYj3vYEuig49YjyB.p20zafhufu3pSCSZZ7C1re';
 
 // A refresh token stays usable for a short window after it's rotated. This
 // absorbs the reconnect burst where a client (e.g. a technician coming back
@@ -39,6 +45,7 @@ const registerSchema = z.object({
 const loginSchema = z.object({
     email: z.string().email(),
     password: z.string(),
+    code: z.string().max(20).optional(),
 });
 
 // Same strength rule as registration — reset and change must not be a back door
@@ -77,10 +84,12 @@ function hashToken(token: string): string {
 }
 
 export const authService = {
-    buildSessionPayload: (user: { id: string; companyId: string; role: string }): SessionTokenPayload => ({
+    buildSessionPayload: (user: { id: string; companyId: string; role: string; passwordHash: string }, sid: string = crypto.randomUUID()): SessionTokenPayload => ({
         userId: user.id,
         companyId: user.companyId,
         role: user.role,
+        pv: passwordVersion(user.passwordHash),
+        sid,
     }),
 
     createSessionTokens: (payload: SessionTokenPayload) => ({
@@ -91,13 +100,7 @@ export const authService = {
     storeRefreshToken: async (userId: string, companyId: string, rawToken: string) => {
         const tokenHash = hashToken(rawToken);
         const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-        // Upsert handles the race where parallel /auth/refresh calls within the
-        // same second produce identical JWTs (iat is 1s-resolution) → same hash.
-        await prisma.refreshToken.upsert({
-            where: { tokenHash },
-            update: { userId, companyId, expiresAt, revokedAt: null },
-            create: { userId, companyId, tokenHash, expiresAt },
-        });
+        await prisma.refreshToken.create({ data: { userId, companyId, tokenHash, expiresAt } });
     },
 
     revokeRefreshToken: async (rawToken: string) => {
@@ -108,12 +111,18 @@ export const authService = {
         });
     },
 
+    /**
+     * Ends sessions for good. Unlike a rotated token, an expired one gets no grace
+     * window, so this must also cover tokens that were rotated moments ago.
+     */
+    endSessions: async (where: { userId: string } | { tokenHash: string }) => {
+        const now = new Date();
+        await prisma.refreshToken.updateMany({ where, data: { revokedAt: now, expiresAt: now } });
+    },
+
     revokeAllUserTokens: async (userId: string) => {
-        await prisma.refreshToken.updateMany({
-            where: { userId, revokedAt: null },
-            data: { revokedAt: new Date() },
-        });
-        // Every session revoked (password reset/change): drop this user's push devices too.
+        await authService.endSessions({ userId });
+        socketService.disconnectUser(userId);
         await pushService.removeAllForUser(userId);
     },
 
@@ -123,14 +132,10 @@ export const authService = {
      * are removed by the caller.
      */
     revokeUserAccess: async (userId: string) => {
-        const now = new Date();
-        await prisma.refreshToken.updateMany({
-            where: { userId, revokedAt: null },
-            data: { revokedAt: now },
-        });
+        await authService.endSessions({ userId });
         await prisma.passwordResetToken.updateMany({
             where: { userId, usedAt: null },
-            data: { usedAt: now },
+            data: { usedAt: new Date() },
         });
         invalidateSessionUser(userId);
         socketService.disconnectUser(userId);
@@ -140,7 +145,7 @@ export const authService = {
         const tokenHash = hashToken(rawToken);
         const stored = await prisma.refreshToken.findUnique({ where: { tokenHash } });
         if (!stored) return false;
-        if (stored.expiresAt < new Date()) return false;
+        if (stored.expiresAt <= new Date()) return false;
         // Accept a freshly-rotated token within the grace window so concurrent
         // refreshes during a reconnect don't kill the session.
         if (stored.revokedAt && stored.revokedAt.getTime() < Date.now() - REFRESH_ROTATION_GRACE_MS) {
@@ -196,12 +201,20 @@ export const authService = {
             include: { company: true },
         });
 
-        if (!user || !(await bcrypt.compare(parsed.password, user.passwordHash))) {
+        const passwordOk = await bcrypt.compare(parsed.password, user?.passwordHash ?? NO_ACCOUNT_HASH);
+        if (!user || !passwordOk) {
             throw new AppError('Invalid email or password', StatusCodes.UNAUTHORIZED);
         }
 
         if (user.status !== 'ACTIVE') {
             throw new AppError('Account is inactive', StatusCodes.FORBIDDEN);
+        }
+
+        if (user.twoFactorEnabledAt) {
+            if (!parsed.code?.trim()) return { twoFactorRequired: true as const };
+            if (!(await consumeSecondFactor(user, parsed.code))) {
+                throw new AppError('That code is not right or was already used', StatusCodes.UNAUTHORIZED);
+            }
         }
 
         const payload = authService.buildSessionPayload(user);
@@ -232,23 +245,32 @@ export const authService = {
             include: { company: true },
         });
 
-        if (!user) {
+        if (!user || !isCurrentPassword(decoded, passwordVersion(user.passwordHash))) {
             throw new AppError('Session user not found', StatusCodes.UNAUTHORIZED);
         }
 
         await authService.revokeRefreshToken(refreshToken);
 
-        const payload = authService.buildSessionPayload(user);
+        const payload = authService.buildSessionPayload(user, decoded.sid);
         const tokens = authService.createSessionTokens(payload);
 
         await authService.storeRefreshToken(user.id, user.companyId, tokens.refreshToken);
+
+        // Sessions may have been ended between the check above and the store.
+        const previous = await prisma.refreshToken.findUnique({ where: { tokenHash: hashToken(refreshToken) } });
+        if (!previous || previous.expiresAt <= new Date()) {
+            await authService.endSessions({ tokenHash: hashToken(tokens.refreshToken) });
+            throw new AppError('Session revoked or expired', StatusCodes.UNAUTHORIZED);
+        }
 
         return { user, ...tokens };
     },
 
     logout: async (refreshToken: string) => {
         if (refreshToken) {
-            await authService.revokeRefreshToken(refreshToken);
+            await authService.endSessions({ tokenHash: hashToken(refreshToken) });
+            const sid = verifyRefreshToken(refreshToken)?.sid;
+            if (sid) socketService.disconnectSession(sid);
         }
     },
 
@@ -320,6 +342,8 @@ export const authService = {
                 data: { usedAt: new Date() },
             }),
         ]);
+
+        invalidateSessionUser(stored.userId);
 
         // A reset usually means the old password leaked or was forgotten on a
         // device that still holds a session, so drop every existing session.
@@ -415,6 +439,7 @@ export const authService = {
         return { user, ...tokens };
     },
 
+    /** Signs out every device, then returns a fresh session for the one making the change. */
     changePassword: async (userId: string, raw: unknown) => {
         const { currentPassword, newPassword } = changePasswordSchema.parse(raw);
 
@@ -425,9 +450,20 @@ export const authService = {
             throw new AppError('Current password is incorrect', StatusCodes.UNAUTHORIZED);
         }
 
-        await prisma.user.update({
-            where: { id: userId },
-            data: { passwordHash: await bcrypt.hash(newPassword, BCRYPT_ROUNDS) },
+        const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+        await prisma.user.update({ where: { id: userId }, data: { passwordHash } });
+        invalidateSessionUser(userId);
+        await prisma.passwordResetToken.updateMany({
+            where: { userId, usedAt: null },
+            data: { usedAt: new Date() },
         });
+
+        // Push devices stay: this phone's own alerts can't be told apart from the others.
+        await authService.endSessions({ userId });
+        socketService.disconnectUser(userId);
+
+        const tokens = authService.createSessionTokens(authService.buildSessionPayload({ ...user, passwordHash }));
+        await authService.storeRefreshToken(user.id, user.companyId, tokens.refreshToken);
+        return tokens;
     },
 };

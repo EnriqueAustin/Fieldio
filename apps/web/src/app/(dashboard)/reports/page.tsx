@@ -8,6 +8,7 @@ import { downloadCsv, csvMoney, csvDate, type CsvColumn } from "../../../lib/csv
 import { toast } from "../../../components/ui/use-toast";
 import { BarChart3, Clock, DollarSign, Download, FileCheck2, TrendingUp, Users } from "lucide-react";
 import { SageReconciliation } from "../../../components/finance/sage-reconciliation";
+import { formatZAR } from "../../../lib/utils";
 
 type Tab = "costing" | "timesheet" | "earnings" | "reconciliation";
 
@@ -17,10 +18,11 @@ interface JobCostRow {
     customer: string;
     tech: string | null;
     durationHours: number;
-    // Costs are real out-of-pocket: material = POs + expenses, plus labour only
-    // when the assigned tech has a cost rate. invoiceTotal is ex-VAT revenue.
-    costs: { material: number; expenses: number; purchaseOrders: number; labour: number; labourCosted: boolean; total: number };
+    // Same figures as the job page: material at cost price, receipts, and
+    // labour from the recorded hours. invoiceTotal is the ex-VAT billed value.
+    costs: { material: number; expenses: number; labour: number; labourCosted: boolean; total: number };
     invoiceTotal: number;
+    complete: boolean;
     profit: number;
     margin: number;
 }
@@ -107,7 +109,7 @@ export default function ReportsPage() {
         { key: "customers", path: "/finance/export/sage/customers", label: "Sage Customers", dated: false },
     ];
 
-    const fmt = (n: number) => `R ${n.toFixed(2)}`;
+    const fmt = (n: number) => formatZAR(n);
 
     // Filename suffix reflecting the selected range, e.g. "_2026-01-01_to_2026-01-31".
     const rangeSuffix = from || to ? `_${from || "start"}_to_${to || "today"}` : "";
@@ -227,8 +229,11 @@ export default function ReportsPage() {
             {tab === "costing" && costingData && (
                 <div className="space-y-4">
                     <p className="text-xs text-muted-foreground">
-                        Revenue is ex-VAT (invoice subtotal). Material cost is drawn from purchase orders and
-                        expenses{costingData.summary?.labourIncluded ? ", plus labour for techs with a cost rate" : " (labour is excluded — no tech cost rate is set)"}.
+                        Same figures as each job page: revenue is ex VAT, materials are at cost price, plus
+                        receipts and labour from the recorded hours
+                        {costingData.summary?.labourIncluded ? "" : " (no labour cost yet: set hourly cost rates under Team)"}.
+                        {costingData.summary?.incompleteJobs > 0 &&
+                            ` ${costingData.summary.incompleteJobs} job(s) have items or hours with no cost rate, so their margin is overstated.`}
                     </p>
                     <div className="grid gap-4 md:grid-cols-4">
                         <div className="surface-card p-5">
@@ -275,7 +280,7 @@ export default function ReportsPage() {
                                         <td className="px-4 py-3 text-sm">{j.customer}</td>
                                         <td className="px-4 py-3 text-sm">{j.tech || "—"}</td>
                                         <td className="px-4 py-3 text-sm text-right tabular-nums">{j.durationHours}h</td>
-                                        <td className="px-4 py-3 text-sm text-right tabular-nums">{fmt(j.costs.total)}</td>
+                                        <td className="px-4 py-3 text-sm text-right tabular-nums">{fmt(j.costs.total)}{!j.complete && <span title="Some cost data is missing" className="ml-1 text-amber-600">*</span>}</td>
                                         <td className="px-4 py-3 text-sm text-right tabular-nums">{fmt(j.invoiceTotal)}</td>
                                         <td className={`px-4 py-3 text-sm text-right tabular-nums font-medium ${j.profit >= 0 ? "text-emerald-600" : "text-rose-600"}`}>{fmt(j.profit)}</td>
                                         <td className={`px-4 py-3 text-sm text-right tabular-nums ${j.margin >= 0 ? "text-emerald-600" : "text-rose-600"}`}>{j.margin}%</td>

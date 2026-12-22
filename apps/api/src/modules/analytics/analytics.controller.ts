@@ -54,6 +54,14 @@ export const analyticsController = {
         res.status(StatusCodes.OK).json({ status: 'success', data: { stats } });
     },
 
+    getPeriodSummary: async (req: Request, res: Response) => {
+        const range = await parseRange(req.query, req.user!.companyId);
+        // Margin exposes cost data, so only finance roles get it.
+        const includeMargin = req.user!.role === 'ADMIN' || req.user!.role === 'ACCOUNTANT';
+        const summary = await analyticsService.getPeriodSummary(req.user!.companyId, range, { includeMargin });
+        res.status(StatusCodes.OK).json({ status: 'success', data: { summary } });
+    },
+
     getJobCosting: async (req: Request, res: Response) => {
         const range = await parseRange(req.query, req.user!.companyId);
         const report = await analyticsService.getJobCostingReport(req.user!.companyId, range);

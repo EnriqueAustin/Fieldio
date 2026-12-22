@@ -20,6 +20,7 @@ const TECH = 'user_test';
 function seedRecords() {
     fakePrisma.customer.seed([
         { id: 'cust_1', companyId: COMPANY, name: 'Copper Estates', email: 'c@x.test', phone: '+27820000000' },
+        { id: 'cust_old', companyId: COMPANY, name: 'Copper Archived', email: 'old@x.test', phone: '+27820000001', status: 'ARCHIVED' },
     ]);
     fakePrisma.job.seed([
         { id: 'job_1', companyId: COMPANY, techId: TECH, title: 'Copper geyser swap', status: 'ON_SITE', customer: { name: 'Copper Estates' } },
@@ -55,6 +56,14 @@ describe('GET /search role scoping', () => {
         expect(res.status).toBe(200);
         expect(res.body.data.invoices.length).toBeGreaterThan(0);
         expect(res.body.data.invoices[0].invoiceNumber).toBe('INV-Copper-01');
+    });
+
+    it('leaves archived customers out of the results', async () => {
+        const res = await request(app)
+            .get('/search?q=copper')
+            .set('Authorization', authHeader({ role: 'OFFICE' }));
+
+        expect(res.body.data.customers.map((c: { id: string }) => c.id)).toEqual(['cust_1']);
     });
 
     it('short-circuits on a term shorter than 2 characters', async () => {

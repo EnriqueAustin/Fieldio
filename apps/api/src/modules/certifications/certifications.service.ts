@@ -2,6 +2,11 @@ import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
+import { assertStoredFileUrl } from '../../services/stored-file';
+
+/** The certificates form leaves unused fields blank, so a blank link just means no file. */
+const storedDocument = (input: { documentUrl?: string }, companyId: string) =>
+    input.documentUrl ? { documentUrl: assertStoredFileUrl(input.documentUrl, companyId) } : {};
 
 const createCertSchema = z.object({
     userId: z.string().uuid(),
@@ -38,7 +43,7 @@ export const certificationService = {
         const user = await prisma.user.findFirst({ where: { id: parsed.userId, companyId } });
         if (!user) throw new AppError('User not found', StatusCodes.NOT_FOUND);
         return prisma.techCertification.create({
-            data: { companyId, ...parsed },
+            data: { ...parsed, companyId, ...storedDocument(parsed, companyId) },
         });
     },
 
@@ -46,7 +51,7 @@ export const certificationService = {
         const parsed = updateCertSchema.parse(input);
         const cert = await prisma.techCertification.findFirst({ where: { id, companyId } });
         if (!cert) throw new AppError('Certification not found', StatusCodes.NOT_FOUND);
-        return prisma.techCertification.update({ where: { id }, data: parsed });
+        return prisma.techCertification.update({ where: { id }, data: { ...parsed, ...storedDocument(parsed, companyId) } });
     },
 
     delete: async (id: string, companyId: string) => {

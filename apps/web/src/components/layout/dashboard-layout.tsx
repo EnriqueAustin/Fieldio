@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { cn, displayName } from "../../lib/utils";
+import { cn, displayName, formatZAR } from "../../lib/utils";
 import { LogOut, Search, ChevronsUpDown, Zap, Briefcase, FileText, User as UserIcon, Loader2, Menu } from "lucide-react";
 import { useAuthStore } from "../../store/auth";
 import api from "../../lib/api";
@@ -22,6 +22,7 @@ import { markNavPending, useNavPending } from "../../store/nav-pending";
 import { useQueryClient } from "@tanstack/react-query";
 import { PERSIST_KEY, unsyncedFieldActions } from "../../app/providers";
 import { clearDeviceDataForUser, countPendingPhotos } from "../../lib/offline-db";
+import { toast } from "../ui/use-toast";
 
 interface SearchResults {
     customers: Array<{ id: string; name: string; email: string | null; phone: string | null }>;
@@ -114,7 +115,7 @@ function GlobalSearch({ isTechnician = false }: { isTechnician?: boolean }) {
                                 <div>
                                     <div className="px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Jobs</div>
                                     {results.jobs.map((j) => (
-                                        <button key={j.id} onClick={() => go(`/jobs/${j.id}`)} className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-slate-50">
+                                        <button key={j.id} onClick={() => go(isTechnician ? `/?job=${j.id}` : `/jobs/${j.id}`)} className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-slate-50">
                                             <Briefcase className="h-4 w-4 text-slate-400 shrink-0" />
                                             <div className="min-w-0">
                                                 <div className="text-sm font-medium truncate">{j.title}</div>
@@ -132,7 +133,7 @@ function GlobalSearch({ isTechnician = false }: { isTechnician?: boolean }) {
                                             <FileText className="h-4 w-4 text-slate-400 shrink-0" />
                                             <div className="min-w-0">
                                                 <div className="text-sm font-medium truncate">{inv.invoiceNumber || inv.id.slice(0, 8)}</div>
-                                                <div className="text-xs text-muted-foreground truncate">R {Number(inv.total).toFixed(2)} · {inv.status}</div>
+                                                <div className="text-xs text-muted-foreground truncate">{formatZAR(inv.total)} · {inv.status}</div>
                                             </div>
                                         </button>
                                     ))}
@@ -163,6 +164,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         const isTech = user?.role === "TECHNICIAN";
         if (isTech) {
             const pending = unsyncedFieldActions(queryClient) + (await countPendingPhotos().catch(() => 0));
+            if (pending > 0 && navigator.onLine === false) {
+                // A confirm dialog is easy to dismiss by accident and there is no way to sync from here.
+                toast({
+                    title: "Can't log out while offline",
+                    description: `${pending === 1 ? "1 change hasn't" : `${pending} changes haven't`} synced yet and logging out would delete ${pending === 1 ? "it" : "them"}. Get signal, let everything sync, then log out.`,
+                    variant: "destructive",
+                });
+                return;
+            }
             if (pending > 0) {
                 const what = pending === 1 ? "1 change on this phone hasn't" : `${pending} changes on this phone haven't`;
                 const ok = window.confirm(

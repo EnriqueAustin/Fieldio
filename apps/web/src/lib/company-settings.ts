@@ -1,3 +1,6 @@
+// Kept local: scripts/test.ts loads this file under node without path resolution.
+const plainSpaces = (text: string) => text.replace(/[\u00a0\u202f]/g, ' ');
+
 export type CompanySettings = {
     regional: {
         homeMarket: 'ZA' | 'INTERNATIONAL';
@@ -32,6 +35,9 @@ export type CompanySettings = {
             merchantId?: string;
             merchantKey?: string;
             passphrase?: string;
+            /** The API never returns the secrets, only whether they are saved. */
+            merchantKeySaved?: boolean;
+            passphraseSaved?: boolean;
             sandbox: boolean;
         };
     };
@@ -62,6 +68,7 @@ export type CompanySettings = {
         showOnEstimates: boolean;
     };
     businessHours: BusinessHours;
+    closedDates: ClosedDate[];
     notifications: NotificationSettings;
     portal: {
         selfReschedule: {
@@ -83,6 +90,9 @@ export type DayHours = {
 export type DayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 
 export type BusinessHours = Record<DayKey, DayHours>;
+
+/** A one-off day the company does not work ("YYYY-MM-DD"). */
+export type ClosedDate = { date: string; reason?: string | null };
 
 export const defaultBusinessHours: BusinessHours = {
     mon: { open: true, start: '08:00', end: '17:00' },
@@ -330,6 +340,7 @@ export const defaultCompanySettings: CompanySettings = {
         enabled: false,
     },
     businessHours: defaultBusinessHours,
+    closedDates: [],
     notifications: defaultNotificationSettings,
     financing: {
         enabled: false,
@@ -428,6 +439,7 @@ export const normalizeCompanySettings = (input: unknown): CompanySettings => {
             };
             return acc;
         }, {} as BusinessHours),
+        closedDates: Array.isArray(merged.closedDates) ? merged.closedDates : [],
         notifications: {
             enabled: merged.notifications?.enabled ?? true,
             templates: NOTIFICATION_EVENT_KEYS.reduce((acc, key) => {
@@ -459,8 +471,10 @@ export const formatCurrency = (
     amount: number,
     settings: Pick<CompanySettings, 'regional'>
 ) =>
-    new Intl.NumberFormat(settings.regional.locale, {
-        style: 'currency',
-        currency: settings.regional.currency,
-        maximumFractionDigits: 2,
-    }).format(amount);
+    plainSpaces(
+        new Intl.NumberFormat(settings.regional.locale, {
+            style: 'currency',
+            currency: settings.regional.currency,
+            maximumFractionDigits: 2,
+        }).format(amount)
+    );

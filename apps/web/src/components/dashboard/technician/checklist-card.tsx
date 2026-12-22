@@ -14,6 +14,7 @@ export function ChecklistCard({ job, onToggle }: ChecklistCardProps) {
     const total = job.checklist.length;
     const done = job.checklist.filter((item) => item.isCompleted).length;
     const pct = total ? Math.round((done / total) * 100) : 0;
+    const requiredOpen = job.checklist.filter((item) => item.required && !item.isCompleted).length;
 
     return (
         <Card>
@@ -30,6 +31,11 @@ export function ChecklistCard({ job, onToggle }: ChecklistCardProps) {
                         </span>
                     )}
                 </div>
+                {requiredOpen > 0 && (
+                    <p className="text-xs font-medium text-amber-700">
+                        Finish the checklist: {requiredOpen} required {requiredOpen === 1 ? "item" : "items"} still open.
+                    </p>
+                )}
                 {total > 0 && (
                     <div className="h-1.5 overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
                         <div
@@ -80,6 +86,11 @@ export function ChecklistCard({ job, onToggle }: ChecklistCardProps) {
                                     }`}
                                 >
                                     {item.label}
+                                    {item.required && (
+                                        <span className="ml-2 rounded-full bg-amber-100 px-1.5 py-0.5 align-middle text-[10px] font-semibold uppercase tracking-wide text-amber-800 no-underline">
+                                            Required
+                                        </span>
+                                    )}
                                 </div>
                                 {item.completedAt && (
                                     <div className="text-xs text-muted-foreground">

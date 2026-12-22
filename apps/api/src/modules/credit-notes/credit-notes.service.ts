@@ -1,8 +1,11 @@
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
+import { assertOwned } from '../../utils/ownership';
 import { round2, supplierChargesVat } from '../invoices/invoices.service';
 import { normalizeCompanySettings } from '../company/company-settings';
+import { emailService } from '../../services/notifications/email.service';
+import { creditNotePdfService } from './credit-note-pdf.service';
 
 // Credit notes carry their own gap-free series, mirroring how invoices are
 // numbered: a configurable prefix + a zero-padded sequence. The next value is
@@ -24,10 +27,14 @@ const nextNumber = async (companyId: string) => {
 };
 
 export const creditNotesService = {
-    list: (companyId: string) =>
+    list: (companyId: string, filter: { invoiceId?: string; customerId?: string } = {}) =>
         prisma.creditNote.findMany({
-            where: { companyId },
-            include: { customer: { select: { id: true, name: true } }, invoice: { select: { id: true, invoiceNumber: true } } },
+            where: {
+                companyId,
+                ...(filter.invoiceId ? { invoiceId: filter.invoiceId } : {}),
+                ...(filter.customerId ? { customerId: filter.customerId } : {}),
+            },
+            include: { customer: { select: { id: true, name: true } }, invoice: { select: { id: true, invoiceNumber: true } }, refunds: { select: { id: true, amount: true, method: true, refundedAt: true } } },
             orderBy: { createdAt: 'desc' },
         }),
 
@@ -48,6 +55,7 @@ export const creditNotesService = {
         if (!input.customerId) throw new AppError('A customer is required', StatusCodes.BAD_REQUEST);
         const rawItems = Array.isArray(input.items) ? input.items : [];
         if (rawItems.length === 0) throw new AppError('At least one line item is required', StatusCodes.BAD_REQUEST);
+        await assertOwned(companyId, { customerId: input.customerId, invoiceId: input.invoiceId });
 
         // Normalise lines and freeze each line total (same shape as invoice items).
         const items = rawItems.map((i) => {
@@ -114,7 +122,12 @@ export const creditNotesService = {
     issue: async (id: string, companyId: string) => {
         const cn = await prisma.creditNote.findFirst({ where: { id, companyId } });
         if (!cn) throw new AppError('Credit note not found', StatusCodes.NOT_FOUND);
-        return prisma.creditNote.update({ where: { id }, data: { status: 'ISSUED', issuedAt: new Date() } });
+        const { count } = await prisma.creditNote.updateMany({
+            where: { id, companyId, status: 'DRAFT' },
+            data: { status: 'ISSUED', issuedAt: new Date() },
+        });
+        if (count === 0) throw new AppError('Only a draft credit note can be issued', StatusCodes.CONFLICT);
+        return prisma.creditNote.findFirst({ where: { id, companyId } });
     },
 
     /** Apply credit to an invoice (reduce balance + create payment record). */
@@ -122,25 +135,69 @@ export const creditNotesService = {
         const cn = await prisma.creditNote.findFirst({ where: { id, companyId } });
         if (!cn || !cn.invoiceId) throw new AppError('Credit note has no target invoice', StatusCodes.BAD_REQUEST);
         if (cn.status === 'APPLIED') throw new AppError('Already applied', StatusCodes.BAD_REQUEST);
+        if (cn.status !== 'ISSUED') throw new AppError('Issue the credit note before applying it', StatusCodes.CONFLICT);
 
         return prisma.$transaction(async (tx) => {
+            // Claiming the note first makes a second, simultaneous apply match nothing.
+            const claimed = await tx.creditNote.updateMany({
+                where: { id, companyId, status: 'ISSUED' },
+                data: { status: 'APPLIED', appliedAt: new Date() },
+            });
+            if (claimed.count === 0) throw new AppError('Already applied', StatusCodes.CONFLICT);
             const invoice = await tx.invoice.findFirst({ where: { id: cn.invoiceId!, companyId } });
             if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
             const newBalance = Math.max(0, Number(invoice.balance) - Number(cn.total));
             const fullyPaid = newBalance <= 0;
-            await tx.invoice.update({
-                where: { id: invoice.id },
+            const written = await tx.invoice.updateMany({
+                where: { id: invoice.id, balance: invoice.balance },
                 data: {
                     balance: newBalance,
                     status: fullyPaid ? 'PAID' : invoice.status,
                     paidAt: fullyPaid ? new Date() : invoice.paidAt,
                 },
             });
-            return tx.creditNote.update({ where: { id }, data: { status: 'APPLIED', appliedAt: new Date() } });
+            if (written.count === 0) throw new AppError('Invoice is being updated, please retry', StatusCodes.CONFLICT);
+            return tx.creditNote.findFirst({ where: { id, companyId } });
         });
     },
 
+    /** Email the credit note PDF to the customer. Drafts and voids are never sent. */
+    send: async (id: string, companyId: string) => {
+        const cn = await prisma.creditNote.findFirst({
+            where: { id, companyId },
+            include: { company: { select: { name: true } } },
+        });
+        if (!cn) throw new AppError('Credit note not found', StatusCodes.NOT_FOUND);
+        if (cn.status === 'DRAFT' || cn.status === 'VOID') {
+            throw new AppError('Issue the credit note before sending it', StatusCodes.BAD_REQUEST);
+        }
+        const { buffer, number, customerEmail, customerName } = await creditNotePdfService.render(id, companyId);
+        if (!customerEmail) throw new AppError('Customer has no email address', StatusCodes.BAD_REQUEST);
+
+        const result = await emailService.sendRawWithAttachments(
+            customerEmail,
+            `Credit note ${number} from ${(cn as any).company?.name ?? 'us'}`,
+            `Hi ${customerName},\n\nPlease find credit note ${number} attached.\n\nIf you have any questions, just reply to this email.`,
+            [{ filename: `${number}.pdf`, content: buffer, contentType: 'application/pdf' }],
+            companyId,
+        );
+        if (!result?.ok) throw new AppError('The credit note email could not be sent', StatusCodes.BAD_GATEWAY);
+        return { sentTo: customerEmail };
+    },
+
     void: async (id: string, companyId: string) => {
-        await prisma.creditNote.updateMany({ where: { id, companyId }, data: { status: 'VOID' } });
+        const refund = await prisma.refund.findFirst({ where: { creditNoteId: id, companyId } });
+        if (refund) throw new AppError('This credit note was refunded, so it can\'t be voided', StatusCodes.CONFLICT);
+        const { count } = await prisma.creditNote.updateMany({
+            where: { id, companyId, status: { in: ['DRAFT', 'ISSUED'] } },
+            data: { status: 'VOID' },
+        });
+        if (count === 0) {
+            const cn = await prisma.creditNote.findFirst({ where: { id, companyId }, select: { status: true } });
+            if (!cn) throw new AppError('Credit note not found', StatusCodes.NOT_FOUND);
+            if (cn.status === 'APPLIED') {
+                throw new AppError('This credit note was already taken off an invoice, so it can\'t be voided', StatusCodes.CONFLICT);
+            }
+        }
     },
 };

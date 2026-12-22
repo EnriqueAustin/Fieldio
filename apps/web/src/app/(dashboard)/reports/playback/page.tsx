@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import api from "../../../../lib/api";
 import { MapPin, Clock, Activity } from "lucide-react";
+import { formatTime } from "../../../../lib/utils";
 
 interface Tech { id: string; email: string; firstName?: string | null; lastName?: string | null }
 interface Ping { id: string; lat: number; lng: number; createdAt: string; accuracy?: number | null }
@@ -186,14 +187,14 @@ export default function PlaybackPage() {
                                             <p className="text-xs text-muted-foreground">{j.customer} · {j.address}</p>
                                         </td>
                                         <td className="px-4 py-3 text-xs">
-                                            {j.scheduledStart ? new Date(j.scheduledStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                                            {j.scheduledStart ? formatTime(j.scheduledStart) : '—'}
                                             {' → '}
-                                            {j.scheduledEnd ? new Date(j.scheduledEnd).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                                            {j.scheduledEnd ? formatTime(j.scheduledEnd) : '—'}
                                         </td>
                                         <td className="px-4 py-3 text-xs">
-                                            {j.actualStart ? new Date(j.actualStart).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                                            {j.actualStart ? formatTime(j.actualStart) : '—'}
                                             {' → '}
-                                            {j.actualEnd ? new Date(j.actualEnd).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                                            {j.actualEnd ? formatTime(j.actualEnd) : '—'}
                                         </td>
                                         <td className="px-4 py-3 text-sm tabular-nums">
                                             {j.onSiteMinutes != null ? `${j.onSiteMinutes} min` : '—'}

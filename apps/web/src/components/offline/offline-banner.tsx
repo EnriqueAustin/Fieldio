@@ -16,13 +16,26 @@ export function OfflineBanner() {
     const queryClient = useQueryClient();
     const [online, setOnline] = useState(true);
     const [counts, setCounts] = useState({ queued: 0, failed: 0 });
+    const [failedReason, setFailedReason] = useState<string | null>(null);
     const [justSynced, setJustSynced] = useState(false);
     const [outboxOpen, setOutboxOpen] = useState(false);
     const prevActive = useRef(0);
 
+    // onlineManager defaults to online and only flips on a browser event, so an
+    // app opened with no signal would read "Syncing…". navigator.onLine is the
+    // truth at load time.
     useEffect(() => {
-        setOnline(onlineManager.isOnline());
-        return onlineManager.subscribe((isOnline: boolean) => setOnline(isOnline));
+        const read = () => onlineManager.isOnline() && navigator.onLine !== false;
+        setOnline(read());
+        const unsubscribe = onlineManager.subscribe(() => setOnline(read()));
+        const onBrowserChange = () => setOnline(read());
+        window.addEventListener("offline", onBrowserChange);
+        window.addEventListener("online", onBrowserChange);
+        return () => {
+            unsubscribe();
+            window.removeEventListener("offline", onBrowserChange);
+            window.removeEventListener("online", onBrowserChange);
+        };
     }, []);
 
     useEffect(() => {
@@ -42,6 +55,11 @@ export function OfflineBanner() {
                     (m.state.status === "error" && isRetryableError(m.state.failureReason))
             ).length;
             setCounts({ queued, failed });
+            const firstFailed = field.find(
+                (m) => m.state.status === "error" && !isRetryableError(m.state.failureReason)
+            );
+            const reason = (firstFailed?.state.error as { response?: { data?: { message?: unknown } } } | null)?.response?.data?.message;
+            setFailedReason(failed === 1 && typeof reason === "string" ? reason : null);
 
             const active = queued + failed;
             if (prevActive.current > 0 && active === 0 && onlineManager.isOnline()) {
@@ -67,7 +85,9 @@ export function OfflineBanner() {
     if (failed > 0) {
         tone = "bg-rose-50 text-rose-800 border-rose-200";
         icon = <AlertTriangle className="h-4 w-4" />;
-        message = `${failed} change${failed !== 1 ? "s" : ""} failed to sync — tap to review`;
+        message = failedReason
+            ? `Not saved: ${failedReason}`
+            : `${failed} change${failed !== 1 ? "s" : ""} failed to sync — tap to review`;
     } else if (!online) {
         icon = <WifiOff className="h-4 w-4" />;
         message =

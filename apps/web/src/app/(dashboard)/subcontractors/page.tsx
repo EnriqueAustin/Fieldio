@@ -23,7 +23,7 @@ import {
     Mail,
     Wrench,
 } from "lucide-react";
-import { cn } from "../../../lib/utils";
+import { cn, formatDate } from "../../../lib/utils";
 
 interface Subcontractor {
     id: string;
@@ -138,8 +138,8 @@ export default function SubcontractorsPage() {
                         {(expiring ?? []).map((s: any) => (
                             <p key={s.id} className="text-xs text-amber-800">
                                 <span className="font-medium">{s.name}</span> —
-                                {s.licenseExpiry && new Date(s.licenseExpiry) <= new Date(Date.now() + 30 * 86400000) && ` License expires ${new Date(s.licenseExpiry).toLocaleDateString()}`}
-                                {s.insuranceExpiry && new Date(s.insuranceExpiry) <= new Date(Date.now() + 30 * 86400000) && ` Insurance expires ${new Date(s.insuranceExpiry).toLocaleDateString()}`}
+                                {s.licenseExpiry && new Date(s.licenseExpiry) <= new Date(Date.now() + 30 * 86400000) && ` License expires ${formatDate(s.licenseExpiry)}`}
+                                {s.insuranceExpiry && new Date(s.insuranceExpiry) <= new Date(Date.now() + 30 * 86400000) && ` Insurance expires ${formatDate(s.insuranceExpiry)}`}
                             </p>
                         ))}
                     </div>

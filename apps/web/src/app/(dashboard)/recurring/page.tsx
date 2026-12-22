@@ -11,7 +11,7 @@ import { Input } from "../../../components/ui/input";
 import { Label } from "../../../components/ui/label";
 import { Textarea } from "../../../components/ui/textarea";
 import { toast } from "../../../components/ui/use-toast";
-import { cn } from "../../../lib/utils";
+import { cn, formatDate } from "../../../lib/utils";
 import { useAuthStore } from "../../../store/auth";
 
 const FREQUENCIES = ["WEEKLY", "BIWEEKLY", "MONTHLY", "QUARTERLY", "SEMIANNUAL", "ANNUAL"] as const;
@@ -63,9 +63,6 @@ const toLocalInput = (iso: string | null): string => {
     const pad = (n: number) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
-
-const formatDate = (iso: string) =>
-    new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 function useDebounced<T>(value: T, ms: number): T {
     const [debounced, setDebounced] = useState(value);

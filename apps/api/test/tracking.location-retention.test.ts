@@ -139,7 +139,10 @@ describe('purgeOldLocationPings', () => {
         const kept = seedPing(3);
 
         expect(await purgeOldLocationPings(90, 2)).toBe(5);
+        // remainingIds() reads through the same spy, so take the purge's reads first.
+        const purgeReads = [...findMany.mock.calls] as any[];
 
+        expect(purgeReads).toHaveLength(3);
         expect(await remainingIds()).toEqual([kept]);
         // 2 + 2 + 1: three deletes, each limited to one batch of ids.
         expect(deleteMany).toHaveBeenCalledTimes(3);
@@ -149,7 +152,7 @@ describe('purgeOldLocationPings', () => {
         // The first batch is the oldest pings.
         expect((deleteMany.mock.calls[0] as any)[0].where.id.in.sort()).toEqual([oldIds[3], oldIds[4]].sort());
         // Each read asks for the oldest rows past the cutoff, one batch at a time.
-        for (const [args] of findMany.mock.calls as any[]) {
+        for (const [args] of purgeReads) {
             expect(args.take).toBe(2);
             expect(args.orderBy).toEqual({ createdAt: 'asc' });
             expect(args.where.createdAt.lt).toBeInstanceOf(Date);

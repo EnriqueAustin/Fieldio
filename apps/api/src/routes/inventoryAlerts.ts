@@ -40,8 +40,8 @@ inventoryAlertsRouter.post('/:id/resolve', restrictTo('ADMIN', 'OFFICE', 'DISPAT
     res.status(StatusCodes.OK).json({ status: 'success' });
 }));
 
-inventoryAlertsRouter.post('/run-now', restrictTo('ADMIN'), catchAsync(async (_req: Request, res: Response) => {
-    const r = await inventoryAlertsService.runSweep();
+inventoryAlertsRouter.post('/run-now', restrictTo('ADMIN'), catchAsync(async (req: Request, res: Response) => {
+    const r = await inventoryAlertsService.runSweep(req.user!.companyId);
     res.status(StatusCodes.OK).json({ status: 'success', data: r });
 }));
 

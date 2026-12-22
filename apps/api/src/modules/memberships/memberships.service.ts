@@ -1,6 +1,7 @@
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
+import { assertOwned } from '../../utils/ownership';
 import { z } from 'zod';
 
 const createTierSchema = z.object({
@@ -101,6 +102,7 @@ export const membershipService = {
             where: { id: parsed.tierId, companyId, active: true },
         });
         if (!tier) throw new AppError('Membership tier not found or inactive', StatusCodes.BAD_REQUEST);
+        await assertOwned(companyId, { customerId: parsed.customerId });
 
         const intervalMonths = tier.interval === 'MONTHLY' ? 1 : tier.interval === 'QUARTERLY' ? 3 : 12;
         const nextBilling = new Date(parsed.startDate);

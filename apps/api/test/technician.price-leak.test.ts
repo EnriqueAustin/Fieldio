@@ -294,11 +294,11 @@ describe('GET /company/me', () => {
         expect(res.body.data.company.settings.billing.eftDetails.accountNumber).toBe('123456789');
     });
 
-    it('admin still sees the secrets it edits', async () => {
+    it('tells an admin the secrets are saved without returning them', async () => {
         const res = await request(app).get('/company/me').set('Authorization', admin);
         const payFast = res.body.data.company.settings.billing.payFast;
-        expect(payFast.merchantKey).toBe('secret-key');
-        expect(payFast.passphrase).toBe('secret-pass');
+        expect(payFast).toMatchObject({ merchantKeySaved: true, passphraseSaved: true });
+        expect(JSON.stringify(res.body)).not.toMatch(/secret-key|secret-pass/);
     });
 
     it('non-admins cannot write settings', async () => {

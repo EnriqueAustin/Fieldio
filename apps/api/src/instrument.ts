@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/node';
+import { maskLinkTokens } from './utils/log-url';
 import dotenv from 'dotenv';
 
 // Same root .env the config loads; needed here because this runs first.
@@ -23,9 +24,12 @@ if (dsn) {
             if (event.request) {
                 delete event.request.data;
                 delete event.request.cookies;
+                delete event.request.query_string;
+                if (event.request.url) event.request.url = maskLinkTokens(event.request.url);
                 if (event.request.headers) {
                     delete event.request.headers.authorization;
                     delete event.request.headers.cookie;
+                    delete event.request.headers.referer;
                 }
             }
             if (event.user) event.user = { id: event.user.id };
@@ -40,7 +44,7 @@ export function reportError(err: unknown, context?: { method?: string; path?: st
     Sentry.withScope((scope) => {
         if (context?.userId) scope.setUser({ id: context.userId });
         if (context?.companyId) scope.setTag('companyId', context.companyId);
-        if (context?.method && context?.path) scope.setTag('route', `${context.method} ${context.path}`);
+        if (context?.method && context?.path) scope.setTag('route', `${context.method} ${maskLinkTokens(context.path)}`);
         Sentry.captureException(err);
     });
 }

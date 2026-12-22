@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { vansController } from '../modules/vans/vans.controller';
+import { assertVanVisible } from '../modules/vans/vans.service';
 import { vanServiceService } from '../modules/vans/van-service.service';
 import { requireUser, restrictTo } from '../middleware/auth';
 import { idempotency } from '../middleware/idempotency';
@@ -32,10 +33,11 @@ vanRouter.get('/:id/service-logs', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), 
     res.status(StatusCodes.OK).json({ status: 'success', data: { logs } });
 }));
 vanRouter.post('/:id/service-logs', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'TECHNICIAN'), catchAsync(async (req: Request, res: Response) => {
+    await assertVanVisible(req.params.id, req.user!.companyId, req.user!);
     const log = await vanServiceService.addLog(req.params.id, req.user!.companyId, req.user!.userId, req.body);
     res.status(StatusCodes.CREATED).json({ status: 'success', data: { log } });
 }));
-vanRouter.post('/service-alerts/run-now', restrictTo('ADMIN'), catchAsync(async (_req: Request, res: Response) => {
-    const r = await vanServiceService.runSweep();
+vanRouter.post('/service-alerts/run-now', restrictTo('ADMIN'), catchAsync(async (req: Request, res: Response) => {
+    const r = await vanServiceService.runSweep(req.user!.companyId);
     res.status(StatusCodes.OK).json({ status: 'success', data: r });
 }));

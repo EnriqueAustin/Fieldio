@@ -1,6 +1,7 @@
 import { prisma } from "@fieldio/database";
 import { StatusCodes } from "http-status-codes";
 import { AppError } from "../../middleware/error";
+import { findClosedDate, type ClosedDate } from "../company/closed-dates";
 import { normalizeCompanySettings } from "../company/company-settings";
 import { localYmd, zonedInstant } from "../portal/portal-reschedule";
 import type { BusinessHours } from "../bookings/booking-slots";
@@ -45,6 +46,7 @@ export function computeFreeSlots(opts: {
   minNoticeMin?: number;
   /** First local day to scan (month is 0-based); defaults to today. */
   startDay?: { y: number; m: number; d: number };
+  closedDates?: ClosedDate[];
 }): FreeSlot[] {
   const { businessHours, timeZone, now, durationMin, techIds, busyByTech } =
     opts;
@@ -58,6 +60,15 @@ export function computeFreeSlots(opts: {
 
   for (let i = 0; i <= horizonDays && out.length < limit; i++) {
     const day = new Date(Date.UTC(today.y, today.m, today.d + i));
+    if (
+      findClosedDate(
+        opts.closedDates,
+        day.getUTCFullYear(),
+        day.getUTCMonth() + 1,
+        day.getUTCDate(),
+      )
+    )
+      continue;
     const hours = businessHours[DAY_KEYS[day.getUTCDay()]];
     if (!hours?.open) continue;
     const open = toMinutes(hours.start);
@@ -113,7 +124,14 @@ const parseDay = (date: string) => {
 export async function findFreeSlots(
   companyId: string,
   durationMin: number,
-  opts: { date?: string; techId?: string; now?: Date } = {},
+  opts: {
+    date?: string;
+    techId?: string;
+    now?: Date;
+    perDay?: number;
+    limit?: number;
+    minNoticeMin?: number;
+  } = {},
 ) {
   const now = opts.now ?? new Date();
   const day = opts.date ? parseDay(opts.date) : undefined;
@@ -208,6 +226,7 @@ export async function findFreeSlots(
 
   const slots = computeFreeSlots({
     businessHours: settings.businessHours as BusinessHours,
+    closedDates: settings.closedDates,
     timeZone,
     now,
     durationMin,
@@ -215,6 +234,9 @@ export async function findFreeSlots(
     busyByTech,
     horizonDays,
     ...(day ? { startDay: day, perDay: 48, limit: 48 } : {}),
+    ...(opts.perDay !== undefined ? { perDay: opts.perDay } : {}),
+    ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+    ...(opts.minNoticeMin !== undefined ? { minNoticeMin: opts.minNoticeMin } : {}),
   });
   const nameOf = new Map(
     techs.map((t) => [

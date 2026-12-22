@@ -179,7 +179,7 @@ describe('POST /digital-forms/submissions (CoC gating)', () => {
         const res = await request(app)
             .post('/digital-forms/submissions')
             .set('Authorization', authHeader({ role: 'TECHNICIAN', userId: TECH }))
-            .send({ templateId: TPL_COC, jobId: JOB, data: { pressure: '2bar' }, signatureUrl: 'sig.png' });
+            .send({ templateId: TPL_COC, jobId: JOB, data: { pressure: '2bar' }, signatureUrl: 'data:image/png;base64,AAAA' });
 
         expect(res.status).toBe(201);
         expect(res.body.data.submission.templateId).toBe(TPL_COC);

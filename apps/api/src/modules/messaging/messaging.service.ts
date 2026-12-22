@@ -1,11 +1,21 @@
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
+import { z } from 'zod';
+import { assertOwned } from '../../utils/ownership';
 import { socketService } from '../../services/socket.service';
 import { smsService } from '../../services/notifications/sms.service';
 import { whatsappService } from '../../services/notifications/whatsapp.service';
 
 type Channel = 'SMS' | 'WHATSAPP';
+
+const sendSchema = z.object({
+    phone: z.string().trim().min(1).max(40),
+    body: z.string().trim().min(1).max(4000),
+    channel: z.enum(['SMS', 'WHATSAPP']).optional(),
+    customerId: z.string().min(1).nullish(),
+    jobId: z.string().min(1).nullish(),
+});
 
 const normalizePhone = (p: string) => p.replace(/[^0-9+]/g, '');
 
@@ -47,8 +57,10 @@ export const messagingService = {
     send: async (
         companyId: string,
         userId: string,
-        opts: { phone: string; body: string; channel?: Channel; customerId?: string; jobId?: string }
+        input: unknown
     ) => {
+        const opts = sendSchema.parse(input);
+        await assertOwned(companyId, { customerId: opts.customerId, jobId: opts.jobId });
         const phone = normalizePhone(opts.phone);
         const channel = opts.channel ?? 'SMS';
 

@@ -14,6 +14,7 @@ interface SearchActor {
  * Technicians are deliberately restricted, mirroring the price-hiding rule the
  * rest of the stack enforces server-side:
  *   - invoices are never returned (they carry monetary totals techs must not see);
+ *   - customers are limited to those they have a job for;
  *   - jobs are limited to the ones assigned to the tech (directly or via their van),
  *     so search can't be used to browse other crews' work.
  */
@@ -51,6 +52,8 @@ export const searchService = {
                 where: {
                     companyId,
                     deletedAt: null,
+                    status: { not: 'ARCHIVED' },
+                    ...(isTechnician ? { jobs: { some: { deletedAt: null, ...jobAssignment } } } : {}),
                     OR: [
                         { name: insensitive },
                         { email: insensitive },

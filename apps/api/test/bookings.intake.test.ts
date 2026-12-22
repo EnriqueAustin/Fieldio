@@ -13,6 +13,7 @@ vi.mock("../src/services/notifications/notification.service", () => ({
   notificationService: {
     notifyCustomer: vi.fn(),
     notifyUser: vi.fn(),
+    notifyStaff: vi.fn().mockResolvedValue(undefined),
     notify: vi.fn(),
   },
 }));
@@ -201,6 +202,39 @@ describe("POST /public/bookings/:companyId", () => {
       description: "Blocked drain",
     });
     expect(long.status).toBe(400);
+  });
+});
+
+describe("POST /public/bookings/:companyId validation", () => {
+  const valid = { name: "Jabu", description: "Blocked kitchen drain" };
+
+  it("rejects letters and too-short numbers as a phone, with a message the customer can read", async () => {
+    for (const phone of ["abcdefg", "082 abc 4567", "12345", "1234567"]) {
+      const res = await submit({ ...valid, phone });
+      expect(res.status).toBe(400);
+      expect(res.body.errors).toEqual([
+        { field: "phone", message: expect.stringContaining("valid phone number") },
+      ]);
+    }
+    expect(fakePrisma.bookingRequest.rows).toHaveLength(0);
+  });
+
+  it("accepts SA formats and international numbers", async () => {
+    for (const phone of ["0821234567", "082 123 4567", "+27 82 123 4567", "(082) 123-4567", "+44 7700 900123"]) {
+      expect((await submit({ ...valid, phone })).status).toBe(201);
+    }
+  });
+
+  it("names the field and the limit when text is too long", async () => {
+    const res = await submit({ ...valid, phone: "0821234567", description: "x".repeat(2001) });
+    expect(res.status).toBe(400);
+    expect(res.body.errors[0]).toEqual({ field: "description", message: expect.stringContaining("2000") });
+  });
+
+  it("tells a customer how to opt out in the first SMS", async () => {
+    await submit({ ...valid, phone: "0821234567" });
+    await flush();
+    expect(sendSms.mock.calls[0][1]).toMatch(/Reply STOP to opt out\.$/);
   });
 });
 

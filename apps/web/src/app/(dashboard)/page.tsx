@@ -20,12 +20,13 @@ import { DispatchView } from "../../components/dashboard/dispatch-view";
 import { SalesView } from "../../components/dashboard/sales-view";
 import { useAuthStore } from "../../store/auth";
 import { Avatar, AvatarFallback } from "../../components/ui/avatar";
-import { cn, displayName, firstNameOf } from "../../lib/utils";
+import { cn, displayName, firstNameOf, formatZAR, formatDayMonth } from "../../lib/utils";
 import { LineAreaChart, type LineAreaPoint } from "../../components/dashboard/charts/line-area-chart";
 import { StackedBarChart } from "../../components/dashboard/charts/stacked-bar-chart";
 import { FunnelChart } from "../../components/dashboard/charts/funnel-chart";
 import { EmptyState, SkeletonShell, StatCard, StatusPill, formatMoney } from "../../components/dashboard/shared";
 import { AgedDebtorsCard } from "../../components/invoices/aged-debtors";
+import { WeekSummaryCard } from "../../components/dashboard/week-summary-card";
 
 const JOB_STATUS_SERIES = [
     { key: "COMPLETED", label: "Completed", color: "#059669" },
@@ -63,7 +64,7 @@ function HomeViewToggle({ value, onChange }: { value: HomeView; onChange: (v: Ho
 }
 
 function weekLabel(iso: string) {
-    return new Date(iso).toLocaleDateString("en-ZA", { day: "2-digit", month: "short" });
+    return formatDayMonth(iso);
 }
 
 interface DashboardStats {
@@ -170,6 +171,8 @@ export default function DashboardPage() {
                 </div>
             </div>
 
+            <WeekSummaryCard />
+
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                 <Link href="/invoices/overdue">
                     <StatCard
@@ -230,7 +233,7 @@ export default function DashboardPage() {
                     <p className="mb-3 mt-0.5 text-xs text-muted-foreground">Weekly invoiced revenue, last 90 days</p>
                     <LineAreaChart
                         data={(series?.weeks ?? []).map((w: any): LineAreaPoint => ({ label: weekLabel(w.weekStart), value: w.revenue }))}
-                        formatValue={(n) => `R ${Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 })}`}
+                        formatValue={(n) => formatZAR(n, { decimals: 0 })}
                         title="Revenue by week"
                     />
                 </div>
@@ -239,7 +242,7 @@ export default function DashboardPage() {
                     <p className="mb-3 mt-0.5 text-xs text-muted-foreground">Sent → approved → converted</p>
                     {series?.funnel ? (
                         <FunnelChart
-                            formatValue={(n) => `R ${Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 })}`}
+                            formatValue={(n) => formatZAR(n, { decimals: 0 })}
                             stages={[
                                 { label: "Sent", count: series.funnel.sent.count, value: series.funnel.sent.value, color: "#2563eb", href: "/estimates?status=SENT" },
                                 { label: "Approved", count: series.funnel.approved.count, value: series.funnel.approved.value, color: "#7c3aed", href: "/estimates?status=APPROVED" },

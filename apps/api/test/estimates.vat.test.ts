@@ -46,7 +46,7 @@ function seedCustomerAndJob() {
         { id: 'cust_1', companyId: COMPANY, name: 'Acme', email: 'a@acme.test', phone: null },
     ]);
     fakePrisma.job.seed([
-        { id: 'job_1', companyId: COMPANY, customerId: 'cust_1', projectId: null },
+        { id: 'job_1', companyId: COMPANY, customerId: 'cust_1', projectId: null, techId: 'user_test' },
     ]);
     fakePrisma.priceBookItem.seed([
         { id: 'pb_a', companyId: COMPANY, name: 'Call-out', unitPrice: 100 },

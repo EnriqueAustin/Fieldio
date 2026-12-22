@@ -165,6 +165,22 @@ describe('GET /finance/export/sage/payments', () => {
             ['REVERSAL', '2026-12-09', '-300.00'],
         ]);
     });
+
+    it('exports a refund as a negative row on the day it was paid back', async () => {
+        const refund = (over: Record<string, any>) => ({
+            companyId: COMPANY, amount: 250, method: 'EFT', reference: 'FNB 881', refundedAt: D('2026-12-10T10:00:00Z'),
+            customer: { name: 'Acme' }, invoice: { invoiceNumber: 'INV-00003', customerName: 'Acme' }, creditNote: null, ...over,
+        });
+        fakePrisma.refund.seed([
+            refund({ id: 'r1' }),
+            refund({ id: 'r2', refundedAt: D('2027-01-04T10:00:00Z') }),
+            refund({ id: 'r3', companyId: 'company_2' }),
+        ]);
+        const res = await request(app).get('/finance/export/sage/payments?from=2026-12-01&to=2026-12-31').set('Authorization', office());
+        expect(rows(res.text)).toHaveLength(1);
+        expect(res.text).toContain('-250.00');
+        expect(res.text).toMatch(/REFUND,2026-12-10,.*INV-00003.*FNB 881.*EFT/);
+    });
 });
 
 describe('GET /finance/export/sage/expenses', () => {
@@ -178,5 +194,19 @@ describe('GET /finance/export/sage/expenses', () => {
         expect(res.text).not.toContain('amazonaws');
         expect(res.text).toContain('HasReceipt');
         expect(rows(res.text)[0].at(-1)).toBe('Yes');
+    });
+});
+
+describe('GET /finance/export/sage/customers', () => {
+    it('leaves archived customers out of the export', async () => {
+        fakePrisma.customer.seed([
+            { id: 'c_active', companyId: COMPANY, name: 'Acme', email: 'a@x.test', phone: null, status: 'ACTIVE', deletedAt: null, properties: [] },
+            { id: 'c_old', companyId: COMPANY, name: 'Gone Ltd', email: 'g@x.test', phone: null, status: 'ARCHIVED', deletedAt: null, properties: [] },
+        ]);
+        const res = await request(app).get('/finance/export/sage/customers').set('Authorization', office());
+
+        expect(res.status).toBe(200);
+        expect(res.text).toContain('Acme');
+        expect(res.text).not.toContain('Gone Ltd');
     });
 });

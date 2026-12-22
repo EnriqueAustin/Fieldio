@@ -12,10 +12,14 @@ export interface CsvColumn<Row> {
     value: (row: Row) => string | number | null | undefined;
 }
 
+/** Stops a spreadsheet running text as a formula; amounts and +27 phone numbers stay as they are. */
+const neutralise = (s: string) =>
+    /^[=+\-@\t\r]/.test(s) && !/^[+-]?[\d\s().-]*$/.test(s) ? `'${s}` : s;
+
 /** Quote one field per RFC-4180. */
 function escapeField(value: string | number | null | undefined): string {
     if (value === null || value === undefined) return "";
-    const s = String(value);
+    const s = typeof value === "number" ? String(value) : neutralise(value);
     return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

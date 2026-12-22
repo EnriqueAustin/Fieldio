@@ -22,6 +22,7 @@ export const bulkJobsSchema = z.discriminatedUnion("action", [
     action: z.literal("reschedule"),
     jobIds,
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    notifyCustomer: z.boolean().optional().default(false),
   }),
   z.object({ action: z.literal("complete"), jobIds }),
   z.object({
@@ -107,6 +108,7 @@ export async function runBulkJobAction(
         await schedulingService.updateSchedule(id, companyId, {
           scheduledStart: w.scheduledStart.toISOString(),
           scheduledEnd: w.scheduledEnd ? w.scheduledEnd.toISOString() : null,
+          notifyCustomer: input.notifyCustomer,
         });
       } else if (input.action === "complete") {
         await jobsService.completeByOffice(id, companyId, userId);

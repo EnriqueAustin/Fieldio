@@ -30,6 +30,9 @@ import { EstimateOptionsPanel } from "../../../../components/estimates/estimate-
 import { CreateEstimateDialog } from "../../../../components/estimates/create-estimate-dialog";
 import { useToast } from "../../../../hooks/use-toast";
 import { DeclineQuoteDialog, QuoteViewedNote, declineReasonLabel } from "../../../../components/estimates/quote-engagement";
+import { JobTypeSelect } from "../../../../components/jobs/job-type-select";
+import { quoteRef } from "../../../../lib/doc-numbers";
+import { formatZAR, formatDate } from "../../../../lib/utils";
 
 interface LineItem {
     name: string;
@@ -41,6 +44,8 @@ interface LineItem {
 
 interface Estimate {
     id: string;
+    number?: number | null;
+    template?: { id: string; name: string } | null;
     status: string;
     subtotal: string | null;
     tax: string | null;
@@ -60,15 +65,6 @@ interface Estimate {
     declineReason: string | null;
     declineNote: string | null;
     customer: { id: string; name: string; email: string | null; phone: string | null };
-}
-
-function formatCurrency(val: number) {
-    return new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(val);
-}
-
-function formatDate(d: string | null) {
-    if (!d) return "—";
-    return new Date(d).toLocaleDateString("en-ZA", { day: "2-digit", month: "short", year: "numeric" });
 }
 
 export default function EstimateDetailPage() {
@@ -121,33 +117,40 @@ export default function EstimateDetailPage() {
             toast({ title: "Could not approve", description: e?.response?.data?.message ?? "", variant: "destructive" }),
     });
 
-    // Customers with several sites must pick where the job is.
-    const [sitePicker, setSitePicker] = useState<{ id: string; label: string }[] | null>(null);
+    // Converting asks for the job type (it decides the required forms and
+    // checklist) and, for a customer with several sites, where the job is.
+    const [converting, setConverting] = useState(false);
+    const [sites, setSites] = useState<{ id: string; label: string }[] | null>(null);
     const [siteId, setSiteId] = useState("");
+    const [jobTypeId, setJobTypeId] = useState("");
     const startConvert = async () => {
+        setJobTypeId(data?.template?.id ?? "");
+        setSiteId("");
+        setSites(null);
+        setConverting(true);
         try {
             const customer = await api
                 .get(`/customers/${data!.customer.id}`)
                 .then((r) => r.data.data.customer as { properties?: { id: string; addressLine1: string; city: string; name?: string | null }[] });
-            const sites = customer.properties ?? [];
-            if (sites.length > 1) {
-                setSitePicker(sites.map((p) => ({ id: p.id, label: [p.name, p.addressLine1, p.city].filter(Boolean).join(", ") })));
-                setSiteId("");
-                return;
-            }
-            convert.mutate(sites[0]?.id);
+            const list = (customer.properties ?? []).map((p) => ({ id: p.id, label: [p.name, p.addressLine1, p.city].filter(Boolean).join(", ") }));
+            setSites(list);
+            if (list.length === 1) setSiteId(list[0].id);
         } catch {
-            convert.mutate(undefined);
+            setSites([]);
         }
     };
 
     const convert = useMutation({
-        mutationFn: (propertyId?: string) =>
+        mutationFn: () =>
             api
-                .post(`/finance/estimates/${id}/convert`, propertyId ? { propertyId } : {})
+                .post(`/finance/estimates/${id}/convert`, {
+                    ...(siteId ? { propertyId: siteId } : {}),
+                    ...(jobTypeId ? { templateId: jobTypeId } : {}),
+                })
                 .then((r) => r.data.data.job),
         onSuccess: (job: { id: string }) => {
             invalidate();
+            setConverting(false);
             toast({ title: "Converted to job" });
             router.push(`/jobs/${job.id}`);
         },
@@ -205,12 +208,13 @@ export default function EstimateDetailPage() {
             <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-3">
-                        <h1 className="page-title">Quote #{data.id.slice(0, 8)}</h1>
+                        <h1 className="page-title">Quote {quoteRef(data)}</h1>
                         <StatusPill status={data.status} />
                     </div>
                     <p className="page-subtitle">
                         {data.customer.name}
                         {data.customer.email ? ` · ${data.customer.email}` : ""}
+                        {data.template ? ` · ${data.template.name}` : ""}
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -237,37 +241,7 @@ export default function EstimateDetailPage() {
                             Convert to job
                         </Button>
                     )}
-                    {sitePicker && (
-                        <div className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50/60 p-2 sm:w-auto">
-                            <span className="text-sm font-medium">Which site?</span>
-                            <select
-                                aria-label="Job site"
-                                value={siteId}
-                                onChange={(e) => setSiteId(e.target.value)}
-                                className="h-9 max-w-[280px] rounded-md border border-input bg-background px-2 text-sm"
-                            >
-                                <option value="">Choose a site…</option>
-                                {sitePicker.map((s) => (
-                                    <option key={s.id} value={s.id}>
-                                        {s.label}
-                                    </option>
-                                ))}
-                            </select>
-                            <Button
-                                size="sm"
-                                disabled={!siteId || convert.isPending}
-                                onClick={() => {
-                                    convert.mutate(siteId);
-                                    setSitePicker(null);
-                                }}
-                            >
-                                Create job
-                            </Button>
-                            <Button size="sm" variant="ghost" onClick={() => setSitePicker(null)}>
-                                Cancel
-                            </Button>
-                        </div>
-                    )}
+
                     {data.jobId && (
                         <Button asChild variant="outline" className="gap-1.5">
                             <Link href={`/jobs/${data.jobId}`}>
@@ -292,7 +266,7 @@ export default function EstimateDetailPage() {
             <div className="grid gap-4 md:grid-cols-3">
                 <div className="surface-card p-4">
                     <div className="text-xs text-muted-foreground">Total{vatRegistered ? " (incl. VAT)" : ""}</div>
-                    <div className="text-2xl font-bold mt-0.5">{formatCurrency(Number(data.total))}</div>
+                    <div className="text-2xl font-bold mt-0.5">{formatZAR(Number(data.total))}</div>
                     {isLegacy && (
                         <div className="text-[11px] text-muted-foreground mt-0.5">VAT not itemised</div>
                     )}
@@ -333,8 +307,61 @@ export default function EstimateDetailPage() {
                     items: data.items,
                     validUntil: data.validUntil,
                     status: data.status,
+                    template: data.template ?? null,
                 }}
             />
+
+            <Dialog open={converting} onOpenChange={setConverting}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Create job from quote</DialogTitle>
+                        <DialogDescription>The job gets the quote&apos;s line items.</DialogDescription>
+                    </DialogHeader>
+                    <div className="space-y-4">
+                        <div className="space-y-1.5">
+                            <Label htmlFor="convert-job-type">Job type</Label>
+                            <JobTypeSelect id="convert-job-type" value={jobTypeId} onChange={setJobTypeId} current={data.template} />
+                            {!jobTypeId && (
+                                <p className="text-xs text-amber-700">
+                                    Without a job type, no checklist or required form (such as a CoC) applies to this job. You can set it later on the job.
+                                </p>
+                            )}
+                        </div>
+                        {sites === null ? (
+                            <div className="text-sm text-muted-foreground">Loading sites…</div>
+                        ) : sites.length > 1 ? (
+                            <div className="space-y-1.5">
+                                <Label htmlFor="convert-site">Site</Label>
+                                <select
+                                    id="convert-site"
+                                    value={siteId}
+                                    onChange={(e) => setSiteId(e.target.value)}
+                                    className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                                >
+                                    <option value="">Choose a site…</option>
+                                    {sites.map((s) => (
+                                        <option key={s.id} value={s.id}>
+                                            {s.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        ) : null}
+                    </div>
+                    <div className="flex justify-end gap-2 pt-2">
+                        <Button variant="outline" onClick={() => setConverting(false)}>
+                            Cancel
+                        </Button>
+                        <Button
+                            disabled={sites === null || (sites.length > 1 && !siteId) || convert.isPending}
+                            onClick={() => convert.mutate()}
+                        >
+                            {convert.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                            Create job
+                        </Button>
+                    </div>
+                </DialogContent>
+            </Dialog>
 
             {/* Line items */}
             <div className="surface-card overflow-hidden">
@@ -363,30 +390,30 @@ export default function EstimateDetailPage() {
                                     <span className="truncate">
                                         {item.name} <span className="text-muted-foreground">× {item.quantity}</span>
                                     </span>
-                                    <span className="font-medium">{formatCurrency(Number(item.total))}</span>
+                                    <span className="font-medium">{formatZAR(Number(item.total))}</span>
                                 </div>
                             ))}
                         </div>
                         {isLegacy ? (
                             <div className="px-5 py-3 border-t border-border/60 bg-slate-50/70 flex items-center justify-between text-sm">
                                 <span className="text-muted-foreground">Total</span>
-                                <span className="font-semibold">{formatCurrency(Number(data.total))}</span>
+                                <span className="font-semibold">{formatZAR(Number(data.total))}</span>
                             </div>
                         ) : (
                             <div className="px-5 py-3 border-t border-border/60 bg-slate-50/70 space-y-1 text-sm">
                                 <div className="flex items-center justify-between">
                                     <span className="text-muted-foreground">Subtotal (excl. VAT)</span>
-                                    <span className="font-medium tabular-nums">{formatCurrency(subtotal)}</span>
+                                    <span className="font-medium tabular-nums">{formatZAR(subtotal)}</span>
                                 </div>
                                 {vatRegistered && (
                                     <div className="flex items-center justify-between">
                                         <span className="text-muted-foreground">{taxLabel} @ {taxRate}%</span>
-                                        <span className="font-medium tabular-nums">{formatCurrency(tax)}</span>
+                                        <span className="font-medium tabular-nums">{formatZAR(tax)}</span>
                                     </div>
                                 )}
                                 <div className="flex items-center justify-between border-t border-border/60 pt-1">
                                     <span className="font-medium">Total{vatRegistered ? " (incl. VAT)" : ""}</span>
-                                    <span className="font-bold tabular-nums">{formatCurrency(Number(data.total))}</span>
+                                    <span className="font-bold tabular-nums">{formatZAR(Number(data.total))}</span>
                                 </div>
                             </div>
                         )}

@@ -16,7 +16,10 @@ export const companyController = {
 
     updateMe: async (req: Request, res: Response) => {
         const company = await companyService.update(req.user!.companyId, req.body);
-        res.status(StatusCodes.OK).json({ status: 'success', data: { company } });
+        res.status(StatusCodes.OK).json({
+            status: 'success',
+            data: { company: companyViewForRole(company, req.user!.role) },
+        });
     },
 
     getXeroConnections: async (req: Request, res: Response) => {

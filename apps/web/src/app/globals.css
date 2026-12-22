@@ -190,6 +190,7 @@
   --fc-button-active-border-color: hsl(var(--primary));
   font-size: 0.85rem;
 }
+.fc .fc-toolbar { flex-wrap: wrap; gap: 0.5rem; }
 .fc .fc-toolbar-title { font-size: 1rem; font-weight: 600; }
 .fc .fc-button {
   border-radius: 0.5rem !important;

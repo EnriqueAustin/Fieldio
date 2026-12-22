@@ -8,7 +8,7 @@ const DAY_SECONDS = 24 * 3600;
 /** Ticking elapsed-time readout. `start` is the job's actualStart; once the job
  *  is completed it freezes at `end` (actualEnd) instead of running forever.
  *  Past 24h the HH:MM:SS readout is meaningless (stale seed jobs read "829:29:25"),
- *  so we cap it to "Since {MMM d}". */
+ *  so we cap it to "Since {d MMM}". */
 export function LiveTimer({ start, end }: { start: string; end?: string | null }) {
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => {
@@ -22,7 +22,7 @@ export function LiveTimer({ start, end }: { start: string; end?: string | null }
     const totalSeconds = Math.max(0, Math.floor((endMs - startMs) / 1000));
 
     if (totalSeconds >= DAY_SECONDS) {
-        return <span className="tabular-nums">Since {format(new Date(start), "MMM d")}</span>;
+        return <span className="tabular-nums">Since {format(new Date(start), "d MMM")}</span>;
     }
 
     const h = Math.floor(totalSeconds / 3600);

@@ -159,7 +159,7 @@ export function PhotosCard({ job, photos }: PhotosCardProps) {
                                 type="button"
                                 onClick={() => setViewing(photo)}
                                 className="group relative aspect-square overflow-hidden rounded-lg border bg-slate-100"
-                                title={photo.caption || format(new Date(photo.createdAt), "MMM d, p")}
+                                title={photo.caption || format(new Date(photo.createdAt), "d MMM yyyy, HH:mm")}
                             >
                                 <PhotoTagBadge photo={photo} />
                                 <img

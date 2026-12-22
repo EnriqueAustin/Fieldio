@@ -27,6 +27,12 @@ describe('buildJobListWhere (office jobs list filters)', () => {
         expect(clauses(where)[0]).toEqual({ companyId: 'co-1', deletedAt: null });
     });
 
+    it('matches jobs of customers whose phone matches the search', () => {
+        const where = buildJobListWhere('co-1', { q: '071 555 0404', phoneCustomerIds: ['cust-9'] });
+        const search = clauses(where).find((c) => Array.isArray(c.OR) && c.OR.some((o: any) => o.title));
+        expect(search.OR).toContainEqual({ customerId: { in: ['cust-9'] } });
+    });
+
     it('UNSCHEDULED means open jobs with no start time', () => {
         const where = buildJobListWhere('co-1', { status: 'UNSCHEDULED' });
         expect(clauses(where)).toContainEqual({

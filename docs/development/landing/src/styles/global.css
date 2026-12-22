@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "Public Sans";
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  src: url("/fonts/public-sans-var.woff2") format("woff2");
+}
+
+@theme {
+  --font-sans: "Public Sans", ui-sans-serif, system-ui, sans-serif;
+
+  --color-ink: #0f172a;
+  --color-ink-soft: #334155;
+  --color-mute: #5b6577;
+  --color-paper: #f7f8fa;
+  --color-card: #ffffff;
+  --color-line: #e3e6ec;
+  --color-brand: #3a58f2;
+  --color-brand-deep: #2a43c9;
+  --color-brand-wash: #eef1fe;
+  --color-copper: #c4703a;
+  --color-copper-deep: #9a5526;
+  --color-copper-wash: #fbf1ea;
+
+  --radius-frame: 2.4rem;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+  body {
+    @apply bg-paper font-sans text-ink antialiased;
+    font-feature-settings: "tnum" 0;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-brand);
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
+  ::selection {
+    background: var(--color-brand-wash);
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@utility wrap-balance {
+  text-wrap: balance;
+}
+
+@utility wrap-pretty {
+  text-wrap: pretty;
+}
+
+@keyframes acc-down {
+  from { height: 0; }
+  to { height: var(--radix-accordion-content-height); }
+}
+@keyframes acc-up {
+  from { height: var(--radix-accordion-content-height); }
+  to { height: 0; }
+}

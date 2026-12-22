@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { authService } from './auth.service';
+import { twoFactorService } from './two-factor.service';
 import { config } from '../../config/env';
 import { AppError } from '../../middleware/error';
 
@@ -49,7 +50,12 @@ export const authController = {
     },
 
     login: async (req: Request, res: Response) => {
-        const { user, accessToken, refreshToken } = await authService.login(req.body);
+        const result = await authService.login(req.body);
+        if ('twoFactorRequired' in result) {
+            res.status(StatusCodes.OK).json({ status: 'success', data: { twoFactorRequired: true } });
+            return;
+        }
+        const { user, accessToken, refreshToken } = result;
 
         res.cookie('refreshToken', refreshToken, COOKIE_OPTIONS);
 
@@ -115,8 +121,29 @@ export const authController = {
     },
 
     changePassword: async (req: Request, res: Response) => {
-        await authService.changePassword(req.user!.userId, req.body);
-        res.status(StatusCodes.OK).json({ status: 'success', message: 'Password updated.' });
+        const { accessToken, refreshToken } = await authService.changePassword(req.user!.userId, req.body);
+        res.cookie('refreshToken', refreshToken, COOKIE_OPTIONS);
+        res.status(StatusCodes.OK).json({ status: 'success', message: 'Password updated.', data: { accessToken } });
+    },
+
+    twoFactorStatus: async (req: Request, res: Response) => {
+        const data = await twoFactorService.status(req.user!.userId);
+        res.status(StatusCodes.OK).json({ status: 'success', data });
+    },
+
+    twoFactorSetup: async (req: Request, res: Response) => {
+        const data = await twoFactorService.setup(req.user!.userId, req.body);
+        res.status(StatusCodes.OK).json({ status: 'success', data });
+    },
+
+    twoFactorEnable: async (req: Request, res: Response) => {
+        const data = await twoFactorService.enable(req.user!.userId, req.body);
+        res.status(StatusCodes.OK).json({ status: 'success', data });
+    },
+
+    twoFactorDisable: async (req: Request, res: Response) => {
+        await twoFactorService.disable(req.user!.userId, req.body);
+        res.status(StatusCodes.OK).json({ status: 'success' });
     },
 
     logout: async (req: Request, res: Response) => {

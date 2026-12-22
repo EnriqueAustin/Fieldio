@@ -24,7 +24,7 @@ const formatMinutes = (min: number) => {
 function stopTime(stop: DayRouteStop) {
     if (stop.kind === "inProgress") return null;
     if (stop.kind === "flexible" || !stop.scheduledStart) return "Any time";
-    return format(new Date(stop.scheduledStart), "p");
+    return format(new Date(stop.scheduledStart), "HH:mm");
 }
 
 /** Ordered stops for today with approximate leg distance/drive time and a single

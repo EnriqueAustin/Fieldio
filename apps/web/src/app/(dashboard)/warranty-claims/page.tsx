@@ -23,7 +23,7 @@ import {
     Clock,
     XCircle,
 } from "lucide-react";
-import { cn } from "../../../lib/utils";
+import { cn, formatDate } from "../../../lib/utils";
 
 interface WarrantyClaim {
     id: string;
@@ -143,7 +143,7 @@ export default function WarrantyClaimsPage() {
                                         <td className="px-6 py-3.5 text-sm">{a.property.customer.name}</td>
                                         <td className="px-6 py-3.5 text-sm text-muted-foreground">{a.property.addressLine1}, {a.property.city}</td>
                                         <td className="px-6 py-3.5">
-                                            <span className="text-sm font-medium text-amber-600">{new Date(a.warrantyUntil).toLocaleDateString()}</span>
+                                            <span className="text-sm font-medium text-amber-600">{formatDate(a.warrantyUntil)}</span>
                                         </td>
                                     </tr>
                                 ))
@@ -197,7 +197,7 @@ export default function WarrantyClaimsPage() {
                                             <td className="px-6 py-3.5">
                                                 <span className={cn("status-pill", statusColors[c.status])}>{c.status.replace("_", " ")}</span>
                                             </td>
-                                            <td className="px-6 py-3.5 text-sm text-muted-foreground">{new Date(c.submittedDate).toLocaleDateString()}</td>
+                                            <td className="px-6 py-3.5 text-sm text-muted-foreground">{formatDate(c.submittedDate)}</td>
                                             <td className="px-6 py-3.5">
                                                 <div className="flex gap-2 text-xs">
                                                     {c.status === "SUBMITTED" && (

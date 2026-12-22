@@ -9,6 +9,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { CalendarDays, DollarSign, Briefcase, Receipt, FileText } from "lucide-react";
 import { StatusPill } from "@/components/ui/status-pill";
+import { quoteRef } from "@/lib/doc-numbers";
+import { formatZAR, formatDate, formatDateTime } from "../../../../lib/utils";
 
 interface Project {
     id: string;
@@ -28,24 +30,19 @@ interface Project {
     }>;
     estimates: Array<{
         id: string;
-        number?: string | null;
+        number?: number | null;
         status: string;
         total: string | number;
     }>;
     invoices: Array<{
         id: string;
-        number?: string | null;
+        invoiceNumber?: string | null;
         status: string;
         total: string | number;
     }>;
 }
 
-const formatMoney = (amount: number | string | null | undefined) =>
-    new Intl.NumberFormat("en-ZA", {
-        style: "currency",
-        currency: "ZAR",
-        maximumFractionDigits: 2,
-    }).format(Number(amount ?? 0));
+const formatMoney = (amount: number | string | null | undefined) => formatZAR(amount);
 
 export default function ProjectDetailsPage() {
     const params = useParams<{ id: string }>();
@@ -113,7 +110,7 @@ export default function ProjectDetailsPage() {
                     </CardHeader>
                     <CardContent>
                         <div className="text-2xl font-bold">
-                            {project.startDate ? new Date(project.startDate).toLocaleDateString() : "—"}
+                            {project.startDate ? formatDate(project.startDate) : "—"}
                         </div>
                     </CardContent>
                 </Card>
@@ -167,7 +164,7 @@ export default function ProjectDetailsPage() {
                                                 <p className="font-medium text-sm truncate">{job.title}</p>
                                                 {job.scheduledStart && (
                                                     <p className="text-xs text-muted-foreground">
-                                                        {new Date(job.scheduledStart).toLocaleString()}
+                                                        {formatDateTime(job.scheduledStart)}
                                                     </p>
                                                 )}
                                             </div>
@@ -198,7 +195,7 @@ export default function ProjectDetailsPage() {
                                         >
                                             <div className="flex items-center gap-2">
                                                 <FileText className="h-4 w-4 text-muted-foreground" />
-                                                <span className="font-medium text-sm">{est.number || est.id.slice(0, 8)}</span>
+                                                <span className="font-medium text-sm">{quoteRef(est)}</span>
                                             </div>
                                             <div className="flex items-center gap-3">
                                                 <span className="text-sm font-medium">{formatMoney(est.total)}</span>
@@ -230,7 +227,7 @@ export default function ProjectDetailsPage() {
                                         >
                                             <div className="flex items-center gap-2">
                                                 <Receipt className="h-4 w-4 text-muted-foreground" />
-                                                <span className="font-medium text-sm">{inv.number || inv.id.slice(0, 8)}</span>
+                                                <span className="font-medium text-sm">{inv.invoiceNumber || inv.id.slice(0, 8)}</span>
                                             </div>
                                             <div className="flex items-center gap-3">
                                                 <span className="text-sm font-medium">{formatMoney(inv.total)}</span>

@@ -1,4 +1,6 @@
 import { prisma } from '@fieldio/database';
+import { isAssignedToJob } from '../tracking/job-location';
+import { assertSignatureSource } from '../../services/stored-file';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
@@ -6,6 +8,8 @@ import { portalService } from '../portal/portal.service';
 import { notificationService } from '../../services/notifications/notification.service';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { withUnitCosts } from '../jobs/jobs.service';
+import { addTemplateChecklistToJob, findJobTemplateForCompany } from '../job-templates/job-templates.service';
+import { quoteRef } from '../../utils/doc-numbers';
 import { expiredMessage, isQuoteExpired, renewedValidUntil } from './quote-expiry';
 import { logger } from '../../utils/logger';
 
@@ -65,6 +69,7 @@ const createEstimateSchema = z.object({
     items: z.array(z.any()), // Simplified for now
     total: z.number(),
     validUntil: z.string().optional(),
+    templateId: z.string().uuid().nullable().optional(),
 });
 
 const EDITABLE_STATUSES = ['DRAFT', 'SENT', 'EXPIRED'] as const;
@@ -93,6 +98,7 @@ const updateEstimateSchema = z.object({
         .min(1)
         .max(200),
     validUntil: z.string().datetime().nullable().optional(),
+    templateId: z.string().uuid().nullable().optional(),
 });
 
 // Field quote: a technician picks price-book items + quantities only. They never
@@ -128,6 +134,8 @@ const convertEstimateSchema = z.object({
     // Optional: which of the customer's properties the job is for. Quotes don't
     // store a property, so the office can pick one at conversion time.
     propertyId: z.string().min(1).optional(),
+    // Job type for the new job; defaults to the one set on the quote.
+    templateId: z.string().uuid().optional(),
 });
 
 /** Quote lines -> job lines, rejecting an unknown line type with a 400 (not a DB 500). */
@@ -168,7 +176,8 @@ const notifyManualJobNeeded = async (companyId: string, estimateId: string, cust
             where: { companyId, status: 'ACTIVE', role: { in: ['ADMIN', 'OFFICE', 'DISPATCHER'] } },
             select: { id: true },
         });
-        const message = `${customerName ?? 'A customer'} approved quote #${estimateId.slice(0, 8)} — create the job manually (${reason}).`;
+        const quote = await prisma.estimate.findFirst({ where: { id: estimateId, companyId }, select: { id: true, number: true } });
+        const message = `${customerName ?? 'A customer'} approved quote ${quoteRef(quote ?? { id: estimateId })} — create the job manually (${reason}).`;
         await Promise.all(
             staff.map((u) => notificationService.notifyUser(u.id, companyId, 'ALERT', 'Quote approved — no job created', message))
         );
@@ -177,12 +186,15 @@ const notifyManualJobNeeded = async (companyId: string, estimateId: string, cust
     }
 };
 
-/** A readable job title for a converted quote: its first line, not a hash fragment. */
-const jobTitleFromEstimate = (estimateId: string, items: unknown): string => {
-    const lines = Array.isArray(items) ? items : [];
+/** A readable job title for a converted quote: the job type, else its first line, else the quote number. */
+const jobTitleFromEstimate = (
+    estimate: { id: string; number?: number | null; items: unknown },
+    jobTypeName?: string | null,
+): string => {
+    if (jobTypeName?.trim()) return jobTypeName.trim();
+    const lines = Array.isArray(estimate.items) ? estimate.items : [];
     const first = String((lines[0] as any)?.name ?? '').trim();
-    if (!first) return `Quote #${estimateId.substring(0, 6)}`;
-    return lines.length > 1 ? `${first} (+${lines.length - 1} more)` : first;
+    return first || `Quote ${quoteRef(estimate)}`;
 };
 
 /** 404 unless the customer (and project) belong to the caller's company. */
@@ -209,6 +221,7 @@ export const estimateService = {
         // Validate the body first so a missing customerId is a 400, not a 500.
         const input = createEstimateSchema.parse(rawInput);
         await assertEstimateRefsInCompany(companyId, input);
+        if (input.templateId) await findJobTemplateForCompany(prisma, companyId, input.templateId);
         const settings = await loadCompanySettings(companyId);
         // Server owns the money math: subtotal is the sum of (VAT-exclusive) line
         // totals, and VAT is applied from company settings. When no itemised lines
@@ -221,6 +234,7 @@ export const estimateService = {
                 companyId,
                 projectId: input.projectId,
                 customerId: input.customerId,
+                templateId: input.templateId ?? null,
                 items: input.items,
                 subtotal: vat.subtotal,
                 tax: vat.tax,
@@ -246,6 +260,9 @@ export const estimateService = {
         if (input.validUntil && new Date(input.validUntil).getTime() < Date.now() - 86_400_000) {
             throw new AppError('Valid-until date is in the past', StatusCodes.BAD_REQUEST);
         }
+        if (input.templateId && input.templateId !== estimate.templateId) {
+            await findJobTemplateForCompany(prisma, companyId, input.templateId);
+        }
         const settings = await loadCompanySettings(companyId);
         const items = input.items.map((l) => ({ ...l, total: round2(l.quantity * l.unitPrice) }));
         const vat = computeVat(sumLineTotals(items), settings);
@@ -260,6 +277,7 @@ export const estimateService = {
                 taxRate: vat.taxRate,
                 taxLabel: vat.taxLabel,
                 total: vat.total,
+                ...(input.templateId !== undefined ? { templateId: input.templateId } : {}),
                 ...(input.validUntil !== undefined
                     ? { validUntil: input.validUntil ? new Date(input.validUntil) : null }
                     : {}),
@@ -274,13 +292,14 @@ export const estimateService = {
     createFromField: async (
         companyId: string,
         role: string | undefined,
-        input: z.infer<typeof fieldEstimateSchema>
+        input: z.infer<typeof fieldEstimateSchema>,
+        userId?: string
     ) => {
         const parsed = fieldEstimateSchema.parse(input);
 
         const job = await prisma.job.findFirst({
             where: { id: parsed.jobId, companyId, deletedAt: null },
-            select: { customerId: true, projectId: true },
+            select: { companyId: true, customerId: true, projectId: true, templateId: true, techId: true, vanId: true },
         });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
@@ -294,6 +313,9 @@ export const estimateService = {
                     'Field quoting is turned off for your company. Ask the office to enable it in company settings.',
                     StatusCodes.FORBIDDEN
                 );
+            }
+            if (!userId || !(await isAssignedToJob(job, userId))) {
+                throw new AppError('You can only quote on jobs assigned to you or your van', StatusCodes.FORBIDDEN);
             }
         }
 
@@ -331,6 +353,7 @@ export const estimateService = {
                 companyId,
                 customerId: job.customerId,
                 projectId: job.projectId,
+                templateId: job.templateId,
                 items,
                 subtotal: vat.subtotal,
                 tax: vat.tax,
@@ -348,6 +371,7 @@ export const estimateService = {
             const link = await portalService.generatePortalLink(job.customerId, companyId);
             await notificationService.notifyCustomer(job.customerId, companyId, 'ESTIMATE_SENT', {
                 estimateId: estimate.id,
+                quoteNumber: quoteRef(estimate),
                 total: vat.total,
                 viewUrl: link.url,
             });
@@ -359,6 +383,7 @@ export const estimateService = {
         if (role === 'TECHNICIAN') {
             return {
                 id: estimate.id,
+                number: estimate.number,
                 status: estimate.status,
                 createdAt: estimate.createdAt,
                 itemCount: items.length,
@@ -372,7 +397,7 @@ export const estimateService = {
         if (status) where.status = status;
         return prisma.estimate.findMany({
             where,
-            include: { customer: { select: { name: true } } },
+            include: { customer: { select: { name: true } }, template: { select: { id: true, name: true } } },
             orderBy: { createdAt: 'desc' },
         });
     },
@@ -410,6 +435,7 @@ export const estimateService = {
             url = link.url;
             await notificationService.notifyCustomer(estimate.customerId, companyId, 'ESTIMATE_SENT', {
                 estimateId: estimate.id,
+                quoteNumber: quoteRef(estimate),
                 total: Number(estimate.total),
                 viewUrl: link.url,
             });
@@ -441,7 +467,7 @@ export const estimateService = {
     getOne: async (id: string, companyId: string) => {
         const estimate = await prisma.estimate.findFirst({
             where: { id, companyId },
-            include: { customer: true }
+            include: { customer: true, template: { select: { id: true, name: true, active: true } } }
         });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
         return estimate;
@@ -465,7 +491,9 @@ export const estimateService = {
             data: {
                 status: 'APPROVED',
                 signerName: parsed.signerName,
-                signatureUrl: parsed.signatureUrl,
+                signatureUrl: parsed.signatureUrl.startsWith('data:text/plain')
+                    ? parsed.signatureUrl
+                    : assertSignatureSource(parsed.signatureUrl, companyId),
                 signedAt: new Date(),
                 approvedAt: new Date(),
             },
@@ -513,7 +541,7 @@ export const estimateService = {
     },
 
     convertToJob: async (id: string, companyId: string, input: z.infer<typeof convertEstimateSchema> = {}) => {
-        const { propertyId } = convertEstimateSchema.parse(input);
+        const { propertyId, templateId: chosenTemplateId } = convertEstimateSchema.parse(input);
         return prisma.$transaction(async (tx) => {
             const estimate = await tx.estimate.findFirst({ where: { id, companyId } });
 
@@ -549,14 +577,24 @@ export const estimateService = {
             if (propertyId && !property) throw new AppError('Property not found', StatusCodes.NOT_FOUND);
             if (!property) throw new AppError('Customer has no property to assign job to', StatusCodes.BAD_REQUEST);
 
-            // Create Job
+            // The job type decides which forms (e.g. a CoC) and checklist gate completion.
+            const jobType = chosenTemplateId
+                ? await findJobTemplateForCompany(tx, companyId, chosenTemplateId)
+                : estimate.templateId
+                  ? await tx.jobTemplate.findFirst({ where: { id: estimate.templateId, companyId } })
+                  : null;
+
             const job = await tx.job.create({
                 data: {
                     companyId,
                     projectId: estimate.projectId,
                     customerId: estimate.customerId,
                     propertyId: property.id,
-                    title: jobTitleFromEstimate(estimate.id, estimate.items),
+                    templateId: jobType?.id ?? null,
+                    title: jobTitleFromEstimate(estimate, jobType?.name),
+                    description: jobType?.defaultDescription ?? undefined,
+                    priority: jobType?.defaultPriority ?? undefined,
+                    requiredSkills: jobType?.requiredSkills ?? undefined,
                     status: 'REQUESTED',
                 }
             });
@@ -566,11 +604,13 @@ export const estimateService = {
             // the throw rolls back its job, so exactly one job ever exists.
             const claimed = await tx.estimate.updateMany({
                 where: { id: estimate.id, companyId, jobId: null },
-                data: { jobId: job.id, status: 'APPROVED' },
+                data: { jobId: job.id, status: 'APPROVED', ...(jobType ? { templateId: jobType.id } : {}) },
             });
             if (claimed.count === 0) {
                 throw new AppError('Estimate already converted', StatusCodes.CONFLICT);
             }
+
+            if (jobType) await addTemplateChecklistToJob(tx, job.id, jobType);
 
             // Copy Line Items (Assuming items is array of objects)
             if (lineItems.length > 0) {

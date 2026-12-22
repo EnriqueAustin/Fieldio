@@ -72,7 +72,7 @@ export function OverviewCards({
                         <span className="text-2xl font-semibold">{openJobsCount}</span>
                     </div>
                     <div className="flex items-center justify-between">
-                        <span className="text-sm text-muted-foreground">Checklist done</span>
+                        <span className="text-sm text-muted-foreground">Required steps done</span>
                         <span className="font-medium">
                             {checklistCompleted}/{checklistRequired || 0}
                         </span>

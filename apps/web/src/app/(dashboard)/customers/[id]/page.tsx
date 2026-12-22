@@ -27,6 +27,8 @@ import { Button } from "../../../../components/ui/button";
 import { Input } from "../../../../components/ui/input";
 import { Label } from "../../../../components/ui/label";
 import { Textarea } from "../../../../components/ui/textarea";
+import { CUSTOMER_TYPES, customerTypeLabel, parsePaymentTerms, paymentTermsError } from "../../../../components/customers/customer-fields";
+import { jobRef } from "../../../../lib/doc-numbers";
 import {
     Dialog,
     DialogContent,
@@ -37,7 +39,7 @@ import {
 } from "../../../../components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../../components/ui/tabs";
 import { Avatar, AvatarFallback } from "../../../../components/ui/avatar";
-import { cn, displayName, formatZAR } from "../../../../lib/utils";
+import { cn, displayName, formatZAR, formatDate, formatDateTime } from "../../../../lib/utils";
 import { useCan } from "../../../../lib/permissions";
 import { downloadFile } from "../../../../lib/download";
 import { MessagingOptOutBadge } from "../../../../components/customers/messaging-opt-out-badge";
@@ -45,6 +47,7 @@ import { useAuthStore } from "../../../../store/auth";
 import { StatusPill } from "../../../../components/dashboard/shared";
 import { PropertySiteActions } from "../../../../components/customers/property-site-actions";
 import { CustomerQuickActions } from "../../../../components/customers/customer-quick-actions";
+import { CreditNoteList } from "../../../../components/credit-notes/credit-note-list";
 
 interface Asset {
     id: string;
@@ -70,6 +73,7 @@ interface Property {
 
 interface CustomerJob {
     id: string;
+    number?: number | null;
     title: string;
     status: string;
     priority: string;
@@ -85,10 +89,14 @@ interface Customer {
     email: string | null;
     phone: string | null;
     messagingOptOutAt?: string | null;
+    emailOptOutAt?: string | null;
     status: string;
     notes: string | null;
     vatNumber: string | null;
     billingAddress: string | null;
+    customerType?: string | null;
+    contactPerson?: string | null;
+    paymentTermsDays?: number | null;
     properties: Property[];
     jobs: CustomerJob[];
     summary: {
@@ -106,19 +114,6 @@ interface TimelineEntry {
     date: string;
     data: any;
 }
-
-const formatDate = (value?: string | null) =>
-    value ? new Date(value).toLocaleDateString("en-ZA", { day: "2-digit", month: "short", year: "numeric" }) : "—";
-
-const formatDateTime = (value?: string | null) =>
-    value
-        ? new Date(value).toLocaleString("en-ZA", {
-              day: "2-digit",
-              month: "short",
-              hour: "2-digit",
-              minute: "2-digit",
-          })
-        : "—";
 
 const ASSET_STATUS_STYLES: Record<string, string> = {
     ACTIVE: "bg-emerald-50 text-emerald-700",
@@ -153,6 +148,7 @@ const TIMELINE_META: Record<string, { label: string; icon: any; tone: string }> 
     INVOICE_CREATED: { label: "Invoice raised", icon: Receipt, tone: "bg-slate-100 text-slate-600" },
     INVOICE_PAID: { label: "Invoice paid", icon: Wallet, tone: "bg-emerald-50 text-emerald-600" },
     PAYMENT_RECEIVED: { label: "Payment received", icon: Wallet, tone: "bg-emerald-50 text-emerald-600" },
+    REFUND_RECORDED: { label: "Refund", icon: Wallet, tone: "bg-amber-50 text-amber-700" },
     FORM_SUBMITTED: { label: "Form submitted", icon: ClipboardList, tone: "bg-slate-100 text-slate-600" },
 };
 
@@ -170,6 +166,7 @@ function timelineDescription(entry: TimelineEntry): string {
         case "INVOICE_PAID":
             return `${d.invoiceNumber ? `${d.invoiceNumber} · ` : ""}${formatZAR(d.total)}`;
         case "PAYMENT_RECEIVED":
+        case "REFUND_RECORDED":
             return `${formatZAR(d.amount)}${d.method ? ` · ${d.method}` : ""}`;
         case "FORM_SUBMITTED":
             return d.formName ?? "Form";
@@ -212,6 +209,9 @@ export default function CustomerDetailPage() {
         billingAddress: "",
         notes: "",
         status: "ACTIVE",
+        customerType: "RESIDENTIAL",
+        contactPerson: "",
+        paymentTermsDays: "",
     });
     const [propertyForm, setPropertyForm] = useState({
         addressLine1: "",
@@ -265,6 +265,9 @@ export default function CustomerDetailPage() {
                 billingAddress: editForm.billingAddress.trim() || null,
                 notes: editForm.notes.trim() || null,
                 status: editForm.status,
+                customerType: editForm.customerType,
+                contactPerson: editForm.contactPerson.trim() || null,
+                paymentTermsDays: parsePaymentTerms(editForm.paymentTermsDays),
             }),
         onSuccess: () => {
             void qc.invalidateQueries({ queryKey: ["customer", id] });
@@ -352,7 +355,10 @@ export default function CustomerDetailPage() {
                                     {customer.phone}
                                 </a>
                             )}
-                            <MessagingOptOutBadge optedOutAt={customer.messagingOptOutAt} />
+                            <MessagingOptOutBadge
+                                optedOutAt={customer.messagingOptOutAt}
+                                emailOptedOutAt={customer.emailOptOutAt}
+                            />
                         </div>
                     </div>
                 </div>
@@ -383,6 +389,9 @@ export default function CustomerDetailPage() {
                                         billingAddress: customer.billingAddress ?? "",
                                         notes: customer.notes ?? "",
                                         status: customer.status ?? "ACTIVE",
+                                        customerType: customer.customerType ?? "RESIDENTIAL",
+                                        contactPerson: customer.contactPerson ?? "",
+                                        paymentTermsDays: customer.paymentTermsDays != null ? String(customer.paymentTermsDays) : "",
                                     });
                                     setFormError(null);
                                 }
@@ -393,7 +402,7 @@ export default function CustomerDetailPage() {
                                     <Pencil className="h-4 w-4" /> Edit
                                 </Button>
                             </DialogTrigger>
-                            <DialogContent>
+                            <DialogContent className="max-h-[90vh] overflow-y-auto">
                                 <DialogHeader>
                                     <DialogTitle>Edit customer</DialogTitle>
                                 </DialogHeader>
@@ -404,6 +413,43 @@ export default function CustomerDetailPage() {
                                             id="edit-name"
                                             value={editForm.name}
                                             onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
+                                        />
+                                    </div>
+                                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="edit-type">Customer type</Label>
+                                            <select
+                                                id="edit-type"
+                                                value={editForm.customerType}
+                                                onChange={(e) => setEditForm({ ...editForm, customerType: e.target.value })}
+                                                className="h-11 w-full rounded-lg border border-input bg-background px-3 text-sm"
+                                            >
+                                                {CUSTOMER_TYPES.map((t) => (
+                                                    <option key={t.value} value={t.value}>{t.label}</option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <Label htmlFor="edit-terms">Payment terms (days)</Label>
+                                            <Input
+                                                id="edit-terms"
+                                                inputMode="numeric"
+                                                placeholder="Company default"
+                                                value={editForm.paymentTermsDays}
+                                                onChange={(e) => setEditForm({ ...editForm, paymentTermsDays: e.target.value })}
+                                            />
+                                            {paymentTermsError(editForm.paymentTermsDays) && (
+                                                <p className="text-xs text-destructive">{paymentTermsError(editForm.paymentTermsDays)}</p>
+                                            )}
+                                        </div>
+                                    </div>
+                                    <div className="space-y-1.5">
+                                        <Label htmlFor="edit-contact">Contact person</Label>
+                                        <Input
+                                            id="edit-contact"
+                                            value={editForm.contactPerson}
+                                            placeholder="e.g. Mr Pillay, managing agent"
+                                            onChange={(e) => setEditForm({ ...editForm, contactPerson: e.target.value })}
                                         />
                                     </div>
                                     <div className="space-y-1.5">
@@ -474,7 +520,7 @@ export default function CustomerDetailPage() {
                                 <DialogFooter>
                                     <Button
                                         onClick={() => saveCustomer.mutate()}
-                                        disabled={!editForm.name.trim() || saveCustomer.isPending}
+                                        disabled={!editForm.name.trim() || !!paymentTermsError(editForm.paymentTermsDays) || saveCustomer.isPending}
                                     >
                                         {saveCustomer.isPending ? "Saving…" : "Save changes"}
                                     </Button>
@@ -536,11 +582,25 @@ export default function CustomerDetailPage() {
                     <div>
                         <h3 className="font-semibold">Billing</h3>
                         <p className="text-xs text-muted-foreground">
-                            Tax details used on SARS-compliant invoices over R5,000
+                            Account terms, contact and the tax details SARS needs on invoices over R5,000
                         </p>
                     </div>
                 </div>
                 <dl className="mt-4 grid gap-4 sm:grid-cols-2">
+                    <div>
+                        <dt className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Customer type</dt>
+                        <dd className="mt-1 text-sm">{customerTypeLabel(customer.customerType)}</dd>
+                    </div>
+                    <div>
+                        <dt className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Payment terms</dt>
+                        <dd className="mt-1 text-sm">
+                            {customer.paymentTermsDays != null ? `${customer.paymentTermsDays} days` : "Company default"}
+                        </dd>
+                    </div>
+                    <div>
+                        <dt className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Contact person</dt>
+                        <dd className="mt-1 text-sm">{customer.contactPerson || "—"}</dd>
+                    </div>
                     <div>
                         <dt className="text-xs font-medium uppercase tracking-wider text-muted-foreground">VAT number</dt>
                         <dd className="mt-1 text-sm tabular-nums">{customer.vatNumber || "—"}</dd>
@@ -559,7 +619,7 @@ export default function CustomerDetailPage() {
                     <TabsTrigger value="properties">Sites &amp; equipment</TabsTrigger>
                 </TabsList>
 
-                <TabsContent value="activity" className="mt-4">
+                <TabsContent value="activity" className="mt-4 space-y-4">
                     <div className="surface-card overflow-hidden">
                         <div className="flex items-center justify-between border-b border-border/60 px-6 py-4">
                             <div>
@@ -686,6 +746,7 @@ export default function CustomerDetailPage() {
                             </ol>
                         )}
                     </div>
+                    <CreditNoteList customerId={customer.id} />
                 </TabsContent>
 
                 <TabsContent value="jobs" className="mt-4">
@@ -709,7 +770,9 @@ export default function CustomerDetailPage() {
                                         className="flex items-center gap-4 px-6 py-3.5 transition hover:bg-slate-50/70"
                                     >
                                         <div className="min-w-0 flex-1">
-                                            <p className="truncate text-sm font-medium">{job.title}</p>
+                                            <p className="truncate text-sm font-medium">
+                                                <span className="font-mono text-xs text-muted-foreground">{jobRef(job)}</span> {job.title}
+                                            </p>
                                             <p className="truncate text-xs text-muted-foreground">
                                                 {formatDate(job.scheduledStart ?? job.createdAt)} ·{" "}
                                                 {job.tech ? displayName(job.tech) : "Unassigned"}

@@ -91,6 +91,15 @@ describe('runBulkJobAction', () => {
         ).rejects.toThrow();
     });
 
+    it('passes the customer-notice choice through on a bulk reschedule', async () => {
+        h.db.job.findMany.mockResolvedValue(jobs);
+        h.updateSchedule.mockResolvedValue({});
+        await runBulkJobAction('co', 'u1', { action: 'reschedule', jobIds: ['j1'], date: '2026-12-21', notifyCustomer: true });
+        await runBulkJobAction('co', 'u1', { action: 'reschedule', jobIds: ['j2'], date: '2026-12-21' });
+        expect(h.updateSchedule.mock.calls[0][2]).toMatchObject({ notifyCustomer: true });
+        expect(h.updateSchedule.mock.calls[1][2]).toMatchObject({ notifyCustomer: false });
+    });
+
     it('rejects a bad request before touching any job', async () => {
         await expect(runBulkJobAction('co', 'u1', { action: 'cancel', jobIds: ['j1'] })).rejects.toThrow();
         await expect(runBulkJobAction('co', 'u1', { action: 'assign', jobIds: [], techId: 't' })).rejects.toThrow();

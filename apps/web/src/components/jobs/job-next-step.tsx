@@ -7,7 +7,7 @@ import { CalendarPlus, CheckCircle2, CopyPlus, CreditCard, FileText, Loader2, Ma
 import api from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/use-toast";
-import { cn } from "@/lib/utils";
+import { cn, formatZAR } from "@/lib/utils";
 
 interface NextStepJob {
     id: string;
@@ -30,8 +30,7 @@ function whatsappHref(phone?: string | null) {
     return `https://wa.me/${d}`;
 }
 
-const zar = (v: string | number | undefined) =>
-    `R${Number(v ?? 0).toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const zar = (v: string | number | undefined) => formatZAR(v);
 
 /**
  * The one thing the office should do next on this job, plus one-tap customer

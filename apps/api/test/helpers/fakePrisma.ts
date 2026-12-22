@@ -12,6 +12,11 @@ type Row = Record<string, any>;
 
 const matchScalar = (rowVal: any, cond: any): boolean => {
     if (cond === null) return rowVal === null || rowVal === undefined;
+    // Prisma JSON path filter: { path: ['a', 'b'], equals: x }
+    if (cond && typeof cond === 'object' && Array.isArray(cond.path)) {
+        const v = cond.path.reduce((o: any, k: string) => (o == null ? undefined : o[k]), rowVal);
+        return 'equals' in cond ? v === cond.equals : v !== undefined;
+    }
     if (cond && typeof cond === 'object' && 'in' in cond) {
         return Array.isArray(cond.in) && cond.in.includes(rowVal);
     }
@@ -129,7 +134,7 @@ class Table {
         // Enforce registered compound unique keys (no await before the push keeps
         // this atomic for concurrent inserts) so a duplicate throws P2002.
         for (const keys of this.uniqueBy) {
-            if (this.rows.some((r) => keys.every((k) => r[k] === row[k]))) {
+            if (this.rows.some((r) => keys.every((k) => row[k] != null && r[k] === row[k]))) {
                 const err: any = new Error(`Unique constraint failed on ${this.prefix}`);
                 err.code = 'P2002';
                 throw err;
@@ -252,10 +257,11 @@ export function createFakePrisma() {
         company: table('company'),
         customerPortalToken: table('customerPortalToken'),
         property: table('property'),
-        invoice: table('invoice'),
+        invoice: table('invoice', [['jobId']]),
         creditNote: table('creditNote', [['companyId', 'number']]),
         customerStatement: table('customerStatement'),
         payment: table('payment'),
+        refund: table('refund'),
         expense: table('expense'),
         notification: table('notification'),
         auditLog: table('auditLog'),

@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import { assertOwned } from '../../utils/ownership';
+import { HIDDEN_FROM_CUSTOMER, isHiddenFromCustomer } from '../payments/payments.service';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
@@ -6,12 +8,16 @@ import { config } from '../../config/env';
 import { notificationService } from '../../services/notifications/notification.service';
 import { jobPushLink } from '../../utils/push-link';
 import { socketService } from '../../services/socket.service';
+import type { ClosedDate } from '../company/closed-dates';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { computeMonthlyPayment } from '../financing/financing.service';
 import { isQuoteExpired } from '../estimates/quote-expiry';
 import { recordQuoteViews } from '../estimates/quote-tracking';
 import { estimateService } from '../estimates/estimates.service';
-import { signPhotoList } from '../../services/photo-urls';
+import { signPhotoList, signStoredUrl } from '../../services/photo-urls';
+import { ensurePublicLink, getJobCertificates } from '../digital-forms/coc-delivery.service';
+import { logger } from '../../utils/logger';
+import { quoteRef } from '../../utils/doc-numbers';
 import {
     BUSY_STATUSES,
     checkEligibility,
@@ -52,6 +58,7 @@ interface RescheduleContext {
     };
     rules: RescheduleRules;
     timeZone: string;
+    closedDates: ClosedDate[];
     contactPhone: string | null;
     prior: number;
 }
@@ -60,6 +67,7 @@ interface RescheduleContext {
 // prices, internal ids and office-only fields the customer must never see.
 const PORTAL_ESTIMATE_SELECT = {
     id: true,
+    number: true,
     status: true,
     subtotal: true,
     tax: true,
@@ -73,6 +81,10 @@ const PORTAL_ESTIMATE_SELECT = {
     signedAt: true,
     approvedAt: true,
     declinedAt: true,
+    EstimateOption: {
+        select: { id: true, name: true, description: true, items: true, total: true, accepted: true },
+        orderBy: { createdAt: 'asc' },
+    },
 } as const;
 
 const CUSTOMER_QUOTE_LINE_FIELDS = ['name', 'description', 'quantity', 'unitPrice', 'total', 'type'] as const;
@@ -91,8 +103,22 @@ function customerQuoteLines(items: unknown) {
     });
 }
 
-function toPortalEstimate<T extends { items: unknown }>(estimate: T) {
-    return { ...estimate, items: customerQuoteLines(estimate.items) };
+interface PortalOptionRow {
+    id: string;
+    name: string;
+    description: string | null;
+    items: unknown;
+    total: unknown;
+    accepted: boolean;
+}
+
+function toPortalEstimate<T extends { items: unknown; EstimateOption?: PortalOptionRow[] }>(estimate: T) {
+    const { EstimateOption, ...rest } = estimate;
+    return {
+        ...rest,
+        items: customerQuoteLines(rest.items),
+        options: (EstimateOption ?? []).map((o) => ({ ...o, items: customerQuoteLines(o.items) })),
+    };
 }
 
 const PORTAL_FINANCING_APPLICATION_SELECT = {
@@ -118,6 +144,11 @@ function formatWhen(date: Date | null, timeZone: string) {
     }).format(date);
 }
 
+const toPortalMessaging = (c: { messagingOptOutAt: Date | null; emailOptOutAt: Date | null }) => ({
+    smsStopped: !!c.messagingOptOutAt,
+    emailStopped: !!c.emailOptOutAt,
+});
+
 export const portalService = {
     generatePortalLink: async (customerId: string, companyId: string) => {
         const customer = await prisma.customer.findFirst({
@@ -135,6 +166,17 @@ export const portalService = {
         return { url: `${config.WEB_URL}/portal/${token}`, token, expiresAt };
     },
 
+    /** Ends every live link for this customer; opening one then shows the "expired" page with contact details. */
+    revokePortalLinks: async (customerId: string, companyId: string) => {
+        await assertOwned(companyId, { customerId });
+        const now = new Date();
+        const { count } = await prisma.customerPortalToken.updateMany({
+            where: { customerId, companyId, expiresAt: { gt: now } },
+            data: { expiresAt: now },
+        });
+        return { revoked: count };
+    },
+
     validateToken: async (token: string) => {
         const record = await prisma.customerPortalToken.findUnique({ where: { token } });
         if (!record) throw new AppError('Invalid portal link', StatusCodes.NOT_FOUND);
@@ -142,12 +184,52 @@ export const portalService = {
         // A deleted customer's link must look exactly like a bad one (POPIA).
         const customer = await prisma.customer.findFirst({
             where: { id: record.customerId, companyId: record.companyId, deletedAt: null },
-            select: { id: true, name: true, email: true, phone: true },
+            select: { id: true, name: true, email: true, phone: true, messagingOptOutAt: true, emailOptOutAt: true },
         });
         if (!customer) throw new AppError('Invalid portal link', StatusCodes.NOT_FOUND);
-        if (record.expiresAt < new Date()) throw new AppError('Portal link expired', StatusCodes.GONE);
+        if (record.expiresAt <= new Date()) throw new AppError('Portal link expired', StatusCodes.GONE);
 
         return { customerId: record.customerId, companyId: record.companyId, customer };
+    },
+
+    /** Stops (or resumes) SMS, WhatsApp and email updates for the link's own customer. Repeating it changes nothing. */
+    setMessagingOptOut: async (token: string, optOut: boolean) => {
+        const { customerId, companyId, customer } = await portalService.validateToken(token);
+        const now = new Date();
+        const data = optOut
+            ? { messagingOptOutAt: customer.messagingOptOutAt ?? now, emailOptOutAt: customer.emailOptOutAt ?? now }
+            : { messagingOptOutAt: null, emailOptOutAt: null };
+        const before = toPortalMessaging(customer);
+        const after = toPortalMessaging(data);
+        if (before.smsStopped === after.smsStopped && before.emailStopped === after.emailStopped) return after;
+
+        await prisma.$transaction(async (tx) => {
+            await tx.customer.updateMany({ where: { id: customerId, companyId }, data });
+            await tx.auditLog.create({
+                data: {
+                    companyId,
+                    userId: null,
+                    action: optOut ? 'CUSTOMER_MESSAGING_OPT_OUT' : 'CUSTOMER_MESSAGING_OPT_IN',
+                    entityId: customerId,
+                    entityType: 'CUSTOMER',
+                    metadata: { source: 'customer_portal', before, after },
+                },
+            });
+        });
+        return after;
+    },
+
+    /** Public contact details for an expired link, so the customer knows who to ask for a new one. */
+    contactForToken: async (token: string) => {
+        const record = await prisma.customerPortalToken.findUnique({ where: { token } });
+        if (!record) return null;
+        const company = await prisma.company.findFirst({
+            where: { id: record.companyId },
+            select: { name: true, settings: true },
+        });
+        if (!company) return null;
+        const settings = normalizeCompanySettings(company.settings);
+        return { name: company.name, phone: settings.contact.phone ?? null, email: settings.contact.email ?? null };
     },
 
     getPortalDashboard: async (token: string) => {
@@ -174,13 +256,13 @@ export const portalService = {
                 },
             }),
             prisma.estimate.findMany({
-                where: { customerId, companyId },
+                where: { customerId, companyId, status: { not: 'DRAFT' } },
                 orderBy: { createdAt: 'desc' },
                 take: 10,
                 select: PORTAL_ESTIMATE_SELECT,
             }),
             prisma.invoice.findMany({
-                where: { job: { customerId, companyId }, deletedAt: null },
+                where: { job: { customerId, companyId }, deletedAt: null, status: { notIn: [...HIDDEN_FROM_CUSTOMER] } },
                 orderBy: { createdAt: 'desc' },
                 take: 10,
                 select: {
@@ -212,13 +294,19 @@ export const portalService = {
         const rules = settings.portal.selfReschedule;
 
         return {
-            company: { name: company?.name ?? null, phone: settings.contact.phone ?? null },
+            company: {
+                name: company?.name ?? null,
+                phone: settings.contact.phone ?? null,
+                email: settings.contact.email ?? null,
+                logoDataUrl: settings.branding.logoDataUrl ?? null,
+            },
             customer: {
                 id: customer.id,
                 name: customer.name,
                 email: customer.email,
                 phone: customer.phone,
             },
+            messaging: toPortalMessaging(customer),
             // The per-job reschedule limit is checked when slots are requested;
             // this flag only decides whether to offer the button at all.
             jobs: jobs.map((j) => ({ ...j, canReschedule: checkEligibility(j, rules, 0, now) === null })),
@@ -301,10 +389,14 @@ export const portalService = {
         });
 
         try {
+            const quote = await prisma.estimate.findFirst({
+                where: { id: estimateId, companyId },
+                select: { id: true, number: true },
+            });
             await notificationService.notifyStaff(
                 companyId,
                 'Finance requested',
-                `${customer.name} wants to pay quote #${estimateId.slice(0, 8)} over ${offer.termMonths} months (${offer.name}).`
+                `${customer.name} wants to pay quote ${quoteRef(quote ?? { id: estimateId })} over ${offer.termMonths} months (${offer.name}).`
             );
         } catch {
             /* non-blocking */
@@ -340,13 +432,14 @@ export const portalService = {
             job,
             rules: settings.portal.selfReschedule,
             timeZone: settings.regional.timezone,
+            closedDates: settings.closedDates,
             contactPhone: settings.contact.phone ?? null,
             prior,
         };
     },
 
     openSlotsFor: async (ctx: RescheduleContext, now: Date): Promise<Slot[]> => {
-        const { job, rules, timeZone, companyId } = ctx;
+        const { job, rules, timeZone, companyId, closedDates } = ctx;
         let busy: Slot[] = [];
         if (job.techId) {
             const horizonEnd = new Date(now.getTime() + (rules.horizonDays + 1) * 86400_000);
@@ -369,7 +462,7 @@ export const portalService = {
                 }))
                 .filter((b) => b.end.getTime() > now.getTime());
         }
-        return computeSlots({ job, rules, timeZone, busy, now });
+        return computeSlots({ job, rules, timeZone, busy, now, closedDates });
     },
 
     getRescheduleOptions: async (token: string, jobId: string) => {
@@ -454,8 +547,10 @@ export const portalService = {
                 actualEnd: true,
                 createdAt: true,
                 property: { select: { addressLine1: true, addressLine2: true, city: true, state: true, zip: true } },
-                tech: { select: { firstName: true, lastName: true } },
-                lineItems: { select: { name: true, description: true, quantity: true, unitPrice: true, total: true, type: true } },
+                tech: { select: { firstName: true } },
+                summaryPdfUrl: true,
+                // No prices: the customer only sees those on a quote or invoice the office has sent.
+                lineItems: { select: { name: true, description: true, quantity: true, type: true } },
                 photos: {
                     select: { url: true, thumbnailUrl: true, caption: true, tag: true, createdAt: true },
                     orderBy: { createdAt: 'desc' },
@@ -465,7 +560,33 @@ export const portalService = {
         });
 
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
-        return { ...job, photos: await signPhotoList(job.photos, companyId) };
+
+        const { summaryPdfUrl, ...rest } = job;
+        const [photos, summaryUrl, documents] = await Promise.all([
+            signPhotoList(job.photos, companyId),
+            summaryPdfUrl ? signStoredUrl(summaryPdfUrl, companyId) : null,
+            portalService.certificateLinks(jobId, companyId),
+        ]);
+        const invoice = rest.invoice && !isHiddenFromCustomer(rest.invoice.status) ? rest.invoice : null;
+        return { ...rest, invoice, photos, summaryUrl, documents };
+    },
+
+    /** Public PDF links for the customer-facing certificates on a job; a broken one never hides the job. */
+    certificateLinks: async (jobId: string, companyId: string) => {
+        try {
+            const certificates = await getJobCertificates(jobId, companyId);
+            return await Promise.all(
+                certificates.map(async (c) => ({
+                    title: c.title,
+                    certificateNumber: c.certificateNumber,
+                    issuedAt: c.issuedAt,
+                    url: await ensurePublicLink({ id: c.id, pdfUrl: c.pdfUrl }),
+                })),
+            );
+        } catch (err) {
+            logger.warn({ jobId, err: (err as Error).message }, 'Could not load certificates for portal job');
+            return [];
+        }
     },
 
     approveEstimateViaPortal: async (token: string, estimateId: string, signerName: string, signatureUrl: string) => {

@@ -14,24 +14,15 @@ import {
 } from "lucide-react";
 import api from "../../lib/api";
 import { ONLINE_ONLY_MUTATION } from "../../lib/offline-mutations";
-import { cn, displayName } from "../../lib/utils";
+import { cn, displayName, formatZAR, formatTime } from "../../lib/utils";
 import { useToast } from "../../hooks/use-toast";
 import { QuoteViewedNote } from "../estimates/quote-engagement";
 import { EmptyState } from "./shared";
 
 const telHref = (phone: string) => `tel:${phone.replace(/[^\d+]/g, "")}`;
 const ago = (d: string) => `${formatDistanceToNowStrict(new Date(d))} ago`;
-const hhmm = (d: string) =>
-  new Date(d).toLocaleTimeString("en-ZA", {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-const money = (v: number) =>
-  new Intl.NumberFormat("en-ZA", {
-    style: "currency",
-    currency: "ZAR",
-    maximumFractionDigits: 0,
-  }).format(v);
+const hhmm = (d: string) => formatTime(d);
+const money = (v: number) => formatZAR(v, { decimals: 0 });
 
 type TechState = "on_site" | "en_route" | "next" | "done" | "idle";
 

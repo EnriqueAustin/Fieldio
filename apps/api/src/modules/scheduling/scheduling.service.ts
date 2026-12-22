@@ -1,5 +1,8 @@
 import { prisma } from '@fieldio/database';
-import { buildGoogleMapsRouteUrl, planRoute, ROUTE_ESTIMATE } from './route-planner';
+import { buildGoogleMapsRouteUrl, estimateDriveMinutes, planRoute, ROUTE_ESTIMATE } from './route-planner';
+import { findFreeSlots } from './free-slots';
+import { sendCoalesced } from './notify-coalesce';
+import { saPublicHolidayName } from '../../lib/sa-holidays';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
@@ -8,8 +11,9 @@ import { notificationService } from '../../services/notifications/notification.s
 import { config } from '../../config/env';
 import { PUBLIC_USER_SELECT } from '../../utils/publicSelects';
 import { logger } from '../../utils/logger';
-import { formatInTimeZone, getCompanyTimezone, startOfDayInTimeZone } from '../../utils/timezone';
+import { formatInTimeZone, getCompanyTimezone, startOfDayInTimeZone, zonedParts } from '../../utils/timezone';
 import { jobsService } from '../jobs/jobs.service';
+import { crewByJob } from '../jobs/crew-clock';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { latestFixForJob } from '../tracking/job-location';
 import { estimateEtaMinutes, haversineKm, type GeoPoint } from '../../utils/eta';
@@ -77,10 +81,14 @@ const WORKLOAD_PENALTY_CAP = 10;
 /** A tech's last location ping only counts as "where they are" for this long. */
 const MULTI_DAY_LOOKBACK_MS = 3 * 24 * 60 * 60_000;
 const LIVE_FIX_MAX_AGE_MS = 3 * 60 * 60_000;
+const SLOT_ROUNDING_MS = 15 * 60_000;
 /** The public tracker never shows a fix older than this (e.g. from a previous trip). */
 const TRACKER_FIX_MAX_AGE_MS = 30 * 60_000;
 
 export type TimeWindow = { start: Date; end: Date };
+
+/** Where a suggested technician could take the job: the job's own slot, right now, or their next free slot. */
+export type SuggestedSlot = TimeWindow & { source: 'job_slot' | 'free_now' | 'next_free' };
 type Scheduled = { scheduledStart: Date | null; scheduledEnd: Date | null };
 
 const effectiveEnd = (start: Date, end: Date | null | undefined) =>
@@ -303,25 +311,34 @@ async function notifyScheduleChange(
         );
         const when = after.scheduledStart
             ? formatInTimeZone(after.scheduledStart, await getCompanyTimezone(companyId))
-            : 'no time set';
+            : 'time to be confirmed';
+
+        const onError = (err: unknown) =>
+            logger.warn(
+                { jobId: job.id, err: err instanceof Error ? err.message : String(err) },
+                'Schedule change notification failed',
+            );
+        // Per person and job, so a burst of moves reaches the phone once, not every time.
+        const send = (userId: string, run: () => Promise<unknown>) =>
+            sendCoalesced(`${companyId}:${userId}:${job.id}`, run, onError);
 
         const sends: Promise<unknown>[] = [];
         for (const userId of afterIds) {
             if (!beforeIds.has(userId)) {
-                sends.push(notificationService.notifyUser(
+                sends.push(send(userId, () => notificationService.notifyUser(
                     userId, companyId, 'JOB_ASSIGNED', 'New job assigned', `${job.title} → ${when}`, jobPushLink(job.id),
-                ));
+                )));
             } else if (timeMoved) {
-                sends.push(notificationService.notifyUser(
+                sends.push(send(userId, () => notificationService.notifyUser(
                     userId, companyId, 'ALERT', 'Job moved', `${job.title} → ${when}`, jobPushLink(job.id),
-                ));
+                )));
             }
         }
         for (const userId of beforeIds) {
             if (!afterIds.has(userId)) {
-                sends.push(notificationService.notifyUser(
+                sends.push(send(userId, () => notificationService.notifyUser(
                     userId, companyId, 'ALERT', 'Job reassigned', `${job.title} is no longer on your schedule`, jobRemovedPushLink(job.id),
-                ));
+                )));
             }
         }
         await Promise.all(sends);
@@ -453,8 +470,11 @@ export const schedulingService = {
             }
         });
 
+        const visible = jobs.filter((job) => overlapsWindow(job, range));
+        const crew = await crewByJob(companyId, visible);
+
         // Transform to FullCalendar Events
-        return jobs.filter((job) => overlapsWindow(job, range)).map(job => {
+        return visible.map(job => {
             const tech = (job as any).tech;
             const techName = tech
                 ? [tech.firstName, tech.lastName].filter(Boolean).join(' ') ||
@@ -482,6 +502,7 @@ export const schedulingService = {
                     techName,
                     vanId: job.vanId,
                     vanName: (job as any).van?.name,
+                    crew: crew.get(job.id) ?? [],
                     status: job.status,
                     address: `${job.property.addressLine1}, ${job.property.city}`
                 },
@@ -546,12 +567,21 @@ export const schedulingService = {
 
     getMyWeek: async (companyId: string, userId: string, start: string, end: string) => {
         const range = { start: new Date(start), end: new Date(end) };
-        const vanMembership = await prisma.vanMember.findFirst({
-            where: { userId, van: { companyId, active: true } },
-            select: { vanId: true },
-        });
-        const isMine = (job: { techId: string | null; vanId: string | null }) =>
-            job.techId === userId || (!!vanMembership && job.vanId === vanMembership.vanId);
+        const [memberships, clocked] = await Promise.all([
+            prisma.vanMember.findMany({ where: { userId, van: { companyId, active: true } }, select: { vanId: true } }),
+            prisma.timeEntry.findMany({
+                where: { companyId, userId, jobId: { not: null }, job: overlapsWindowWhere(range) },
+                select: { jobId: true, endTime: true },
+            }),
+        ]);
+        const vanIds = memberships.map((m) => m.vanId);
+        const clockedIds = [...new Set(clocked.map((e) => e.jobId).filter((id): id is string => !!id))];
+        const openIds = new Set(clocked.filter((e) => !e.endTime).map((e) => e.jobId));
+        const onCrew = (job: { techId: string | null; vanId: string | null }) =>
+            job.techId === userId || (!!job.vanId && vanIds.includes(job.vanId));
+        // Someone who only helped keeps the job while clocked in and once it is done, not after it is reassigned.
+        const helped = (job: { id: string; status: string }) =>
+            openIds.has(job.id) || (clockedIds.includes(job.id) && job.status === 'COMPLETED');
 
         // Overlap, not "fits inside": a null-end job (counts as one hour) and a
         // multi-day job straddling the week edge used to vanish from the week.
@@ -564,7 +594,8 @@ export const schedulingService = {
                     {
                         OR: [
                             { techId: userId },
-                            ...(vanMembership ? [{ vanId: vanMembership.vanId }] : []),
+                            ...(vanIds.length ? [{ vanId: { in: vanIds } }] : []),
+                            ...(clockedIds.length ? [{ id: { in: clockedIds } }] : []),
                         ],
                     },
                 ],
@@ -577,7 +608,10 @@ export const schedulingService = {
             orderBy: { scheduledStart: 'asc' },
         });
 
-        return jobs.filter((job) => isMine(job) && overlapsWindow(job, range)).map(job => ({
+        const mine = jobs.filter((job) => (onCrew(job) || helped(job)) && overlapsWindow(job, range));
+        const crew = await crewByJob(companyId, mine);
+
+        return mine.map(job => ({
             id: job.id,
             title: `${job.title} - ${job.customer.name}`,
             start: job.scheduledStart,
@@ -586,9 +620,12 @@ export const schedulingService = {
                 status: job.status,
                 priority: job.priority,
                 customerName: job.customer.name,
-                customerPhone: job.customer.phone,
+                // A helper can't open the job, so they don't get the customer's number either.
+                customerPhone: onCrew(job) ? job.customer.phone : null,
                 address: `${job.property.addressLine1}, ${job.property.city}`,
                 vanName: job.van?.name,
+                crew: crew.get(job.id) ?? [],
+                canOpen: onCrew(job),
             },
             backgroundColor:
                 job.status === 'COMPLETED' ? '#10b981' :
@@ -732,9 +769,30 @@ export const schedulingService = {
             property?.geoLat != null && property.geoLng != null
                 ? { lat: property.geoLat, lng: property.geoLng }
                 : null;
-        const slot = job.scheduledStart
+        const jobSlot = job.scheduledStart
             ? { start: job.scheduledStart, end: effectiveEnd(job.scheduledStart, job.scheduledEnd) }
             : null;
+        const durationMin = Math.min(
+            600,
+            Math.max(15, Math.round(((jobSlot ? jobSlot.end.getTime() - jobSlot.start.getTime() : DEFAULT_SLOT_MS)) / 60_000)),
+        );
+        // An emergency with no time is judged against "now", so busy techs rank down.
+        const nowMs = Date.now();
+        const probeStart = new Date(Math.ceil(nowMs / SLOT_ROUNDING_MS) * SLOT_ROUNDING_MS);
+        const slot = jobSlot ?? (job.priority === 'EMERGENCY'
+            ? { start: probeStart, end: new Date(probeStart.getTime() + durationMin * 60_000) }
+            : null);
+        const freeSlots = techs.length > 0
+            ? await findFreeSlots(companyId, durationMin, { perDay: 48, limit: 400, minNoticeMin: 15 })
+                .then((r) => r.slots)
+                .catch(() => [])
+            : [];
+        const nextFreeSlot = (techId: string, notBefore: number) =>
+            freeSlots.find((s) => {
+                if (new Date(s.start).getTime() < notBefore || !s.techs.some((t) => t.id === techId)) return false;
+                const p = zonedParts(new Date(s.start), tz);
+                return !saPublicHolidayName(p.year, p.month, p.day);
+            });
         const clock = (d: Date) =>
             formatInTimeZone(d, tz, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
@@ -888,6 +946,26 @@ export const schedulingService = {
             const jobsThatDay = mine.length;
             if (jobsThatDay > 0) reasons.push(`${jobsThatDay} other job${jobsThatDay > 1 ? 's' : ''} that day`);
 
+            const travelMinutes = distanceKm === null ? null : estimateDriveMinutes(distanceKm);
+            if (travelMinutes !== null) reasons.push(`About ${travelMinutes} min drive`);
+
+            let suggestedSlot: SuggestedSlot | null = null;
+            if (slot && !away && clashing.length === 0) {
+                suggestedSlot = { start: slot.start, end: slot.end, source: jobSlot ? 'job_slot' : 'free_now' };
+            } else {
+                const next = nextFreeSlot(t.id, Math.max(slot?.start.getTime() ?? 0, nowMs));
+                if (next) suggestedSlot = { start: next.start, end: next.end, source: 'next_free' };
+            }
+            if (suggestedSlot && suggestedSlot.source !== 'job_slot') {
+                reasons.unshift(
+                    suggestedSlot.source === 'free_now'
+                        ? 'Free now'
+                        : `Next free ${formatInTimeZone(suggestedSlot.start, tz, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}`,
+                );
+            } else if (!suggestedSlot) {
+                reasons.unshift('No free slot in the next 7 days');
+            }
+
             const score = round1(
                 100
                 - (1 - skillCoverage) * SKILL_GAP_PENALTY
@@ -906,6 +984,8 @@ export const schedulingService = {
                 onLeave: away,
                 distanceKm,
                 distanceFrom,
+                travelMinutes,
+                suggestedSlot,
                 jobsThatDay,
                 score,
                 reasons,
@@ -914,6 +994,7 @@ export const schedulingService = {
         candidates.sort(
             (a, b) =>
                 b.score - a.score ||
+                (a.suggestedSlot?.start.getTime() ?? Infinity) - (b.suggestedSlot?.start.getTime() ?? Infinity) ||
                 (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity) ||
                 a.name.localeCompare(b.name) ||
                 a.techId.localeCompare(b.techId),
@@ -1011,13 +1092,18 @@ export const schedulingService = {
                 title: job.title,
                 status: job.status,
                 scheduledStart: job.scheduledStart,
+                actualEnd: job.actualEnd,
                 // First name only — the customer never needs the tech's surname.
                 techName: job.tech?.firstName ?? '',
                 techAvatar: job.tech?.avatarUrl ?? null,
             },
             customer: job.customer,
             property: job.property,
-            company: { name: job.company?.name ?? null, phone: settings.contact.phone ?? null },
+            company: {
+                name: job.company?.name ?? null,
+                phone: settings.contact.phone ?? null,
+                logoDataUrl: settings.branding.logoDataUrl ?? null,
+            },
             techLocation: visibleFix
                 ? {
                       lat: visibleFix.lat,

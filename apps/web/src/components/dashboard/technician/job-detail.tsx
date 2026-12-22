@@ -221,7 +221,7 @@ export function JobDetail({
                 <div className="fixed inset-x-0 bottom-[var(--mobile-nav-h)] z-40 border-t border-border bg-background/95 px-4 pb-3 pt-2 backdrop-blur md:hidden">
                     {primaryDisabled && (
                         <p className="mb-1.5 text-center text-xs text-amber-700">
-                            {blockReason ?? "Finish the checklist and capture a signature to complete."}
+                            {blockReason ?? "Finish the required checklist items and capture a signature to complete."}
                         </p>
                     )}
                     <div className="flex gap-2">

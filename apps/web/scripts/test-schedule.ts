@@ -12,10 +12,13 @@ import {
     defaultDropStart,
     displayName,
     fcBusinessHours,
+    closedDateOn,
+    crewLabel,
     hoursForDate,
     layoutLane,
     toLocalInput,
 } from '../src/lib/schedule-utils.ts';
+import { SA_CALENDAR, companyTimeZone, fromCalendarDate, inCompanyZone, toCalendarTime } from '../src/lib/calendar-locale.ts';
 import { describeConflict } from '../src/components/schedule/conflict-text.ts';
 
 const run = (name: string, fn: () => void) => {
@@ -58,6 +61,13 @@ run('toLocalInput returns empty for empty or invalid input', () => {
 run('displayName prefers names and falls back to the email prefix', () => {
     assert.equal(displayName({ firstName: 'Sipho', lastName: 'Mthembu', email: 'x@y.co' }), 'Sipho Mthembu');
     assert.equal(displayName({ firstName: null, lastName: null, email: 'thabo@mthembu.co.za' }), 'thabo');
+});
+
+run('hoursForDate returns null on a company closed date only', () => {
+    const closed = [{ date: '2026-12-16', reason: 'Day of Reconciliation' }];
+    assert.equal(hoursForDate(defaults, new Date(2026, 11, 16), closed), null); // Wednesday
+    assert.deepEqual(hoursForDate(defaults, new Date(2026, 11, 17), closed), hoursForDate(defaults, new Date(2026, 11, 17)));
+    assert.equal(closedDateOn(closed, new Date(2026, 11, 16, 23, 30))?.reason, 'Day of Reconciliation');
 });
 
 run('hoursForDate returns null on a closed Sunday and hours on a Saturday', () => {
@@ -230,6 +240,40 @@ run('describeConflict names who is booked, on what, and when', () => {
         'This slot is already on Tap repair 10:00.'
     );
     assert.equal(describeConflict({ message: 'Tech is already booked', conflicts: [] }), 'Tech is already booked');
+});
+
+run('calendar times show the company wall clock and convert back to the same instant', () => {
+    assert.equal(toCalendarTime('2026-12-21T06:30:00.000Z', 'Africa/Johannesburg'), '2026-12-21T08:30:00');
+    // London is on GMT in January and BST in July.
+    assert.equal(toCalendarTime('2026-01-10T09:00:00Z', 'Europe/London'), '2026-01-10T09:00:00');
+    assert.equal(toCalendarTime('2026-07-10T09:00:00Z', 'Europe/London'), '2026-07-10T10:00:00');
+    for (const zone of ['Africa/Johannesburg', 'Europe/London', 'America/New_York']) {
+        for (const iso of ['2026-12-21T22:15:00.000Z', '2026-03-29T00:30:00.000Z', '2026-10-25T03:00:00.000Z']) {
+            assert.equal(fromCalendarDate(new Date(toCalendarTime(iso, zone) + 'Z'), zone).toISOString(), iso);
+        }
+    }
+    assert.equal(toCalendarTime('', 'Africa/Johannesburg'), '');
+    assert.equal(inCompanyZone('2026-07-10T09:00:00Z', 'Europe/London').getHours(), 10);
+});
+
+run('calendar uses day/month dates, 24-hour times and a Monday start', () => {
+    const show = (options: Intl.DateTimeFormatOptions) =>
+        new Intl.DateTimeFormat(SA_CALENDAR.locale.code, { ...options, timeZone: 'UTC' }).format(new Date('2026-12-21T15:05:00Z'));
+    assert.match(show(SA_CALENDAR.dayHeaderFormat), /21 Dec/);
+    assert.equal(show(SA_CALENDAR.eventTimeFormat), '15:05');
+    assert.equal(SA_CALENDAR.firstDay, 1);
+    assert.equal(companyTimeZone('Not/AZone'), 'Africa/Johannesburg');
+    assert.equal(companyTimeZone(null), 'Africa/Johannesburg');
+});
+
+run('crewLabel lists first names on cards and full names elsewhere', () => {
+    const crew = [
+        { id: '1', name: 'Bongani Zulu', firstName: 'Bongani' },
+        { id: '2', name: 'Lerato Nkosi', firstName: 'Lerato' },
+    ];
+    assert.equal(crewLabel(crew), 'Bongani, Lerato');
+    assert.equal(crewLabel(crew, 'full'), 'Bongani Zulu, Lerato Nkosi');
+    assert.equal(crewLabel(undefined), '');
 });
 
 console.log('All schedule tests passed');

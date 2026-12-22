@@ -1,6 +1,7 @@
 import { prisma } from '@fieldio/database';
 import { z } from 'zod';
-import { companySettingsSchema, mergeCompanySettings, normalizeCompanySettings } from './company-settings';
+import { sealSecret } from '../../utils/secret-box';
+import { type CompanySettings, companySettingsSchema, mergeCompanySettings, normalizeCompanySettings } from './company-settings';
 import { StatusCodes } from 'http-status-codes';
 import { AppError } from '../../middleware/error';
 
@@ -20,13 +21,25 @@ function assertValidLogo(value: string | null | undefined) {
     if (bytes > LOGO_MAX_BYTES) throw new AppError('Logo is too large (max 250 KB)', StatusCodes.BAD_REQUEST);
 }
 
+/** Merges settings with the PayFast secrets encrypted; a blank secret keeps the saved one. */
+function withSealedPayFast(current: unknown, next: Partial<CompanySettings>): CompanySettings {
+    const saved = normalizeCompanySettings(current).billing.payFast;
+    const merged = mergeCompanySettings(current, next);
+    const { payFast } = merged.billing;
+    for (const field of ['merchantKey', 'passphrase'] as const) {
+        const value = payFast[field]?.trim() || saved[field];
+        payFast[field] = value ? sealSecret(value) : null;
+    }
+    return merged;
+}
+
 type CompanyView = NonNullable<Awaited<ReturnType<typeof companyService.getOne>>>;
 
 /**
  * Shapes GET /company/me per role. Technicians get identity, contact, regional
  * and the field-console flags only: no billing, payment keys, bank details or
- * commission. Non-admin office roles get everything except the PayFast secrets,
- * which only an ADMIN (the one role that can PATCH settings) needs.
+ * commission. PayFast secrets are write-only: nobody gets them back, only whether
+ * they are saved.
  */
 export function companyViewForRole(company: CompanyView, role?: string) {
     const { settings } = company;
@@ -41,14 +54,20 @@ export function companyViewForRole(company: CompanyView, role?: string) {
             },
         };
     }
-    if (role === 'ADMIN') return company;
+    const { payFast } = settings.billing;
     return {
         ...company,
         settings: {
             ...settings,
             billing: {
                 ...settings.billing,
-                payFast: { ...settings.billing.payFast, merchantKey: null, passphrase: null },
+                payFast: {
+                    ...payFast,
+                    merchantKey: null,
+                    passphrase: null,
+                    merchantKeySaved: Boolean(payFast.merchantKey),
+                    passphraseSaved: Boolean(payFast.passphrase),
+                },
             },
         },
     };
@@ -75,15 +94,16 @@ export const companyService = {
             select: { settings: true },
         });
 
-        return prisma.company.update({
+        const updated = await prisma.company.update({
             where: { id: companyId },
             data: {
                 ...(parsed.name ? { name: parsed.name } : {}),
                 ...(parsed.settings
-                    ? { settings: mergeCompanySettings(current?.settings, parsed.settings) as any }
+                    ? { settings: withSealedPayFast(current?.settings, parsed.settings) as any }
                     : {}),
             },
         });
+        return { ...updated, settings: normalizeCompanySettings(updated.settings) };
     },
 
     upsertXeroConnection: async (

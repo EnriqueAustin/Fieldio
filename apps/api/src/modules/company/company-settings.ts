@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { closedDatesSchema } from './closed-dates';
 import { notificationSettingsSchema, defaultNotificationSettings } from '../notifications/notification-templates';
 
 // 24-hour "HH:MM". Fixed-width zero-padded, so lexical compare == chronological.
@@ -153,6 +154,8 @@ export const companySettingsSchema = z.object({
         sat: { open: true, start: '08:00', end: '13:00' },
         sun: { open: false, start: '08:00', end: '17:00' },
     }),
+    // One-off closed days (stocktake, builders' break). No online slots; dispatch gets a warning.
+    closedDates: closedDatesSchema.default([]),
     // Customer self-service from the portal link. Rescheduling moves a booked
     // job on the dispatch board without the office, so it is OFF by default.
     portal: z.object({
@@ -314,6 +317,7 @@ export const defaultCompanySettings: CompanySettings = {
         sat: { open: true, start: '08:00', end: '13:00' },
         sun: { open: false, start: '08:00', end: '17:00' },
     },
+    closedDates: [],
     portal: {
         selfReschedule: {
             enabled: false,

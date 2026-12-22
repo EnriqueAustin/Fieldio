@@ -16,6 +16,8 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import api from "../../lib/api";
 import { computeVat } from "../../lib/vat";
+import { JobTypeSelect } from "../jobs/job-type-select";
+import { formatZAR } from "../../lib/utils";
 
 export interface EditableQuote {
     id: string;
@@ -24,6 +26,7 @@ export interface EditableQuote {
     items: unknown;
     validUntil: string | null;
     status?: string;
+    template?: { id: string; name: string } | null;
 }
 
 interface Props {
@@ -51,15 +54,12 @@ interface PriceBookItem {
 
 type Line = { name: string; quantity: number; unitPrice: number; type: string; priceBookItemId?: string };
 
-function formatCurrency(val: number) {
-    return new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(val);
-}
-
 export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote, initialCustomer }: Props) {
     const [customerId, setCustomerId] = useState("");
     const [customerName, setCustomerName] = useState("");
     const [customerSearch, setCustomerSearch] = useState("");
     const [validUntil, setValidUntil] = useState("");
+    const [templateId, setTemplateId] = useState("");
     const [lines, setLines] = useState<Line[]>([]);
     const [pbSearch, setPbSearch] = useState("");
     const [error, setError] = useState<string | null>(null);
@@ -116,6 +116,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
         setCustomerId(editQuote.customerId);
         setCustomerName(editQuote.customerName);
         setValidUntil(editQuote.validUntil ? format(new Date(editQuote.validUntil), "yyyy-MM-dd") : "");
+        setTemplateId(editQuote.template?.id ?? "");
         const items = Array.isArray(editQuote.items) ? (editQuote.items as any[]) : [];
         setLines(
             items.map((i) => ({
@@ -138,6 +139,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
         setCustomerName("");
         setCustomerSearch("");
         setValidUntil("");
+        setTemplateId("");
         setLines([]);
         setPbSearch("");
         setError(null);
@@ -188,6 +190,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                     .patch(`/finance/estimates/${editQuote.id}`, {
                         items,
                         validUntil: validUntil ? new Date(`${validUntil}T00:00:00`).toISOString() : null,
+                        templateId: templateId || null,
                     })
                     .then((r) => r.data.data.estimate);
             }
@@ -197,6 +200,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                     items,
                     total: subtotal,
                     validUntil: validUntil || undefined,
+                    templateId: templateId || undefined,
                 })
                 .then((r) => r.data.data.estimate);
         },
@@ -310,7 +314,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                                         >
                                             <span className="truncate">{item.name}</span>
                                             <span className="text-muted-foreground shrink-0 ml-2">
-                                                {formatCurrency(Number(item.unitPrice))}
+                                                {formatZAR(Number(item.unitPrice))}
                                             </span>
                                         </button>
                                     ))
@@ -356,7 +360,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                                             onChange={(e) => updateLine(idx, "unitPrice", Number(e.target.value))}
                                         />
                                         <div className="col-span-1 text-right text-xs text-muted-foreground">
-                                            {formatCurrency(l.quantity * l.unitPrice)}
+                                            {formatZAR(l.quantity * l.unitPrice)}
                                         </div>
                                         <Button
                                             type="button"
@@ -371,6 +375,20 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                                 ))}
                             </div>
                         )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                        <Label htmlFor="quote-job-type">Job type</Label>
+                        <JobTypeSelect
+                            id="quote-job-type"
+                            value={templateId}
+                            onChange={setTemplateId}
+                            current={editQuote?.template}
+                            emptyLabel="Choose when converting to a job"
+                        />
+                        <p className="text-[11px] text-muted-foreground">
+                            The job made from this quote gets this type, with its checklist and required forms (such as a CoC).
+                        </p>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3 items-end">
@@ -389,19 +407,19 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                         <div className="space-y-1 text-right text-sm">
                             <div className="flex items-center justify-between gap-6">
                                 <span className="text-muted-foreground">Subtotal (excl. VAT)</span>
-                                <span className="font-medium tabular-nums">{formatCurrency(vat.subtotal)}</span>
+                                <span className="font-medium tabular-nums">{formatZAR(vat.subtotal)}</span>
                             </div>
                             {vat.vatRegistered && (
                                 <div className="flex items-center justify-between gap-6">
                                     <span className="text-muted-foreground">
                                         {vat.taxLabel ?? "VAT"} @ {vat.taxRate}%
                                     </span>
-                                    <span className="font-medium tabular-nums">{formatCurrency(vat.tax)}</span>
+                                    <span className="font-medium tabular-nums">{formatZAR(vat.tax)}</span>
                                 </div>
                             )}
                             <div className="flex items-center justify-between gap-6 border-t border-border pt-1 mt-1">
                                 <span className="text-xs text-muted-foreground">Total{vat.vatRegistered ? " (incl. VAT)" : ""}</span>
-                                <span className="text-xl font-bold tabular-nums">{formatCurrency(vat.total)}</span>
+                                <span className="text-xl font-bold tabular-nums">{formatZAR(vat.total)}</span>
                             </div>
                         </div>
                     </div>

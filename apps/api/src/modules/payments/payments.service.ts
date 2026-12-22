@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { openSecret } from '../../utils/secret-box';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
@@ -7,11 +8,11 @@ import { config } from '../../config/env';
 import { socketService } from '../../services/socket.service';
 import { logger } from '../../utils/logger';
 import { normalizeCompanySettings, type CompanySettings } from '../company/company-settings';
+import { resyncDraftInTx, snapshotLineIds } from '../invoices/invoices.service';
+import { BalanceConflictError, fromCents, invoiceMoney, settledState, toCents, isRetryableMoneyError } from './invoice-money';
+import { countUnpricedLines, unpricedMessage } from '../invoices/unpriced-lines';
 
 type PaymentMethodName = 'CARD' | 'ACH' | 'CASH' | 'CHECK' | 'EFT' | 'PAYFAST' | 'OTHER';
-
-const toCents = (value: unknown) => Math.round(Number(value ?? 0) * 100);
-const fromCents = (cents: number) => cents / 100;
 
 /** Thrown when a gateway notification refers to a payment that is already recorded. */
 export class DuplicatePaymentError extends Error {
@@ -19,9 +20,6 @@ export class DuplicatePaymentError extends Error {
         super('Payment already recorded');
     }
 }
-
-// Another writer changed the invoice balance between our read and our write.
-class BalanceConflictError extends Error {}
 
 const isUniqueViolation = (e: any) => e?.code === 'P2002';
 
@@ -66,8 +64,14 @@ export const payFastClient = {
     },
 };
 
+const openPayFast = ({ billing: { payFast } }: CompanySettings) => ({
+    ...payFast,
+    merchantKey: openSecret(payFast.merchantKey),
+    passphrase: openSecret(payFast.passphrase),
+});
+
 const isPayFastReady = (settings: CompanySettings) => {
-    const pf = settings.billing.payFast;
+    const pf = openPayFast(settings);
     return Boolean(
         settings.billing.paymentMethods.payFastEnabled && pf.merchantId && pf.merchantKey && pf.passphrase
     );
@@ -84,24 +88,30 @@ const eftReference = (
     return prefix ? `${prefix}-${short}` : short;
 };
 
+/** Statuses a customer must never see: not sent yet, or withdrawn. */
+export const HIDDEN_FROM_CUSTOMER = ['DRAFT', 'VOID'] as const;
+
+export const isHiddenFromCustomer = (status: string) => (HIDDEN_FROM_CUSTOMER as readonly string[]).includes(status);
+
+/** A public invoice link dies with the invoice or its customer (POPIA): same 404 as an unknown token. */
+const isLivePublicInvoice = (
+    invoice: { status: string; deletedAt: Date | null; job?: { customer?: { deletedAt: Date | null } | null } | null } | null,
+): boolean =>
+    Boolean(invoice && !invoice.deletedAt && !invoice.job?.customer?.deletedAt && !isHiddenFromCustomer(invoice.status));
+
+export async function assertPublicInvoiceLink(token: string) {
+    const invoice = await prisma.invoice.findUnique({
+        where: { publicToken: token },
+        select: { status: true, deletedAt: true, job: { select: { customer: { select: { deletedAt: true } } } } },
+    });
+    if (!isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+}
+
 /**
  * Explicit whitelist of what the customer-facing pay page may see. Company
  * settings hold gateway secrets (PayFast merchant key / passphrase) and
  * internal config, so they must never be returned wholesale.
  */
-/** A public invoice link dies with the invoice or its customer (POPIA): same 404 as an unknown token. */
-const isLivePublicInvoice = (
-    invoice: { deletedAt: Date | null; job?: { customer?: { deletedAt: Date | null } | null } | null } | null,
-): boolean => Boolean(invoice && !invoice.deletedAt && !invoice.job?.customer?.deletedAt);
-
-export async function assertPublicInvoiceLink(token: string) {
-    const invoice = await prisma.invoice.findUnique({
-        where: { publicToken: token },
-        select: { deletedAt: true, job: { select: { customer: { select: { deletedAt: true } } } } },
-    });
-    if (!isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
-}
-
 const toPublicInvoice = (invoice: any) => {
     const settings = normalizeCompanySettings(invoice.company?.settings);
     const methods = settings.billing.paymentMethods;
@@ -177,6 +187,10 @@ const toPublicInvoice = (invoice: any) => {
                 date: p.createdAt ?? null,
                 status: p.status as string,
             })),
+        refunds: (Array.isArray(invoice.refunds) ? invoice.refunds : []).map((r: any) => ({
+            amount: Number(r.amount ?? 0),
+            date: r.refundedAt ?? null,
+        })),
     };
 };
 
@@ -190,6 +204,33 @@ const ensureToken = async (invoiceId: string) => {
     await prisma.invoice.update({ where: { id: invoiceId }, data: { publicToken: token } });
     return token;
 };
+
+/**
+ * Best-effort receipt to the customer. Imported lazily: notification.service
+ * imports this module, so a top-level import would be circular.
+ */
+async function sendPaymentReceipt(
+    invoice: { id: string; companyId: string; jobId: string; invoiceNumber: string | null; balance: unknown },
+    amount: number,
+    paymentId?: string
+) {
+    try {
+        const job = await prisma.job.findFirst({
+            where: { id: invoice.jobId, companyId: invoice.companyId },
+            select: { customerId: true },
+        });
+        if (!job?.customerId) return;
+        const { notificationService } = await import('../../services/notifications/notification.service');
+        await notificationService.notifyCustomer(job.customerId, invoice.companyId, 'PAYMENT_RECEIPT', {
+            invoiceId: invoice.id,
+            invoiceNumber: invoice.invoiceNumber,
+            amount,
+            balance: Number(invoice.balance),
+        });
+    } catch (err) {
+        logger.warn({ invoiceId: invoice.id, paymentId, err: (err as Error).message }, 'Payment receipt not sent');
+    }
+}
 
 export const paymentsService = {
     /**
@@ -209,6 +250,7 @@ export const paymentsService = {
                     },
                 },
                 payments: { orderBy: { createdAt: 'desc' } },
+                refunds: { orderBy: { refundedAt: 'desc' }, select: { amount: true, refundedAt: true } },
             },
         });
         if (!invoice || !isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
@@ -218,6 +260,14 @@ export const paymentsService = {
     getPayLinkForInvoice: async (invoiceId: string, companyId: string) => {
         const invoice = await prisma.invoice.findFirst({ where: { id: invoiceId, companyId } });
         if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+        if (isHiddenFromCustomer(invoice.status)) {
+            throw new AppError(
+                invoice.status === 'VOID'
+                    ? 'This invoice is void, so it has no pay link'
+                    : 'Send this invoice first, then share its pay link',
+                StatusCodes.CONFLICT,
+            );
+        }
         const token = await ensureToken(invoice.id);
         return `${config.WEB_URL}/pay/${token}`;
     },
@@ -268,7 +318,7 @@ export const paymentsService = {
         }
 
         const settings = normalizeCompanySettings(invoice.company.settings);
-        const payFast = settings.billing.payFast;
+        const payFast = openPayFast(settings);
         if (!settings.billing.paymentMethods.payFastEnabled) {
             throw new AppError('PayFast is disabled for this company', StatusCodes.BAD_REQUEST);
         }
@@ -394,27 +444,37 @@ export const paymentsService = {
      */
     _recordPayment: async (params: {
         invoiceId: string;
-        amount: number;
+        /** 'BALANCE' records whatever is owed at the moment the payment is written. */
+        amount: number | 'BALANCE';
         paymentIntentId: string | null;
         method: PaymentMethodName;
         pendingPaymentId?: string;
         metadata?: Record<string, unknown>;
+        /** Refuse an amount above the balance instead of recording an overpayment. */
+        rejectOverpayment?: boolean;
+        /** Let an unsent DRAFT take the payment; it leaves the DRAFT state in the same transaction. */
+        allowDraft?: boolean;
+        /** With allowDraft: rebuild the DRAFT from its job first, so items added since are paid too. */
+        resyncDraftBy?: string;
     }) => {
-        const amountCents = toCents(params.amount);
-        if (!(amountCents > 0)) throw new AppError('Amount must be positive', StatusCodes.BAD_REQUEST);
+        const fixedCents = params.amount === 'BALANCE' ? null : toCents(params.amount);
+        if (fixedCents !== null && !(fixedCents > 0)) {
+            throw new AppError('Amount must be positive', StatusCodes.BAD_REQUEST);
+        }
 
         const MAX_ATTEMPTS = 5;
-        let result!: { payment: any; invoice: any; overpayment: number };
+        let result!: { payment: any; invoice: any; overpayment: number; amount: number };
         for (let attempt = 1; ; attempt++) {
             try {
                 result = await prisma.$transaction(async (tx) => {
-                    const invoice = await tx.invoice.findUnique({ where: { id: params.invoiceId } });
-                    if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+                    const found = await tx.invoice.findUnique({ where: { id: params.invoiceId } });
+                    if (!found) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+                    let invoice = found;
 
                     // A VOID invoice must never resurrect as PAID, and a DRAFT has
                     // not been issued yet — neither may take a payment. 409 so the
                     // office sees a clear conflict (matches the bulk-EFT guard).
-                    if (invoice.status === 'VOID' || invoice.status === 'DRAFT') {
+                    if (invoice.status === 'VOID' || (invoice.status === 'DRAFT' && !params.allowDraft)) {
                         throw new AppError(
                             invoice.status === 'VOID'
                                 ? 'This invoice is void and cannot take a payment'
@@ -423,7 +483,26 @@ export const paymentsService = {
                         );
                     }
 
+                    if (invoice.status === 'DRAFT' && params.resyncDraftBy) {
+                        const fresh = await resyncDraftInTx(tx, invoice, params.resyncDraftBy, { forPayment: true });
+                        if (!fresh) throw new BalanceConflictError();
+                        const unpriced = await countUnpricedLines(fresh.companyId, fresh.jobId, snapshotLineIds(fresh.items));
+                        if (unpriced > 0) {
+                            throw new AppError(`${unpricedMessage(unpriced)} before a payment can be recorded — ask the office`, StatusCodes.CONFLICT);
+                        }
+                        invoice = fresh;
+                    }
+
+                    // Checked against the balance read here, so two concurrent full
+                    // payments cannot both pass: the loser retries and sees it paid.
                     const balanceCents = Math.max(0, toCents(invoice.balance));
+                    if ((fixedCents === null || params.rejectOverpayment) && balanceCents <= 0) {
+                        throw new AppError('This invoice is already paid', StatusCodes.CONFLICT);
+                    }
+                    const amountCents = fixedCents ?? balanceCents;
+                    if (params.rejectOverpayment && amountCents > balanceCents) {
+                        throw new AppError('That amount can\'t be recorded — ask the office', StatusCodes.BAD_REQUEST);
+                    }
                     const newBalanceCents = Math.max(0, balanceCents - amountCents);
                     const overpaymentCents = Math.max(0, amountCents - balanceCents);
                     const fullyPaid = newBalanceCents === 0;
@@ -475,7 +554,12 @@ export const paymentsService = {
                     if (written.count === 0) throw new BalanceConflictError();
 
                     const updated = await tx.invoice.findUnique({ where: { id: invoice.id } });
-                    return { payment, invoice: updated!, overpayment: fromCents(overpaymentCents) };
+                    return {
+                        payment,
+                        invoice: updated!,
+                        overpayment: fromCents(overpaymentCents),
+                        amount: fromCents(amountCents),
+                    };
                 });
                 break;
             } catch (e) {
@@ -502,6 +586,11 @@ export const paymentsService = {
             status: result.invoice.status,
             overpayment: result.overpayment,
         });
+
+        // A bulk statement import records many lines at once and would spam receipts.
+        if (params.metadata?.source !== 'bulk-eft') {
+            void sendPaymentReceipt(result.invoice, result.amount, result.payment?.id);
+        }
 
         return result;
     },
@@ -564,7 +653,7 @@ export const paymentsService = {
     /**
      * Reverse a recorded payment (mis-keyed / wrong invoice). The payment is
      * marked REFUNDED (the schema has no REVERSED value) and the invoice balance
-     * and status are recomputed from the remaining COMPLETED (SUCCEEDED) payments
+     * and status are recomputed from the remaining payments, refunds and applied credits
      * inside a transaction, using the same optimistic-concurrency guard as
      * _recordPayment. The reason + actor are kept in Payment.metadata and an
      * AuditLog row is written. Once reversed, no payment remains, so the invoice
@@ -595,24 +684,28 @@ export const paymentsService = {
                     const invoice = await tx.invoice.findUnique({ where: { id: payment.invoiceId } });
                     if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
 
-                    // Recompute the balance from every COMPLETED payment except this one.
-                    const remaining = await tx.payment.findMany({
-                        where: { invoiceId: invoice.id, status: 'SUCCEEDED', id: { not: payment.id } },
-                    });
-                    const paidCents = remaining.reduce((sum: number, p: any) => sum + toCents(p.amount), 0);
-                    const totalCents = toCents(invoice.total);
-                    const newBalanceCents = Math.max(0, totalCents - paidCents);
-                    const fullyPaid = paidCents > 0 && newBalanceCents === 0;
-                    // Nothing paid any more → back to SENT (payable / voidable again).
-                    const newStatus = fullyPaid ? 'PAID' : paidCents > 0 ? 'PARTIAL' : 'SENT';
+                    const refunded = await tx.refund.findFirst({ where: { paymentId: payment.id } });
+                    if (refunded) {
+                        throw new AppError('Part of this payment was refunded, so it can\'t be reversed', StatusCodes.CONFLICT);
+                    }
+
+                    // Everything still standing on the invoice once this payment is gone.
+                    const remaining = await invoiceMoney(tx, invoice, { excludePaymentId: payment.id });
+                    if (remaining.netPaidCents < 0) {
+                        throw new AppError(
+                            'Money from this invoice was already refunded, so this payment can\'t be reversed',
+                            StatusCodes.CONFLICT,
+                        );
+                    }
+                    const next = settledState(remaining, invoice.paidAt);
 
                     // Conditional on the balance we read — never clobber a concurrent write.
                     const written = await tx.invoice.updateMany({
                         where: { id: invoice.id, balance: invoice.balance },
                         data: {
-                            balance: fromCents(newBalanceCents),
-                            status: newStatus,
-                            paidAt: fullyPaid ? invoice.paidAt : null,
+                            balance: next.balance,
+                            status: next.status,
+                            paidAt: next.paidAt,
                         },
                     });
                     if (written.count === 0) throw new BalanceConflictError();
@@ -645,19 +738,20 @@ export const paymentsService = {
                                 amount: Number(payment.amount),
                                 method: payment.method,
                                 reason: params.reason,
-                                newStatus,
-                                newBalance: fromCents(newBalanceCents),
+                                newStatus: next.status,
+                                newBalance: next.balance,
                             },
                         },
                     });
 
                     const updated = await tx.invoice.findUnique({ where: { id: invoice.id } });
                     return { payment: reversedPayment, invoice: updated! };
-                });
+                    // A refund out of an overpayment leaves the balance as it was, so the balance check can't see it.
+                }, { isolationLevel: 'Serializable' });
                 break;
             } catch (e) {
-                if (e instanceof BalanceConflictError && attempt < MAX_ATTEMPTS) continue;
-                if (e instanceof BalanceConflictError) {
+                if (isRetryableMoneyError(e) && attempt < MAX_ATTEMPTS) continue;
+                if (isRetryableMoneyError(e)) {
                     throw new AppError('Invoice is being updated, please retry', StatusCodes.CONFLICT);
                 }
                 throw e;
@@ -851,7 +945,7 @@ export const paymentsService = {
         if (!invoice) return reject('invoice not found', { mPaymentId });
 
         const settings = normalizeCompanySettings(invoice.company.settings);
-        const payFast = settings.billing.payFast;
+        const payFast = openPayFast(settings);
         if (!payFast.passphrase) {
             return reject('company has no PayFast passphrase configured', { invoiceId });
         }

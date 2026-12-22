@@ -11,6 +11,7 @@ import { ArrowLeft, Zap, Search } from "lucide-react";
 import Link from "next/link";
 import { toLocalInput } from "@/lib/schedule-utils";
 import { NextFreeSlots } from "@/components/jobs/next-free-slots";
+import { showScheduleWarnings } from "@/components/schedule/schedule-conflict";
 
 const DEFAULT_DURATION_MS = 60 * 60 * 1000;
 
@@ -293,6 +294,7 @@ export default function QuickJobPage() {
                 payload.templateId = selectedTemplateId;
             }
             const res = await api.post("/jobs/quick", payload);
+            showScheduleWarnings(res);
             router.push(`/jobs/${res.data.data.job.id}`);
         } catch (e: any) {
             setError(e?.response?.data?.message || "Failed to create job");

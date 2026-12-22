@@ -3,62 +3,12 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "../../../lib/api";
-import { FileText, Mail, Printer, Loader2, Users } from "lucide-react";
+import { downloadFile } from "../../../lib/download";
+import { toast } from "../../../components/ui/use-toast";
+import { FileText, Mail, Download, Loader2, Users } from "lucide-react";
+import { formatZAR, formatDate, formatDateTime } from "../../../lib/utils";
 
-const money = (n: any) => `R ${Number(n || 0).toFixed(2)}`;
-const esc = (s: any) =>
-    String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
-const d = (v: any) => (v ? new Date(v).toLocaleDateString() : "—");
-
-/** Build a clean, printable HTML statement (no PDF library — the browser's
- *  own print-to-PDF renders / downloads it). */
-function renderStatementHtml(data: any): string {
-    const customer = data.customer ?? data.statement?.customer ?? {};
-    const s = data.statement ?? {};
-    const inv = data.lines?.invoices ?? [];
-    const pay = data.lines?.payments ?? [];
-    const cred = data.lines?.credits ?? [];
-    const period = `${d(s.periodStart)} – ${d(s.periodEnd)}`;
-
-    return `<!doctype html><html><head><meta charset="utf-8"><title>Statement — ${esc(customer.name)}</title>
-<style>
- body{font-family:ui-sans-serif,system-ui,Arial,sans-serif;color:#0f172a;margin:32px;font-size:13px}
- h1{font-size:20px;margin:0 0 4px} .sub{color:#64748b;margin:0 0 20px}
- table{width:100%;border-collapse:collapse;margin:8px 0 20px}
- th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e2e8f0}
- th{font-size:11px;text-transform:uppercase;color:#64748b}
- td.r,th.r{text-align:right} .totals{max-width:320px;margin-left:auto}
- .totals div{display:flex;justify-content:space-between;padding:3px 0}
- .totals .grand{border-top:2px solid #0f172a;font-weight:700;margin-top:4px;padding-top:6px}
- h2{font-size:13px;text-transform:uppercase;color:#64748b;margin:16px 0 4px}
- @media print{button{display:none}}
-</style></head><body>
- <h1>Statement of account</h1>
- <p class="sub">${esc(customer.name)}${customer.email ? " · " + esc(customer.email) : ""}<br>Period: ${esc(period)}</p>
-
- <h2>Invoices</h2>
- <table><thead><tr><th>Number</th><th>Date</th><th>Status</th><th class="r">Total</th><th class="r">Balance</th></tr></thead><tbody>
- ${inv.length ? inv.map((i: any) => `<tr><td>${esc(i.invoiceNumber ?? "—")}</td><td>${d(i.createdAt)}</td><td>${esc(i.status)}</td><td class="r">${money(i.total)}</td><td class="r">${money(i.balance)}</td></tr>`).join("") : `<tr><td colspan="5" style="color:#94a3b8">None this period</td></tr>`}
- </tbody></table>
-
- <h2>Payments</h2>
- <table><thead><tr><th>Date</th><th>Method</th><th class="r">Amount</th></tr></thead><tbody>
- ${pay.length ? pay.map((p: any) => `<tr><td>${d(p.createdAt)}</td><td>${esc(p.method)}</td><td class="r">${money(p.amount)}</td></tr>`).join("") : `<tr><td colspan="3" style="color:#94a3b8">None this period</td></tr>`}
- </tbody></table>
-
- ${cred.length ? `<h2>Credit notes</h2><table><thead><tr><th>Number</th><th>Date</th><th>Status</th><th class="r">Total</th></tr></thead><tbody>${cred.map((c: any) => `<tr><td>${esc(c.number ?? "—")}</td><td>${d(c.createdAt)}</td><td>${esc(c.status)}</td><td class="r">${money(c.total)}</td></tr>`).join("")}</tbody></table>` : ""}
-
- <div class="totals">
-   <div><span>Opening balance</span><span>${money(data.openingBalance ?? s.openingBalance)}</span></div>
-   <div><span>Invoiced</span><span>${money(data.invoicedTotal ?? s.invoicedTotal)}</span></div>
-   <div><span>Payments</span><span>−${money(data.paymentsTotal ?? s.paymentsTotal)}</span></div>
-   <div><span>Credits</span><span>−${money(data.creditsTotal ?? s.creditsTotal)}</span></div>
-   <div class="grand"><span>Closing balance</span><span>${money(data.closingBalance ?? s.closingBalance)}</span></div>
- </div>
- <button onclick="window.print()" style="margin-top:16px;padding:8px 16px;border:1px solid #0f172a;border-radius:8px;background:#0f172a;color:#fff;cursor:pointer">Print / Save as PDF</button>
-</body></html>`;
-}
-
+const money = (n: any) => formatZAR(n);
 type BulkResult = { customerId: string; name: string; ok: boolean; closingBalance?: number; error?: string };
 
 export default function StatementsPage() {
@@ -84,22 +34,24 @@ export default function StatementsPage() {
     });
     const email = useMutation({
         mutationFn: (id: string) => api.post(`/statements/${id}/email`),
-        onSuccess: () => qc.invalidateQueries({ queryKey: ["statements"] }),
+        onSuccess: () => {
+            qc.invalidateQueries({ queryKey: ["statements"] });
+            toast({ title: "Statement emailed" });
+        },
+        onError: (e: any) =>
+            toast({
+                title: "Statement not sent",
+                description: e?.response?.data?.message ?? "Please try again.",
+                variant: "destructive",
+            }),
     });
 
-    const view = async (id: string) => {
+    const view = async (id: string, customerName?: string) => {
         setViewing(id);
-        // Open the window synchronously so the browser does not block it as a popup.
-        const win = window.open("", "_blank");
         try {
-            const data = await api.get(`/statements/${id}`).then((r) => r.data.data);
-            if (win) {
-                win.document.write(renderStatementHtml(data));
-                win.document.close();
-            }
+            await downloadFile(`/statements/${id}/pdf`, `Statement-${customerName ?? id}.pdf`);
         } catch {
-            win?.close();
-            alert("Could not load the statement.");
+            toast({ title: "Could not download the statement", variant: "destructive" });
         } finally {
             setViewing(null);
         }
@@ -216,13 +168,13 @@ export default function StatementsPage() {
                         {statements.map((s: any) => (
                             <tr key={s.id} className="border-t">
                                 <td className="px-4 py-2">{s.customer?.name}</td>
-                                <td className="text-xs">{new Date(s.periodStart).toLocaleDateString()} – {new Date(s.periodEnd).toLocaleDateString()}</td>
-                                <td>R {Number(s.openingBalance).toFixed(2)}</td>
-                                <td className="font-semibold">R {Number(s.closingBalance).toFixed(2)}</td>
-                                <td className="text-xs">{new Date(s.createdAt).toLocaleString()}</td>
+                                <td className="text-xs">{formatDate(s.periodStart)} – {formatDate(s.periodEnd)}</td>
+                                <td>{money(s.openingBalance)}</td>
+                                <td className="font-semibold">{money(s.closingBalance)}</td>
+                                <td className="text-xs">{formatDateTime(s.createdAt)}</td>
                                 <td className="space-x-3 whitespace-nowrap">
-                                    <button onClick={() => view(s.id)} disabled={viewing === s.id} className="text-xs text-slate-700 hover:underline inline-flex items-center gap-1 disabled:opacity-50">
-                                        {viewing === s.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Printer className="h-3 w-3" />} View / PDF
+                                    <button onClick={() => view(s.id, s.customer?.name)} disabled={viewing === s.id} className="text-xs text-slate-700 hover:underline inline-flex items-center gap-1 disabled:opacity-50">
+                                        {viewing === s.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />} PDF
                                     </button>
                                     <button onClick={() => email.mutate(s.id)} className="text-xs text-blue-600 hover:underline inline-flex items-center gap-1">
                                         <Mail className="h-3 w-3" /> Email

@@ -18,6 +18,8 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/use-toast";
 import { ReassignDialog } from "@/components/schedule/reassign-dialog";
+import { showScheduleWarnings } from "@/components/schedule/schedule-conflict";
+import { JobTypeSelect } from "@/components/jobs/job-type-select";
 
 interface Tech {
     id: string;
@@ -38,6 +40,7 @@ interface OfficeJob {
     title: string;
     description?: string | null;
     priority?: string | null;
+    template?: { id: string; name: string } | null;
     status: string;
     techId?: string | null;
     vanId?: string | null;
@@ -68,6 +71,7 @@ export function JobOfficeControls({
         title: job.title,
         description: job.description ?? "",
         priority: (job.priority as string) ?? "MEDIUM",
+        templateId: job.template?.id ?? "",
         notes: "",
     });
     const [cancelReason, setCancelReason] = useState("");
@@ -112,18 +116,21 @@ export function JobOfficeControls({
 
     const saveEdit = useMutation({
         mutationFn: async () => {
-            await api.patch(`/jobs/${job.id}`, {
+            const res = await api.patch(`/jobs/${job.id}`, {
                 title: editForm.title,
                 description: editForm.description,
                 priority: editForm.priority,
+                ...(editForm.templateId !== (job.template?.id ?? "") ? { templateId: editForm.templateId || null } : {}),
             });
             // Jobs have no notes column: an internal note is a JobNote, added
             // through the notes endpoint and shown in the job's notes list.
             const note = editForm.notes.trim();
             if (note) await api.post(`/jobs/${job.id}/notes`, { message: note });
+            return res;
         },
-        onSuccess: () => {
+        onSuccess: (res) => {
             toast({ title: "Job updated" });
+            showScheduleWarnings(res);
             setEditOpen(false);
             invalidate();
         },
@@ -207,6 +214,7 @@ export function JobOfficeControls({
                             title: job.title,
                             description: job.description ?? "",
                             priority: (job.priority as string) ?? "MEDIUM",
+                            templateId: job.template?.id ?? "",
                             notes: "",
                         });
                         setEditOpen(true);
@@ -273,6 +281,19 @@ export function JobOfficeControls({
                                     </option>
                                 ))}
                             </select>
+                        </div>
+                        <div className="space-y-1.5">
+                            <Label htmlFor="job-type">Job type</Label>
+                            <JobTypeSelect
+                                id="job-type"
+                                value={editForm.templateId}
+                                onChange={(templateId) => setEditForm({ ...editForm, templateId })}
+                                current={job.template}
+                                className="h-11 rounded-lg"
+                            />
+                            <p className="text-xs text-muted-foreground">
+                                Decides the required forms (such as a CoC) and adds the job type&apos;s checklist items.
+                            </p>
                         </div>
                         <div className="space-y-1.5">
                             <Label htmlFor="job-description">Description</Label>

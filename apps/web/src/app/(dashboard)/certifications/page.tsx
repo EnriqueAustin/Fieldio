@@ -23,7 +23,7 @@ import {
     User,
     Shield,
 } from "lucide-react";
-import { cn } from "../../../lib/utils";
+import { cn, formatDate } from "../../../lib/utils";
 import { UserPicker } from "../../../components/pickers/user-picker";
 
 interface Certification {
@@ -173,7 +173,7 @@ export default function CertificationsPage() {
                         {(expiring ?? []).slice(0, 5).map((c) => (
                             <p key={c.id} className="text-xs text-amber-800">
                                 <span className="font-medium">{techName(c)}</span> — {c.name}
-                                {c.expiryDate && ` expires ${new Date(c.expiryDate).toLocaleDateString()}`}
+                                {c.expiryDate && ` expires ${formatDate(c.expiryDate)}`}
                             </p>
                         ))}
                     </div>
@@ -224,7 +224,7 @@ export default function CertificationsPage() {
                                     <td className="px-6 py-3.5">
                                         {c.expiryDate ? (
                                             <span className={cn("text-sm", isExpiringSoon(c.expiryDate) ? "text-amber-600 font-medium" : "text-muted-foreground")}>
-                                                {new Date(c.expiryDate).toLocaleDateString()}
+                                                {formatDate(c.expiryDate)}
                                             </span>
                                         ) : (
                                             <span className="text-sm text-muted-foreground">No expiry</span>

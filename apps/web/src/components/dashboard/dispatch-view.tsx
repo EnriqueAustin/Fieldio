@@ -1,7 +1,7 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import {
     ArrowUpRight,
@@ -14,10 +14,13 @@ import {
     TriangleAlert,
 } from "lucide-react";
 import api from "../../lib/api";
+import { socket } from "../../lib/socket";
+import { QuoteRequestsCard } from "../jobs/quote-requests";
 import type { User } from "../../store/auth";
-import { cn, displayName, firstNameOf } from "../../lib/utils";
+import { cn, displayName, firstNameOf, formatDayMonth, formatTime } from "../../lib/utils";
 import { EmptyState, StatCard, StatusPill } from "./shared";
 import { CallbacksCard, QuotesWaitingCard, RunningLateCard, TechStatusStrip } from "./today-panels";
+import { GettingStartedCard } from "./getting-started-card";
 
 const PRIORITY_STYLES: Record<string, string> = {
     EMERGENCY: "bg-rose-50 text-rose-700 ring-rose-200",
@@ -39,7 +42,7 @@ const isToday = (value?: string | null) => {
 
 const timeOf = (value?: string | null) =>
     value
-        ? new Date(value).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" })
+        ? formatTime(value)
         : "Unscheduled";
 
 /**
@@ -68,6 +71,31 @@ export function DispatchView({
     const dayKey = dayStart.toISOString();
 
     const showInvoiceQueue = canInvoice || user.role === "DISPATCHER";
+
+    // Status changes and moves arrive over the socket; refetch what the home page derives from jobs.
+    const queryClient = useQueryClient();
+    useEffect(() => {
+        const refresh = () => {
+            for (const key of [
+                "dispatch-home-today",
+                "dispatch-home-jobs",
+                "dispatch-home-uninvoiced",
+                "dispatch-home-unscheduled",
+                "dispatch-home-techs",
+            ]) {
+                void queryClient.invalidateQueries({ queryKey: [key] });
+            }
+        };
+        if (!socket.connected) socket.connect();
+        socket.on("job:updated", refresh);
+        socket.on("job:created", refresh);
+        socket.on("schedule:updated", refresh);
+        return () => {
+            socket.off("job:updated", refresh);
+            socket.off("job:created", refresh);
+            socket.off("schedule:updated", refresh);
+        };
+    }, [queryClient]);
 
     const { data: todayData } = useQuery({
         queryKey: ["dispatch-home-today", dayKey],
@@ -157,6 +185,8 @@ export function DispatchView({
                     </Link>
                 </div>
             </div>
+
+            <GettingStartedCard />
 
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
                 <Link href="/schedule">
@@ -347,6 +377,8 @@ export function DispatchView({
                 </div>
             </div>
 
+            <QuoteRequestsCard />
+
             <RunningLateCard jobs={[...todaysJobs, ...jobs]} />
 
             <div className={cn("grid gap-6", canCallBack && "xl:grid-cols-2")}>
@@ -391,7 +423,7 @@ export function DispatchView({
                                                         {job.customer?.name ?? "—"} ·{" "}
                                                         {job.tech ? displayName(job.tech) : "No tech"}
                                                         {job.actualEnd
-                                                            ? ` · done ${new Date(job.actualEnd).toLocaleDateString("en-ZA", { day: "numeric", month: "short" })}`
+                                                            ? ` · done ${formatDayMonth(job.actualEnd)}`
                                                             : ""}
                                                     </p>
                                                 </div>

@@ -50,6 +50,7 @@ financeRouter.post('/invoices/:id/send', restrictTo('ADMIN', 'OFFICE'), idempote
 // Rebuild a DRAFT invoice from the job's current line items (keeps the number).
 financeRouter.post('/invoices/:id/resync-from-job', restrictTo('ADMIN', 'OFFICE', 'ACCOUNTANT'), idempotency, catchAsync(invoiceController.resyncFromJob));
 // Void: keeps the number, kills the pay link. Refused once a payment is recorded.
+financeRouter.patch('/invoices/:id/due-date', restrictTo('ADMIN', 'OFFICE', 'ACCOUNTANT'), catchAsync(invoiceController.updateDueDate));
 financeRouter.post('/invoices/:id/void', restrictTo('ADMIN', 'OFFICE', 'ACCOUNTANT'), idempotency, catchAsync(invoiceController.void));
 financeRouter.post('/invoices/:id/reminder', restrictTo('ADMIN', 'OFFICE'), idempotency, catchAsync(invoiceController.sendReminder));
 financeRouter.post('/invoices/bulk-reminder', restrictTo('ADMIN', 'OFFICE'), idempotency, catchAsync(invoiceController.sendBulkReminders));

@@ -12,6 +12,7 @@ import {
     DialogTitle,
     DialogDescription,
 } from "../ui/dialog";
+import { formatZAR } from "../../lib/utils";
 
 interface UninvoicedJob {
     id: string;
@@ -26,9 +27,7 @@ interface BulkResult {
     failed: number;
 }
 
-function fmt(val: number) {
-    return new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(val);
-}
+const fmt = formatZAR;
 
 /**
  * "Generate invoices" bulk action (G-3): multi-select completed-uninvoiced

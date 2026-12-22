@@ -11,11 +11,15 @@ import { Input } from "../../../../components/ui/input";
 import { Label } from "../../../../components/ui/label";
 import { Textarea } from "../../../../components/ui/textarea";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../../../components/ui/card";
+import { CUSTOMER_TYPES, paymentTermsError, parsePaymentTerms } from "../../../../components/customers/customer-fields";
 
 const customerSchema = z.object({
     name: z.string().min(2, "Name is required"),
     email: z.string().email().optional().or(z.literal('')),
     phone: z.string().optional(),
+    customerType: z.enum(["RESIDENTIAL", "COMMERCIAL", "BODY_CORPORATE"]),
+    contactPerson: z.string().max(200).optional(),
+    paymentTermsDays: z.string().optional().refine((v) => !paymentTermsError(v), "Enter whole days from 0 to 365, or leave empty"),
     // SARS needs these on tax invoices over R5,000. Both optional; a VAT number,
     // if given, is 10 digits starting with 4.
     vatNumber: z
@@ -40,12 +44,17 @@ export default function NewCustomerPage() {
     const [submitError, setSubmitError] = useState<string | null>(null);
     const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<CustomerForm>({
         resolver: zodResolver(customerSchema),
+        defaultValues: { customerType: "RESIDENTIAL" },
     });
 
     const onSubmit = async (data: CustomerForm) => {
         setSubmitError(null);
         try {
-            const res = await api.post("/customers", data);
+            const res = await api.post("/customers", {
+                ...data,
+                contactPerson: data.contactPerson?.trim() || undefined,
+                paymentTermsDays: parsePaymentTerms(data.paymentTermsDays),
+            });
             router.push(`/customers/${res.data.data.customer.id}`);
         } catch (e: any) {
             setSubmitError(e?.response?.data?.message ?? "Could not create the customer. Please try again.");
@@ -72,7 +81,25 @@ export default function NewCustomerPage() {
                             <Input id="name" placeholder="John Doe" {...register("name")} />
                             {errors.name && <p className="text-sm text-destructive">{errors.name.message}</p>}
                         </div>
-                        <div className="grid grid-cols-2 gap-4">
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <div className="space-y-2">
+                                <Label htmlFor="customerType">Customer type</Label>
+                                <select
+                                    id="customerType"
+                                    className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                                    {...register("customerType")}
+                                >
+                                    {CUSTOMER_TYPES.map((t) => (
+                                        <option key={t.value} value={t.value}>{t.label}</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div className="space-y-2">
+                                <Label htmlFor="contactPerson">Contact person</Label>
+                                <Input id="contactPerson" placeholder="e.g. Mr Pillay, managing agent" {...register("contactPerson")} />
+                            </div>
+                        </div>
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                             <div className="space-y-2">
                                 <Label htmlFor="email">Email</Label>
                                 <Input id="email" type="email" placeholder="john@example.com" {...register("email")} />
@@ -89,10 +116,16 @@ export default function NewCustomerPage() {
                     <CardHeader>
                         <CardTitle>Billing</CardTitle>
                         <CardDescription>
-                            For SARS-compliant tax invoices over R5,000. Both optional.
+                            VAT number and billing address are needed on tax invoices over R5,000. All optional.
                         </CardDescription>
                     </CardHeader>
                     <CardContent className="grid gap-4">
+                        <div className="space-y-2">
+                            <Label htmlFor="paymentTermsDays">Payment terms (days)</Label>
+                            <Input id="paymentTermsDays" inputMode="numeric" placeholder="Company default" {...register("paymentTermsDays")} />
+                            <p className="text-xs text-muted-foreground">Leave empty to use the company&apos;s default terms. Account customers are often on 30 days.</p>
+                            {errors.paymentTermsDays && <p className="text-sm text-destructive">{errors.paymentTermsDays.message}</p>}
+                        </div>
                         <div className="space-y-2">
                             <Label htmlFor="vatNumber">VAT number</Label>
                             <Input id="vatNumber" placeholder="4123456789" {...register("vatNumber")} />

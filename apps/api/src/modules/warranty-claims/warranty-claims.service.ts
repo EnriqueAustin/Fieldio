@@ -1,6 +1,7 @@
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
+import { assertOwned } from '../../utils/ownership';
 import { z } from 'zod';
 
 const createClaimSchema = z.object({
@@ -54,6 +55,7 @@ export const warrantyClaimService = {
             where: { id: parsed.propertyAssetId, companyId },
         });
         if (!asset) throw new AppError('Property asset not found', StatusCodes.NOT_FOUND);
+        await assertOwned(companyId, { jobId: parsed.jobId });
 
         return prisma.warrantyClaim.create({
             data: {

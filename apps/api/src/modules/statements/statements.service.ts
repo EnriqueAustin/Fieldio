@@ -2,6 +2,8 @@ import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { emailService } from '../../services/notifications/email.service';
+import { statementPdfService } from './statement-pdf.service';
+import { moneyFormatter } from '../../services/notifications/notification.service';
 import { endOfDayInTimeZone, getCompanyTimezone, startOfDayInTimeZone } from '../../utils/timezone';
 
 // Drafts were never issued and voids are cancelled: neither is owed.
@@ -28,7 +30,7 @@ const gatherStatement = async (
     const { start, end } = await statementPeriod(companyId, periodStart, periodEnd);
     const inPeriod = { gte: start, lte: end };
 
-    // Opening balance = invoices totalled before the period, less payments before it.
+    // Opening balance = invoices totalled before the period, less payments and credits before it, plus refunds.
     const priorInvoices = await prisma.invoice.findMany({
         where: { companyId, deletedAt: null, status: RECEIVABLE, createdAt: { lt: start }, job: { customerId } },
         select: { total: true },
@@ -41,9 +43,14 @@ const gatherStatement = async (
         where: { companyId, customerId, status: CREDITED, createdAt: { lt: start } },
         select: { total: true },
     });
+    const priorRefunds = await prisma.refund.findMany({
+        where: { companyId, customerId, refundedAt: { lt: start } },
+        select: { amount: true },
+    });
     const openingBalance = priorInvoices.reduce((s, i) => s + Number(i.total), 0)
         - priorPayments.reduce((s, p) => s + Number(p.amount), 0)
-        - priorCredits.reduce((s, c) => s + Number(c.total), 0);
+        - priorCredits.reduce((s, c) => s + Number(c.total), 0)
+        + priorRefunds.reduce((s, r) => s + Number(r.amount), 0);
 
     const invoices = await prisma.invoice.findMany({
         where: { companyId, deletedAt: null, status: RECEIVABLE, createdAt: inPeriod, job: { customerId } },
@@ -62,8 +69,16 @@ const gatherStatement = async (
         select: { id: true, number: true, total: true, createdAt: true, status: true },
     });
 
+    const refunds = await prisma.refund.findMany({
+        where: { companyId, customerId, refundedAt: inPeriod },
+        orderBy: { refundedAt: 'asc' },
+        select: { id: true, amount: true, method: true, refundedAt: true, invoiceId: true },
+    });
+
     const invoicedTotal = invoices.reduce((s, i) => s + Number(i.total), 0);
-    const paymentsTotal = payments.reduce((s, p) => s + Number(p.amount), 0);
+    // Net of refunds, so opening + invoiced - payments - credits still equals closing.
+    const paymentsTotal = payments.reduce((s, p) => s + Number(p.amount), 0)
+        - refunds.reduce((s, r) => s + Number(r.amount), 0);
     const creditsTotal = credits.reduce((s, c) => s + Number(c.total), 0);
     const closingBalance = openingBalance + invoicedTotal - paymentsTotal - creditsTotal;
 
@@ -75,7 +90,7 @@ const gatherStatement = async (
         paymentsTotal,
         creditsTotal,
         closingBalance,
-        lines: { invoices, payments, credits },
+        lines: { invoices, payments, credits, refunds },
     };
 };
 
@@ -173,15 +188,30 @@ export const statementsService = {
         });
         if (!s) throw new AppError('Statement not found', StatusCodes.NOT_FOUND);
         if (!s.customer.email) throw new AppError('Customer has no email', StatusCodes.BAD_REQUEST);
-        const body = `Statement period: ${s.periodStart.toDateString()} → ${s.periodEnd.toDateString()}
-Opening balance: R ${Number(s.openingBalance).toFixed(2)}
-Invoiced: R ${Number(s.invoicedTotal).toFixed(2)}
-Payments: R ${Number(s.paymentsTotal).toFixed(2)}
-Credits: R ${Number(s.creditsTotal).toFixed(2)}
-Closing balance: R ${Number(s.closingBalance).toFixed(2)}`;
-        await emailService.sendRaw(s.customer.email, `Statement of account`, body, companyId);
+        const { buffer, filename } = await statementPdfService.render(
+            companyId,
+            await statementsService.detail(companyId, statementId),
+        );
+        const body = `Hi ${s.customer.name},
+
+Please find your statement of account attached.
+Closing balance: ${moneyFormatter('ZAR')(s.closingBalance)}
+
+If anything looks wrong, just reply to this email.`;
+        const result = await emailService.sendRawWithAttachments(
+            s.customer.email,
+            'Statement of account',
+            body,
+            [{ filename, content: buffer, contentType: 'application/pdf' }],
+            companyId,
+        );
+        if (!result?.ok) throw new AppError('The statement email could not be sent', StatusCodes.BAD_GATEWAY);
         await prisma.customerStatement.update({ where: { id: s.id }, data: { emailedAt: new Date() } });
     },
+
+    /** Statement as a PDF with letterhead, banking details and aging. */
+    pdf: async (companyId: string, statementId: string) =>
+        statementPdfService.render(companyId, (await statementsService.detail(companyId, statementId)) as any),
 
     list: (companyId: string, customerId?: string) =>
         prisma.customerStatement.findMany({

@@ -16,10 +16,7 @@ import {
     DialogFooter,
 } from "../ui/dialog";
 import { useToast } from "../../hooks/use-toast";
-
-function formatCurrency(val: number) {
-    return new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(val);
-}
+import { formatZAR } from "../../lib/utils";
 
 /**
  * Reverse a recorded payment that was keyed in error. The invoice balance is
@@ -83,7 +80,7 @@ export function ReversePaymentDialog({
                 <DialogHeader>
                     <DialogTitle>Reverse payment</DialogTitle>
                     <DialogDescription>
-                        Reverse the {method.toLowerCase()} payment of {formatCurrency(amount)}. The amount is
+                        Reverse the {method.toLowerCase()} payment of {formatZAR(amount)}. The amount is
                         added back to the invoice balance.
                     </DialogDescription>
                 </DialogHeader>
