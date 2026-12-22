@@ -181,7 +181,6 @@ export const recurringService = {
                 company: writableCompany(now),
                 active: true,
                 nextRunAt: { lte: now },
-                OR: [{ endDate: null }, { endDate: { gte: now } }],
             },
         });
         let created = 0;
@@ -199,7 +198,7 @@ export const recurringService = {
                 }
 
                 // Past its end date: finish the plan without generating or advancing.
-                if (plan.endDate && occurrence.getTime() > plan.endDate.getTime()) {
+                if (plan.endDate && (plan.endDate < now || occurrence > plan.endDate)) {
                     await prisma.recurringPlan.updateMany({
                         where: { id: plan.id, nextRunAt: plan.nextRunAt, active: true },
                         data: { active: false },
