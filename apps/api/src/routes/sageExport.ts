@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { csvText } from '../utils/csv';
 import crypto from 'crypto';
 import { requireUser, restrictTo } from '../middleware/auth';
 import { catchAsync } from '../utils/catchAsync';
@@ -23,7 +24,6 @@ const parseIds = (raw: unknown): string[] | null => {
     return ids.length ? Array.from(new Set(ids)) : null;
 };
 
-const csvText = (v: string | null | undefined) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 const csvDate = (d: Date | null | undefined) => (d ? d.toISOString().split('T')[0] : '');
 const money = (n: number) => round2(n).toFixed(2);
 
@@ -404,21 +404,20 @@ sageExportRouter.get('/sage/customers', catchAsync(async (req: Request, res: Res
         orderBy: { name: 'asc' },
     });
 
-    const esc = (v: string) => `"${v.replace(/"/g, '""')}"`;
     const header = 'Name,Email,Phone,AddressLine1,AddressLine2,City,Province,PostalCode,Status,Notes';
     const rows = customers.map(c => {
         const p = c.properties[0];
         return [
-            esc(c.name),
-            c.email ?? '',
-            c.phone ?? '',
-            esc(p?.addressLine1 ?? ''),
-            esc(p?.addressLine2 ?? ''),
-            esc(p?.city ?? ''),
-            esc(p?.state ?? ''),
-            p?.zip ?? '',
+            csvText(c.name),
+            csvText(c.email),
+            csvText(c.phone),
+            csvText(p?.addressLine1),
+            csvText(p?.addressLine2),
+            csvText(p?.city),
+            csvText(p?.state),
+            csvText(p?.zip),
             c.status,
-            esc(c.notes ?? ''),
+            csvText(c.notes),
         ].join(',');
     });
 
@@ -454,8 +453,8 @@ sageExportRouter.get('/sage/job-costing', catchAsync(async (req: Request, res: R
         const invoiceTotal = job.invoice ? Number(job.invoice.total) : 0;
 
         return [
-            `"${job.title.replace(/"/g, '""')}"`,
-            `"${(job.customer?.name ?? '').replace(/"/g, '""')}"`,
+            csvText(job.title),
+            csvText(job.customer?.name),
             job.status,
             c.materialsCost.toFixed(2),
             c.laborRevenue.toFixed(2),

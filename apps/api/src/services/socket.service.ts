@@ -3,7 +3,7 @@ import { Server } from 'socket.io';
 import { prisma } from '@fieldio/database';
 import { config } from '../config/env';
 import { logger } from '../utils/logger';
-import { verifyAccessToken, type SessionTokenPayload } from '../utils/jwt';
+import { isCurrentPassword, passwordVersion, verifyAccessToken, type SessionTokenPayload } from '../utils/jwt';
 
 // Roles allowed to see money over the socket (prices, costs, invoices, payments).
 export const OFFICE_ROLES = ['ADMIN', 'OFFICE', 'DISPATCHER'] as const;
@@ -16,6 +16,7 @@ const NON_OFFICE_STAFF_ROLES = NON_TECH_ROLES.filter((r) => !(OFFICE_ROLES as re
 
 export const companyRoom = (companyId: string) => `company:${companyId}`;
 export const userRoom = (userId: string) => `user:${userId}`;
+export const sessionRoom = (sid: string) => `session:${sid}`;
 export const roleRoom = (companyId: string, role: string) => `role:${companyId}:${role}`;
 
 // Events whose payload is money end-to-end: office roles only, nobody else.
@@ -121,13 +122,14 @@ class SocketService {
             try {
                 const current = await prisma.user.findUnique({
                     where: { id: decoded.userId },
-                    select: { status: true, role: true, companyId: true },
+                    select: { status: true, role: true, companyId: true, passwordHash: true },
                 });
                 if (
                     !current ||
                     current.status !== 'ACTIVE' ||
                     current.role !== decoded.role ||
-                    current.companyId !== decoded.companyId
+                    current.companyId !== decoded.companyId ||
+                    !isCurrentPassword(decoded, current.passwordHash ? passwordVersion(current.passwordHash) : undefined)
                 ) {
                     return next(new Error('Authentication error'));
                 }
@@ -147,6 +149,7 @@ class SocketService {
                 companyRoom(user.companyId),
                 userRoom(user.userId),
                 roleRoom(user.companyId, user.role),
+                ...(user.sid ? [sessionRoom(user.sid)] : []),
             ]);
 
             socket.on('disconnect', () => {
@@ -166,6 +169,11 @@ class SocketService {
     public emitToRoles(companyId: string, roles: readonly string[], event: string, data: unknown) {
         if (!this.io || roles.length === 0) return;
         this.io.to(roles.map((r) => roleRoom(companyId, r))).emit(event, data);
+    }
+
+    /** Closes the sockets of one sign-in, leaving the user's other devices connected. */
+    public disconnectSession(sid: string) {
+        this.io?.in(sessionRoom(sid)).disconnectSockets(true);
     }
 
     /** Closes every live socket of this user, e.g. after deactivation or a role change. */

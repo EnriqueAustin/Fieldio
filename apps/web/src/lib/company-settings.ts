@@ -35,6 +35,9 @@ export type CompanySettings = {
             merchantId?: string;
             merchantKey?: string;
             passphrase?: string;
+            /** The API never returns the secrets, only whether they are saved. */
+            merchantKeySaved?: boolean;
+            passphraseSaved?: boolean;
             sandbox: boolean;
         };
     };

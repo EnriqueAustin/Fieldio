@@ -134,6 +134,20 @@ describe('POST /finance/jobs/:jobId/field-invoice', () => {
         expect(res.body.data.notSentReason).toMatch(/opted out/);
     });
 
+    it('does not send the customer a voided invoice', async () => {
+        const voided = { id: 'inv_void', companyId: COMPANY, jobId: 'job_1', status: 'VOID', total: 391, balance: 0, deletedAt: null };
+        fakePrisma.invoice.seed([voided]);
+        fakePrisma.job.rows.splice(0);
+        seedJob({ invoice: voided });
+
+        const res = await request(app)
+            .post('/finance/jobs/job_1/field-invoice')
+            .set('Authorization', authHeader({ role: 'TECHNICIAN', userId: TECH }))
+            .send({});
+        expect(res.status).toBe(400);
+        expect(res.body.message ?? res.body.error?.message).toMatch(/voided/);
+    });
+
     it('returns NO amounts to a TECHNICIAN', async () => {
         const res = await request(app)
             .post('/finance/jobs/job_1/field-invoice')

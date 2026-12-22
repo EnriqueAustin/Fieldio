@@ -148,6 +148,14 @@ export default function CompanySettingsPage() {
             settings: defaultCompanySettings,
         },
     });
+    const [savedKeys, setSavedKeys] = useState({ merchantKey: false, passphrase: false });
+    const markSavedKeys = (company: any) => {
+        const payFast = company?.settings?.billing?.payFast;
+        setSavedKeys({
+            merchantKey: Boolean(payFast?.merchantKeySaved),
+            passphrase: Boolean(payFast?.passphraseSaved),
+        });
+    };
     const homeMarket = watch("settings.regional.homeMarket");
 
     useEffect(() => {
@@ -155,6 +163,7 @@ export default function CompanySettingsPage() {
             try {
                 const res = await api.get('/company/me');
                 const company = res.data.data.company;
+                markSavedKeys(company);
                 reset({
                     name: company.name,
                     settings: normalizeCompanySettings(company.settings),
@@ -181,7 +190,10 @@ export default function CompanySettingsPage() {
             setError(null);
             // The logo and closed dates save on their own cards; never send a stale copy from here.
             const { branding: _branding, closedDates: _closedDates, ...settings } = (data.settings ?? {}) as Record<string, unknown>;
-            await api.patch("/company/me", { ...data, settings });
+            const res = await api.patch("/company/me", { ...data, settings });
+            markSavedKeys(res.data?.data?.company);
+            setValue("settings.billing.payFast.merchantKey", "");
+            setValue("settings.billing.payFast.passphrase", "");
             setSuccess("Company settings updated successfully.");
         } catch (err: any) {
             console.error(err);
@@ -342,7 +354,7 @@ export default function CompanySettingsPage() {
                         <div className="space-y-4 rounded-2xl border border-border/80 bg-white p-5">
                             <div>
                                 <h4 className="text-sm font-semibold">PayFast</h4>
-                                <p className="text-xs text-muted-foreground">Enable a South Africa-first card/EFT gateway handoff from customer pay pages.</p>
+                                <p className="text-xs text-muted-foreground">Enable a South Africa-first card/EFT gateway handoff from customer pay pages. Leave a saved key blank to keep it.</p>
                             </div>
                             <div className="grid gap-4 md:grid-cols-3">
                                 <div className="space-y-2">
@@ -351,11 +363,21 @@ export default function CompanySettingsPage() {
                                 </div>
                                 <div className="space-y-2">
                                     <Label>Merchant Key</Label>
-                                    <Input {...register("settings.billing.payFast.merchantKey")} />
+                                    <Input
+                                        type="password"
+                                        autoComplete="off"
+                                        placeholder={savedKeys.merchantKey ? "Saved, hidden" : ""}
+                                        {...register("settings.billing.payFast.merchantKey")}
+                                    />
                                 </div>
                                 <div className="space-y-2">
                                     <Label>Passphrase</Label>
-                                    <Input type="password" {...register("settings.billing.payFast.passphrase")} />
+                                    <Input
+                                        type="password"
+                                        autoComplete="off"
+                                        placeholder={savedKeys.passphrase ? "Saved, hidden" : ""}
+                                        {...register("settings.billing.payFast.passphrase")}
+                                    />
                                 </div>
                             </div>
                             <label className="flex items-center gap-3 text-sm">

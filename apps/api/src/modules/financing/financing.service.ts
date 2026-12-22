@@ -1,6 +1,7 @@
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
+import { assertOwned } from '../../utils/ownership';
 import { z } from 'zod';
 
 const createOptionSchema = z.object({
@@ -95,6 +96,11 @@ export const financingService = {
             where: { id: parsed.financingOptionId, companyId, active: true },
         });
         if (!option) throw new AppError('Financing option not found or inactive', StatusCodes.BAD_REQUEST);
+        await assertOwned(companyId, {
+            customerId: parsed.customerId,
+            estimateId: parsed.estimateId,
+            jobId: parsed.jobId,
+        });
 
         if (option.minAmount && parsed.amount < Number(option.minAmount)) {
             throw new AppError(`Minimum financing amount is ${option.minAmount}`, StatusCodes.BAD_REQUEST);

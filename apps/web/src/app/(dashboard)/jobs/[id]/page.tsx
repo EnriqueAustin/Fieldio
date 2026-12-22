@@ -1048,10 +1048,12 @@ export default function JobDetailPage() {
                                                 <Mail className="h-4 w-4" />
                                                 {isSendingInvoice ? "Sending…" : "Email to customer"}
                                             </Button>
-                                            <Button variant="outline" onClick={fetchPayLink} className="gap-2">
-                                                <LinkIcon className="h-4 w-4" />
-                                                Get pay link
-                                            </Button>
+                                            {job.invoice.status !== "DRAFT" && job.invoice.status !== "VOID" && (
+                                                <Button variant="outline" onClick={fetchPayLink} className="gap-2">
+                                                    <LinkIcon className="h-4 w-4" />
+                                                    Get pay link
+                                                </Button>
+                                            )}
                                         </div>
 
                                         {payLink && (

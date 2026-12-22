@@ -74,12 +74,12 @@ export const vanServiceService = {
     },
 
     /** Daily sweep — alert dispatchers when a van is due (or overdue) for service. */
-    runSweep: async () => {
+    runSweep: async (onlyCompanyId?: string) => {
         const now = new Date();
         const soon = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000); // 14 days out
 
         const vans = await prisma.van.findMany({
-            where: { active: true },
+            where: { active: true, ...(onlyCompanyId ? { companyId: onlyCompanyId } : {}) },
             include: { company: { select: { id: true, name: true } } },
         });
 

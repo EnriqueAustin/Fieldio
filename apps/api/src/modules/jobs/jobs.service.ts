@@ -1,4 +1,5 @@
 import { prisma } from '@fieldio/database';
+import { assertSignatureSource, isImageDataUrl } from '../../services/stored-file';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
@@ -72,7 +73,7 @@ const addNoteSchema = z.object({
 
 const addSignatureSchema = z.object({
     signerName: z.string().min(1),
-    signatureDataUrl: z.string().optional(),
+    signatureDataUrl: z.string().refine(isImageDataUrl, 'Signature must be a drawn image').optional(),
     signatureUrl: z.string().optional(),
 });
 
@@ -1857,7 +1858,7 @@ export const jobsService = {
                 jobId,
                 signerName: parsed.signerName,
                 signatureDataUrl: parsed.signatureDataUrl,
-                signatureUrl: parsed.signatureUrl,
+                signatureUrl: parsed.signatureUrl ? assertSignatureSource(parsed.signatureUrl, companyId) : undefined,
             },
         });
 

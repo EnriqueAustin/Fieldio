@@ -1,6 +1,8 @@
 import { prisma } from '@fieldio/database';
+import { neutraliseCsvText } from '../../utils/csv';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
+import { assertOwned } from '../../utils/ownership';
 import {
     getCompanyTimezone,
     startOfDayInTimeZone,
@@ -201,6 +203,7 @@ export async function truncateRunawayEntries(companyId: string, userId?: string)
 
 export const timeTrackingService = {
     startEntry: async (companyId: string, userId: string, data: any) => {
+        await assertOwned(companyId, { jobId: data.jobId });
         // One clock per person: whatever was running stops here rather than
         // rejecting the new entry, so a correction can never strand an open row.
         await closeOpenEntries(companyId, userId);
@@ -547,8 +550,8 @@ export function buildTimesheetCsv(
 ): string {
     const header = ['Technician', 'Email', 'Type', 'Start', 'End', 'Duration (h)', 'Job', 'Note'];
     const esc = (v: unknown) => {
-        const s = v == null ? '' : String(v);
-        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+        const s = v == null ? '' : neutraliseCsvText(String(v));
+        return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const lines = rows.map((e) =>
         [

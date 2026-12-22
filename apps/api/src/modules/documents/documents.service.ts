@@ -1,7 +1,9 @@
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
+import { assertOwned, type OwnedRefs } from '../../utils/ownership';
 import { isStorageConfigured, storageService } from '../../services/storage.service';
+import { assertStoredFileUrl } from '../../services/stored-file';
 import { signPhotoList, signPhotoUrls } from '../../services/photo-urls';
 import { isAssignedToJob } from '../tracking/job-location';
 
@@ -30,6 +32,15 @@ const JOB_DOC_SELECT = {
 
 type EntityType = 'CUSTOMER' | 'PROPERTY' | 'JOB' | 'ASSET' | 'ESTIMATE' | 'INVOICE';
 
+const ENTITY_REF: Record<EntityType, keyof OwnedRefs> = {
+    CUSTOMER: 'customerId',
+    PROPERTY: 'propertyId',
+    JOB: 'jobId',
+    ASSET: 'propertyAssetId',
+    ESTIMATE: 'estimateId',
+    INVOICE: 'invoiceId',
+};
+
 export const documentsService = {
     list: async (companyId: string, entityType: EntityType, entityId: string) => {
         const docs = await prisma.documentFile.findMany({
@@ -52,6 +63,12 @@ export const documentsService = {
             category?: string;
         }
     ) => {
+        if (!input.entityId || !Object.hasOwn(ENTITY_REF, input.entityType)) {
+            throw new AppError('Choose what this document belongs to', StatusCodes.BAD_REQUEST);
+        }
+        await assertOwned(companyId, { [ENTITY_REF[input.entityType]]: input.entityId });
+        const url = assertStoredFileUrl(input.url, companyId);
+
         let customerId: string | undefined;
         let jobId: string | undefined;
         if (input.entityType === 'CUSTOMER') customerId = input.entityId;
@@ -73,7 +90,7 @@ export const documentsService = {
                 customerId,
                 jobId,
                 name: input.name,
-                url: input.url,
+                url,
                 contentType: input.contentType,
                 sizeBytes: input.sizeBytes,
                 category: input.category,

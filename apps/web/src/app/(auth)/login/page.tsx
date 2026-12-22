@@ -16,6 +16,7 @@ import { AlertCircle, Loader2 } from "lucide-react";
 const loginSchema = z.object({
     email: z.string().email("Invalid email address"),
     password: z.string().min(1, "Password is required"),
+    code: z.string().optional(),
 });
 
 type LoginForm = z.infer<typeof loginSchema>;
@@ -24,6 +25,7 @@ export default function LoginPage() {
     const router = useRouter();
     const login = useAuthStore((s) => s.login);
     const [error, setError] = useState<string | null>(null);
+    const [needsCode, setNeedsCode] = useState(false);
 
     const {
         register,
@@ -35,6 +37,10 @@ export default function LoginPage() {
         try {
             setError(null);
             const response = await api.post("/auth/login", data);
+            if (response.data.data.twoFactorRequired) {
+                setNeedsCode(true);
+                return;
+            }
             const { user, accessToken } = response.data.data;
             login(user, accessToken);
             // Technicians depend on the on-device offline cache + mutation queue,
@@ -97,6 +103,16 @@ export default function LoginPage() {
                         <p className="text-xs text-destructive">{errors.password.message}</p>
                     )}
                 </div>
+
+                {needsCode && (
+                    <div className="space-y-1.5">
+                        <Label htmlFor="code">Sign-in code</Label>
+                        <Input id="code" autoComplete="one-time-code" autoFocus {...register("code")} />
+                        <p className="text-xs text-muted-foreground">
+                            From your authenticator app, or one of your recovery codes.
+                        </p>
+                    </div>
+                )}
 
                 {error && (
                     <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-700">

@@ -34,7 +34,7 @@ function seed() {
     ]);
 }
 
-const sig = { signerName: 'Alice', signatureUrl: 'https://cdn.test/sig.png' };
+const sig = { signerName: 'Alice', signatureUrl: 'data:image/png;base64,AAAA' };
 
 beforeEach(() => {
     fakePrisma.$reset();
@@ -88,7 +88,7 @@ describe('POST /public/portal/:token/estimates/:id/approve', () => {
         const res = await request(app)
             .post('/public/portal/valid-token-A/estimates/estA_sent/approve')
             .send({ signerName: 'Alice', signatureUrl: 'http://insecure/sig.png' });
-        expect(res.status).toBe(400); // must be https:// or data:image
+        expect(res.status).toBe(400); // must be a drawn image
     });
 });
 

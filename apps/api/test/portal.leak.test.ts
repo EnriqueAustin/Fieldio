@@ -103,7 +103,7 @@ describe('GET /public/portal/:token/jobs/:jobId', () => {
 
         expect(job.title).toBe('Geyser replacement');
         expect(job.lineItems).toEqual([
-            { name: '150L geyser', description: null, quantity: 1, unitPrice: 9500, total: 9500, type: 'MATERIAL' },
+            { name: '150L geyser', description: null, quantity: 1, type: 'MATERIAL' },
         ]);
         for (const hidden of ['companyId', 'customerId', 'techId', 'vanId', 'customerTrackingToken', 'slaDueAt', 'summaryPdfUrl']) {
             expect(job).not.toHaveProperty(hidden);
@@ -148,7 +148,7 @@ describe('portal quote payloads', () => {
     it('returns a whitelisted quote after approval', async () => {
         const res = await request(app)
             .post('/public/portal/tok-A/estimates/est1/approve')
-            .send({ signerName: 'Alice', signatureUrl: 'https://cdn.test/sig.png' });
+            .send({ signerName: 'Alice', signatureUrl: 'data:image/png;base64,AAAA' });
         expect(res.status).toBe(200);
         const est = res.body.data.estimate;
         expect(est).toMatchObject({ id: 'est1', status: 'APPROVED', signerName: 'Alice' });
@@ -236,7 +236,7 @@ describe('deleted customer', () => {
         await request(app).get('/public/portal/tok-gone/jobs/jobGone').expect(404);
         await request(app)
             .post('/public/portal/tok-gone/estimates/estGone/approve')
-            .send({ signerName: 'Gone', signatureUrl: 'https://cdn.test/sig.png' })
+            .send({ signerName: 'Gone', signatureUrl: 'data:image/png;base64,AAAA' })
             .expect(404);
         expect(fakePrisma.estimate.rows.find((e: { id: string }) => e.id === 'estGone').status).toBe('SENT');
     });

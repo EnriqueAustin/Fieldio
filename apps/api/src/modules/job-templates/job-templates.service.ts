@@ -1,6 +1,7 @@
 import { prisma } from "@fieldio/database";
 import { AppError } from "../../middleware/error";
 import { StatusCodes } from "http-status-codes";
+import { assertOwned } from "../../utils/ownership";
 import { z } from "zod";
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
@@ -123,6 +124,22 @@ export async function addTemplateChecklistToJob(
   return fresh.length;
 }
 
+// z.coerce.date() alone would turn null into 1970.
+const optionalDate = z.preprocess(
+  (v) => v || undefined,
+  z.coerce.date().optional(),
+);
+
+const applyTemplateSchema = z.object({
+  customerId: z.string().min(1),
+  propertyId: z.string().min(1),
+  scheduledStart: optionalDate,
+  scheduledEnd: optionalDate,
+  techId: z.string().min(1).nullish(),
+  vanId: z.string().min(1).nullish(),
+  titleOverride: z.string().trim().min(1).max(200).optional(),
+});
+
 export const jobTemplatesService = {
   list: (companyId: string) =>
     prisma.jobTemplate.findMany({
@@ -174,29 +191,48 @@ export const jobTemplatesService = {
   applyToNewJob: async (
     templateId: string,
     companyId: string,
-    opts: {
-      customerId: string;
-      propertyId: string;
-      scheduledStart?: Date | string;
-      scheduledEnd?: Date | string;
-      techId?: string | null;
-      vanId?: string | null;
-      titleOverride?: string;
-    },
+    input: unknown,
   ) => {
+    const opts = applyTemplateSchema.parse(input);
     const template = await prisma.jobTemplate.findFirst({
       where: { id: templateId, companyId },
     });
     if (!template)
       throw new AppError("Template not found", StatusCodes.NOT_FOUND);
 
+    await assertOwned(companyId, { customerId: opts.customerId });
+    if (opts.techId) {
+      const tech = await prisma.user.findFirst({
+        where: {
+          id: opts.techId,
+          companyId,
+          role: "TECHNICIAN",
+          status: "ACTIVE",
+        },
+        select: { id: true },
+      });
+      if (!tech)
+        throw new AppError("Technician not found", StatusCodes.NOT_FOUND);
+    }
+    if (opts.vanId) {
+      const van = await prisma.van.findFirst({
+        where: { id: opts.vanId, companyId, active: true },
+        select: { id: true },
+      });
+      if (!van) throw new AppError("Van not found", StatusCodes.NOT_FOUND);
+    }
+    const property = await prisma.property.findFirst({
+      where: { id: opts.propertyId, companyId, customerId: opts.customerId },
+      select: { id: true },
+    });
+    if (!property)
+      throw new AppError("Property not found", StatusCodes.NOT_FOUND);
+
     const lineItems = (template.defaultLineItems as any[]) ?? [];
     const checklist = checklistFromTemplate(template);
 
-    const start = opts.scheduledStart
-      ? new Date(opts.scheduledStart)
-      : undefined;
-    let end = opts.scheduledEnd ? new Date(opts.scheduledEnd) : undefined;
+    const start = opts.scheduledStart;
+    let end = opts.scheduledEnd;
     if (start && !end && template.defaultDurationMin) {
       end = new Date(start.getTime() + template.defaultDurationMin * 60_000);
     }

@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
-import { vansService } from './vans.service';
+import { assertVanVisible, vansService } from './vans.service';
 
 export const vansController = {
     create: async (req: Request, res: Response) => {
@@ -14,6 +14,7 @@ export const vansController = {
     },
 
     getOne: async (req: Request, res: Response) => {
+        await assertVanVisible(req.params.id, req.user!.companyId, req.user!);
         const van = await vansService.getOne(req.params.id, req.user!.companyId, req.user!.role);
         res.status(StatusCodes.OK).json({ status: 'success', data: { van } });
     },
@@ -39,6 +40,7 @@ export const vansController = {
     },
 
     getVanInventory: async (req: Request, res: Response) => {
+        await assertVanVisible(req.params.id, req.user!.companyId, req.user!);
         const items = await vansService.getVanInventory(req.params.id, req.user!.companyId, req.user!.role);
         res.status(StatusCodes.OK).json({ status: 'success', data: { items } });
     },

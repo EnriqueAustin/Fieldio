@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import { assertOwned } from '../../utils/ownership';
+import { HIDDEN_FROM_CUSTOMER, isHiddenFromCustomer } from '../payments/payments.service';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
@@ -164,6 +166,17 @@ export const portalService = {
         return { url: `${config.WEB_URL}/portal/${token}`, token, expiresAt };
     },
 
+    /** Ends every live link for this customer; opening one then shows the "expired" page with contact details. */
+    revokePortalLinks: async (customerId: string, companyId: string) => {
+        await assertOwned(companyId, { customerId });
+        const now = new Date();
+        const { count } = await prisma.customerPortalToken.updateMany({
+            where: { customerId, companyId, expiresAt: { gt: now } },
+            data: { expiresAt: now },
+        });
+        return { revoked: count };
+    },
+
     validateToken: async (token: string) => {
         const record = await prisma.customerPortalToken.findUnique({ where: { token } });
         if (!record) throw new AppError('Invalid portal link', StatusCodes.NOT_FOUND);
@@ -174,7 +187,7 @@ export const portalService = {
             select: { id: true, name: true, email: true, phone: true, messagingOptOutAt: true, emailOptOutAt: true },
         });
         if (!customer) throw new AppError('Invalid portal link', StatusCodes.NOT_FOUND);
-        if (record.expiresAt < new Date()) throw new AppError('Portal link expired', StatusCodes.GONE);
+        if (record.expiresAt <= new Date()) throw new AppError('Portal link expired', StatusCodes.GONE);
 
         return { customerId: record.customerId, companyId: record.companyId, customer };
     },
@@ -243,13 +256,13 @@ export const portalService = {
                 },
             }),
             prisma.estimate.findMany({
-                where: { customerId, companyId },
+                where: { customerId, companyId, status: { not: 'DRAFT' } },
                 orderBy: { createdAt: 'desc' },
                 take: 10,
                 select: PORTAL_ESTIMATE_SELECT,
             }),
             prisma.invoice.findMany({
-                where: { job: { customerId, companyId }, deletedAt: null },
+                where: { job: { customerId, companyId }, deletedAt: null, status: { notIn: [...HIDDEN_FROM_CUSTOMER] } },
                 orderBy: { createdAt: 'desc' },
                 take: 10,
                 select: {
@@ -536,7 +549,8 @@ export const portalService = {
                 property: { select: { addressLine1: true, addressLine2: true, city: true, state: true, zip: true } },
                 tech: { select: { firstName: true } },
                 summaryPdfUrl: true,
-                lineItems: { select: { name: true, description: true, quantity: true, unitPrice: true, total: true, type: true } },
+                // No prices: the customer only sees those on a quote or invoice the office has sent.
+                lineItems: { select: { name: true, description: true, quantity: true, type: true } },
                 photos: {
                     select: { url: true, thumbnailUrl: true, caption: true, tag: true, createdAt: true },
                     orderBy: { createdAt: 'desc' },
@@ -553,7 +567,8 @@ export const portalService = {
             summaryPdfUrl ? signStoredUrl(summaryPdfUrl, companyId) : null,
             portalService.certificateLinks(jobId, companyId),
         ]);
-        return { ...rest, photos, summaryUrl, documents };
+        const invoice = rest.invoice && !isHiddenFromCustomer(rest.invoice.status) ? rest.invoice : null;
+        return { ...rest, invoice, photos, summaryUrl, documents };
     },
 
     /** Public PDF links for the customer-facing certificates on a job; a broken one never hides the job. */

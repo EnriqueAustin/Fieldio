@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
+import { assertOwned } from '../../utils/ownership';
 import { z } from 'zod';
 import { pushService } from '../push/push.service';
 import { authService } from '../auth/auth.service';
@@ -81,6 +82,8 @@ export const userService = {
             throw new AppError('Email already in use', StatusCodes.CONFLICT);
         }
 
+        await assertOwned(companyId, { branchId: input.branchId });
+
         const invite = !input.password;
         // An invited user gets an unguessable placeholder hash until they accept.
         const hashedPassword = await bcrypt.hash(input.password ?? crypto.randomBytes(32).toString('hex'), 12);
@@ -124,6 +127,8 @@ export const userService = {
         if (!user) {
             throw new AppError('User not found', StatusCodes.NOT_FOUND);
         }
+
+        await assertOwned(companyId, { branchId: input.branchId });
 
         const { canIssueCoC, ...rest } = input;
         const data: Record<string, unknown> = { ...rest };

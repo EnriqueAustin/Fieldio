@@ -1,6 +1,7 @@
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
+import { assertOwned } from '../../utils/ownership';
 import { z } from 'zod';
 import { socketService } from '../../services/socket.service';
 
@@ -42,6 +43,16 @@ const stripCost = <T extends Record<string, unknown>>(row: T) => {
     const { unitCost, ...rest } = row as Record<string, unknown>;
     return rest;
 };
+
+/** Technicians may only look at and log against the van they crew. */
+export async function assertVanVisible(vanId: string, companyId: string, user: { userId: string; role: string }) {
+    if (user.role !== 'TECHNICIAN') return;
+    const membership = await prisma.vanMember.findFirst({
+        where: { userId: user.userId, van: { id: vanId, companyId } },
+        select: { id: true },
+    });
+    if (!membership) throw new AppError('You can only open your own van', StatusCodes.FORBIDDEN);
+}
 
 export const vansService = {
     create: async (companyId: string, input: unknown) => {
@@ -101,6 +112,8 @@ export const vansService = {
         const parsed = updateVanSchema.parse(input);
         const van = await prisma.van.findFirst({ where: { id, companyId } });
         if (!van) throw new AppError('Van not found', StatusCodes.NOT_FOUND);
+
+        await assertOwned(companyId, { branchId: parsed.branchId });
 
         const data: any = { ...parsed };
         if (parsed.nextServiceAt !== undefined) {

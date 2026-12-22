@@ -75,12 +75,18 @@ import { publicTrackerRouter } from './routes/scheduling';
 import { searchRouter } from './routes/search';
 import { pushRouter } from './routes/push';
 import { notificationFeedRouter } from './routes/notificationFeed';
+if (config.NODE_ENV === 'production' && !isEncryptionConfigured()) {
+  logger.warn('DATA_ENCRYPTION_KEY is not set: payment keys and two-step sign-in secrets are stored unencrypted');
+}
+
 const app = express();
 const httpServer = createServer(app);
 
 socketService.init(httpServer);
 
-import { authLimiter, credentialIpLimiter, refreshLimiter, apiLimiter, publicEndpointLimiter, bookingLimiter, webhookLimiter } from './middleware/rateLimit';
+import { isEncryptionConfigured } from './utils/secret-box';
+import { maskedRequest } from './utils/log-url';
+import { accountLimiter, authLimiter, resetRequestIpLimiter, resetRequestLimiter, credentialIpLimiter, refreshLimiter, apiLimiter, publicEndpointLimiter, bookingLimiter, webhookLimiter } from './middleware/rateLimit';
 
 // Security
 app.disable('x-powered-by');
@@ -135,7 +141,7 @@ app.use('/public/bookings', bookingLimiter);
 app.use('/', apiLimiter);
 
 // Logging
-app.use(pinoHttp({ logger }));
+app.use(pinoHttp({ logger, serializers: { req: maskedRequest } }));
 
 // Body & Cookie parsing
 app.use(express.json({ limit: config.API_BODY_LIMIT }));
@@ -144,10 +150,10 @@ app.use(cookieParser());
 
 // Credential endpoints are limited per account, which needs the parsed body —
 // so these mount after express.json(), unlike the limiters above.
-app.use('/auth/login', credentialIpLimiter, authLimiter);
+app.use('/auth/login', credentialIpLimiter, authLimiter, accountLimiter);
 app.use('/auth/register', credentialIpLimiter, authLimiter);
 app.use('/auth/refresh', refreshLimiter);
-app.use('/auth/forgot-password', credentialIpLimiter, authLimiter);
+app.use('/auth/forgot-password', resetRequestIpLimiter, resetRequestLimiter);
 app.use('/auth/reset-password', credentialIpLimiter, authLimiter);
 
 // Public (no-auth) routes

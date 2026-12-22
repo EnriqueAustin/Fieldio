@@ -2,7 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { prisma } from '@fieldio/database';
 import { AppError } from './error';
-import { verifyAccessToken } from '../utils/jwt';
+import { isCurrentPassword, passwordVersion, verifyAccessToken } from '../utils/jwt';
 import { config } from '../config/env';
 
 // Extend Express Request
@@ -20,7 +20,7 @@ declare global {
     }
 }
 
-type SessionUserState = { status: string; role: string; companyId: string } | null;
+type SessionUserState = { status: string; role: string; companyId: string; pv?: string } | null;
 
 // Access tokens live 15 minutes, so the user's status is re-checked per request.
 // The cache is per-process: another API instance sees a change within the TTL.
@@ -28,7 +28,7 @@ const SESSION_CACHE_TTL_MS = 30 * 1000;
 const SESSION_CACHE_MAX = 5000;
 const sessionCache = new Map<string, { state: SessionUserState; expiresAt: number }>();
 
-/** Call whenever a user's status, role or company changes so the next request re-reads it. */
+/** Call whenever a user's status, role, company or password changes so the next request re-reads it. */
 export const invalidateSessionUser = (userId: string) => {
     sessionCache.delete(userId);
 };
@@ -37,10 +37,16 @@ const loadSessionUser = async (userId: string): Promise<SessionUserState> => {
     const cached = sessionCache.get(userId);
     if (cached && cached.expiresAt > Date.now()) return cached.state;
 
-    const user = await prisma.user.findUnique({
+    const row = await prisma.user.findUnique({
         where: { id: userId },
-        select: { status: true, role: true, companyId: true },
+        select: { status: true, role: true, companyId: true, passwordHash: true },
     });
+    const user = row && {
+        status: row.status,
+        role: row.role,
+        companyId: row.companyId,
+        pv: row.passwordHash ? passwordVersion(row.passwordHash) : undefined,
+    };
     if (sessionCache.size >= SESSION_CACHE_MAX) sessionCache.clear();
     sessionCache.set(userId, { state: user, expiresAt: Date.now() + SESSION_CACHE_TTL_MS });
     return user;
@@ -90,7 +96,8 @@ export const deserializeUser = async (
             current &&
             current.status === 'ACTIVE' &&
             current.role === decoded.role &&
-            current.companyId === decoded.companyId
+            current.companyId === decoded.companyId &&
+            isCurrentPassword(decoded, current.pv)
         ) {
             req.user = decoded;
         }

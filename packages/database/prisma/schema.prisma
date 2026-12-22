@@ -106,6 +106,12 @@ model User {
   branchId      String?
   email         String     @unique
   passwordHash  String
+
+  twoFactorSecret        String?
+  twoFactorEnabledAt     DateTime?
+  twoFactorLastStep      Int?
+  twoFactorRecoveryCodes String[]  @default([])
+
   firstName     String?
   lastName      String?
   role          UserRole   @default(TECHNICIAN)

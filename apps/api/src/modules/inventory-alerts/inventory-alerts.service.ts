@@ -3,7 +3,15 @@ import { logger } from '../../utils/logger';
 import { socketService } from '../../services/socket.service';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
+import { z } from 'zod';
+import { assertOwned } from '../../utils/ownership';
 import { normalizeCompanySettings } from '../company/company-settings';
+
+const setTargetSchema = z.object({
+    vanId: z.string().min(1),
+    inventoryItemId: z.string().min(1),
+    parLevel: z.number().int().min(0),
+});
 
 export const inventoryAlertsService = {
     listTargets: (companyId: string, vanId?: string) =>
@@ -12,15 +20,15 @@ export const inventoryAlertsService = {
             orderBy: { createdAt: 'asc' },
         }),
 
-    setTarget: async (
-        companyId: string,
-        data: { vanId: string; inventoryItemId: string; parLevel: number }
-    ) =>
-        prisma.vanInventoryTarget.upsert({
-            where: { vanId_inventoryItemId: { vanId: data.vanId, inventoryItemId: data.inventoryItemId } },
-            update: { parLevel: data.parLevel, active: true },
-            create: { companyId, ...data },
-        }),
+    setTarget: async (companyId: string, input: unknown) => {
+        const { vanId, inventoryItemId, parLevel } = setTargetSchema.parse(input);
+        await assertOwned(companyId, { vanId, inventoryItemId });
+        return prisma.vanInventoryTarget.upsert({
+            where: { vanId_inventoryItemId: { vanId, inventoryItemId } },
+            update: { parLevel, active: true },
+            create: { companyId, vanId, inventoryItemId, parLevel },
+        });
+    },
 
     removeTarget: (companyId: string, id: string) =>
         prisma.vanInventoryTarget.updateMany({ where: { id, companyId }, data: { active: false } }),
@@ -137,15 +145,15 @@ export const inventoryAlertsService = {
     },
 
     /** Daily sweep across all targets — fire alerts for under-par stock. */
-    runSweep: async () => {
+    runSweep: async (onlyCompanyId?: string) => {
         const targets = await prisma.vanInventoryTarget.findMany({
-            where: { active: true },
+            where: { active: true, ...(onlyCompanyId ? { companyId: onlyCompanyId } : {}) },
             include: { van: true },
         });
 
         let created = 0;
         for (const t of targets) {
-            const item = await prisma.inventoryItem.findFirst({ where: { id: t.inventoryItemId } });
+            const item = await prisma.inventoryItem.findFirst({ where: { id: t.inventoryItemId, companyId: t.companyId } });
             if (!item) continue;
             if (item.quantity >= t.parLevel) continue;
 

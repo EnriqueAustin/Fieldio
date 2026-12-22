@@ -1,4 +1,6 @@
 import { prisma } from '@fieldio/database';
+import { isAssignedToJob } from '../tracking/job-location';
+import { assertSignatureSource } from '../../services/stored-file';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
@@ -290,13 +292,14 @@ export const estimateService = {
     createFromField: async (
         companyId: string,
         role: string | undefined,
-        input: z.infer<typeof fieldEstimateSchema>
+        input: z.infer<typeof fieldEstimateSchema>,
+        userId?: string
     ) => {
         const parsed = fieldEstimateSchema.parse(input);
 
         const job = await prisma.job.findFirst({
             where: { id: parsed.jobId, companyId, deletedAt: null },
-            select: { customerId: true, projectId: true, templateId: true },
+            select: { companyId: true, customerId: true, projectId: true, templateId: true, techId: true, vanId: true },
         });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
@@ -310,6 +313,9 @@ export const estimateService = {
                     'Field quoting is turned off for your company. Ask the office to enable it in company settings.',
                     StatusCodes.FORBIDDEN
                 );
+            }
+            if (!userId || !(await isAssignedToJob(job, userId))) {
+                throw new AppError('You can only quote on jobs assigned to you or your van', StatusCodes.FORBIDDEN);
             }
         }
 
@@ -485,7 +491,9 @@ export const estimateService = {
             data: {
                 status: 'APPROVED',
                 signerName: parsed.signerName,
-                signatureUrl: parsed.signatureUrl,
+                signatureUrl: parsed.signatureUrl.startsWith('data:text/plain')
+                    ? parsed.signatureUrl
+                    : assertSignatureSource(parsed.signatureUrl, companyId),
                 signedAt: new Date(),
                 approvedAt: new Date(),
             },

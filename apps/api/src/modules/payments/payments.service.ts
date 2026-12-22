@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { openSecret } from '../../utils/secret-box';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
@@ -63,8 +64,14 @@ export const payFastClient = {
     },
 };
 
+const openPayFast = ({ billing: { payFast } }: CompanySettings) => ({
+    ...payFast,
+    merchantKey: openSecret(payFast.merchantKey),
+    passphrase: openSecret(payFast.passphrase),
+});
+
 const isPayFastReady = (settings: CompanySettings) => {
-    const pf = settings.billing.payFast;
+    const pf = openPayFast(settings);
     return Boolean(
         settings.billing.paymentMethods.payFastEnabled && pf.merchantId && pf.merchantKey && pf.passphrase
     );
@@ -81,24 +88,30 @@ const eftReference = (
     return prefix ? `${prefix}-${short}` : short;
 };
 
+/** Statuses a customer must never see: not sent yet, or withdrawn. */
+export const HIDDEN_FROM_CUSTOMER = ['DRAFT', 'VOID'] as const;
+
+export const isHiddenFromCustomer = (status: string) => (HIDDEN_FROM_CUSTOMER as readonly string[]).includes(status);
+
+/** A public invoice link dies with the invoice or its customer (POPIA): same 404 as an unknown token. */
+const isLivePublicInvoice = (
+    invoice: { status: string; deletedAt: Date | null; job?: { customer?: { deletedAt: Date | null } | null } | null } | null,
+): boolean =>
+    Boolean(invoice && !invoice.deletedAt && !invoice.job?.customer?.deletedAt && !isHiddenFromCustomer(invoice.status));
+
+export async function assertPublicInvoiceLink(token: string) {
+    const invoice = await prisma.invoice.findUnique({
+        where: { publicToken: token },
+        select: { status: true, deletedAt: true, job: { select: { customer: { select: { deletedAt: true } } } } },
+    });
+    if (!isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+}
+
 /**
  * Explicit whitelist of what the customer-facing pay page may see. Company
  * settings hold gateway secrets (PayFast merchant key / passphrase) and
  * internal config, so they must never be returned wholesale.
  */
-/** A public invoice link dies with the invoice or its customer (POPIA): same 404 as an unknown token. */
-const isLivePublicInvoice = (
-    invoice: { deletedAt: Date | null; job?: { customer?: { deletedAt: Date | null } | null } | null } | null,
-): boolean => Boolean(invoice && !invoice.deletedAt && !invoice.job?.customer?.deletedAt);
-
-export async function assertPublicInvoiceLink(token: string) {
-    const invoice = await prisma.invoice.findUnique({
-        where: { publicToken: token },
-        select: { deletedAt: true, job: { select: { customer: { select: { deletedAt: true } } } } },
-    });
-    if (!isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
-}
-
 const toPublicInvoice = (invoice: any) => {
     const settings = normalizeCompanySettings(invoice.company?.settings);
     const methods = settings.billing.paymentMethods;
@@ -247,6 +260,14 @@ export const paymentsService = {
     getPayLinkForInvoice: async (invoiceId: string, companyId: string) => {
         const invoice = await prisma.invoice.findFirst({ where: { id: invoiceId, companyId } });
         if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+        if (isHiddenFromCustomer(invoice.status)) {
+            throw new AppError(
+                invoice.status === 'VOID'
+                    ? 'This invoice is void, so it has no pay link'
+                    : 'Send this invoice first, then share its pay link',
+                StatusCodes.CONFLICT,
+            );
+        }
         const token = await ensureToken(invoice.id);
         return `${config.WEB_URL}/pay/${token}`;
     },
@@ -297,7 +318,7 @@ export const paymentsService = {
         }
 
         const settings = normalizeCompanySettings(invoice.company.settings);
-        const payFast = settings.billing.payFast;
+        const payFast = openPayFast(settings);
         if (!settings.billing.paymentMethods.payFastEnabled) {
             throw new AppError('PayFast is disabled for this company', StatusCodes.BAD_REQUEST);
         }
@@ -924,7 +945,7 @@ export const paymentsService = {
         if (!invoice) return reject('invoice not found', { mPaymentId });
 
         const settings = normalizeCompanySettings(invoice.company.settings);
-        const payFast = settings.billing.payFast;
+        const payFast = openPayFast(settings);
         if (!payFast.passphrase) {
             return reject('company has no PayFast passphrase configured', { invoiceId });
         }

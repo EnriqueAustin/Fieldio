@@ -3,22 +3,38 @@
 # Writes /backups/fieldio-YYYYmmdd-HHMM.sql.gz and deletes ones older than
 # BACKUP_KEEP_DAYS. Also takes one backup at container start.
 set -eu
+# Without pipefail a failing pg_dump is hidden by the commands after it.
+set -o pipefail
 
 KEEP="${BACKUP_KEEP_DAYS:-14}"
 HOUR="${BACKUP_HOUR_UTC:-0}"
 
+# With BACKUP_PASSPHRASE set, files are encrypted and end in .enc. If openssl
+# can't be installed the backup fails rather than being written readable.
+EXT=""
+seal() { cat; }
+if [ -n "${BACKUP_PASSPHRASE:-}" ]; then
+    EXT=".enc"
+    seal() {
+        command -v openssl >/dev/null || apk add --no-cache openssl >/dev/null || return 1
+        openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:BACKUP_PASSPHRASE
+    }
+else
+    echo "[backup] warning: BACKUP_PASSPHRASE is not set, backups are not encrypted" >&2
+fi
+
 take_backup() {
     stamp="$(date -u +%Y%m%d-%H%M)"
     tmp="/backups/.fieldio-$stamp.sql.gz.part"
-    out="/backups/fieldio-$stamp.sql.gz"
-    if pg_dump --no-owner --no-privileges | gzip -9 > "$tmp"; then
+    out="/backups/fieldio-$stamp.sql.gz$EXT"
+    if pg_dump --no-owner --no-privileges | gzip -9 | seal > "$tmp"; then
         mv "$tmp" "$out"
         echo "[backup] wrote $out ($(du -h "$out" | cut -f1))"
     else
         rm -f "$tmp"
         echo "[backup] FAILED at $stamp" >&2
     fi
-    find /backups -name 'fieldio-*.sql.gz' -mtime +"$KEEP" -delete
+    find /backups -name 'fieldio-*.sql.gz*' -mtime +"$KEEP" -delete
 }
 
 mkdir -p /backups

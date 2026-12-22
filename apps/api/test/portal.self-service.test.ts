@@ -81,8 +81,7 @@ describe('portal financing offers', () => {
 
         const small = res.body.data.estimates.find((e: any) => e.id === 'estSmall');
         expect(small.financingOffers).toEqual([]);
-        const draft = res.body.data.estimates.find((e: any) => e.id === 'estDraft');
-        expect(draft.financingOffers).toEqual([]);
+        expect(res.body.data.estimates.some((e: any) => e.id === 'estDraft')).toBe(false);
     });
 
     it('shows no offers when the company has financing switched off', async () => {

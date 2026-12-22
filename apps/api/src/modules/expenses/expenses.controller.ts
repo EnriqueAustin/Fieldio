@@ -19,6 +19,16 @@ export const expensesController = {
         const file = (req as any).file as Express.Multer.File | undefined;
         let receiptUrl: string | undefined = req.body?.receiptUrl;
         const jobId = req.params.jobId || req.body.jobId;
+        const payload: Record<string, unknown> = {
+            jobId,
+            description: req.body.description,
+            amount: typeof req.body.amount === 'string' ? parseFloat(req.body.amount) : req.body.amount,
+            category: req.body.category,
+            date: req.body.date || new Date().toISOString(),
+        };
+        // Checked before the upload so a refused expense never leaves a file behind.
+        expensesService.parse(payload);
+        await expensesService.assertCanLog(req.user!.companyId, jobId, req.user!);
 
         if (file) {
             if (!isStorageConfigured()) {
@@ -46,16 +56,9 @@ export const expensesController = {
             receiptUrl = uploaded.url;
         }
 
-        const payload: Record<string, unknown> = {
-            jobId,
-            description: req.body.description,
-            amount: typeof req.body.amount === 'string' ? parseFloat(req.body.amount) : req.body.amount,
-            category: req.body.category,
-            date: req.body.date || new Date().toISOString(),
-        };
         if (receiptUrl) payload.receiptUrl = receiptUrl;
 
-        const expense = await expensesService.create(req.user!.companyId, payload as any, req.user!.userId);
+        const expense = await expensesService.create(req.user!.companyId, payload, req.user!);
         res.status(StatusCodes.CREATED).json({ status: 'success', data: { expense } });
     },
 

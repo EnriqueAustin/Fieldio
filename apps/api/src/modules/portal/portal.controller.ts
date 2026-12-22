@@ -14,12 +14,9 @@ const signatureUrlSchema = z
   .string()
   .min(1)
   .max(MAX_SIGNATURE_CHARS)
-  .refine(
-    (url) =>
-      SIGNATURE_DATA_URL.test(url) ||
-      (url.length <= 2000 && url.startsWith("https://")),
-    { message: "Signature must be a PNG or JPEG image" },
-  );
+  .refine((url) => SIGNATURE_DATA_URL.test(url), {
+    message: "Signature must be a PNG or JPEG image",
+  });
 
 export const portalController = {
   // --- Public (no auth) ---
@@ -119,5 +116,13 @@ export const portalController = {
       req.user!.companyId,
     );
     res.status(StatusCodes.CREATED).json({ status: "success", data: result });
+  },
+
+  revokeLinks: async (req: Request, res: Response) => {
+    const result = await portalService.revokePortalLinks(
+      req.params.customerId,
+      req.user!.companyId,
+    );
+    res.status(StatusCodes.OK).json({ status: "success", data: result });
   },
 };

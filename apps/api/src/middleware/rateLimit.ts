@@ -38,11 +38,12 @@ const ipOptions = {
     keyGenerator: ipKey,
 };
 
+const emailOf = (req: Request) => (typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '');
+
 /**
- * Brute-force protection for the credential endpoints. Keyed by the account
- * being targeted rather than by IP: a whole office shares one WAN IP, so a
- * per-IP budget lets one person's typo lock out everybody. Only failed attempts
- * count, so normal sign-ins never consume the budget.
+ * Brute-force protection for the credential endpoints, per account and address:
+ * per address alone, one person's typos lock out the whole office; per account
+ * alone, anyone who knows an email can lock its owner out. Only failures count.
  */
 export const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -55,14 +56,43 @@ export const authLimiter = rateLimit({
     legacyHeaders: false,
     skipSuccessfulRequests: true,
     skip: skipInNonProd,
-    keyGenerator: (req: Request) => {
-        const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase() : '';
-        return email ? `acct:${email}` : `ip:${ipKey(req)}`;
-    },
+    keyGenerator: (req: Request) => `${emailOf(req)}|${ipKey(req)}`,
 });
 
+/** Caps guesses at one account spread over many addresses; mounted after authLimiter, so one address can't fill it. */
+export const accountLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 50,
+    message: {
+        status: 'error',
+        message: 'Too many login attempts, please try again after 15 minutes',
+    },
+    standardHeaders: true,
+    legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    skip: skipInNonProd,
+    keyGenerator: (req: Request) => emailOf(req) || `ip:${ipKey(req)}`,
+});
+
+const resetRequestOptions = {
+    windowMs: 60 * 60 * 1000,
+    message: { status: 'error', message: 'Too many reset requests, please try again in an hour' },
+    standardHeaders: true,
+    legacyHeaders: false,
+    skip: skipInNonProd,
+};
+
+// "Forgot password" always reports success, so these count every request, not just failures.
+export const resetRequestLimiter = rateLimit({
+    ...resetRequestOptions,
+    max: 5,
+    keyGenerator: (req: Request) => emailOf(req) || `ip:${ipKey(req)}`,
+});
+
+export const resetRequestIpLimiter = rateLimit({ ...resetRequestOptions, max: 30, ...ipOptions });
+
 /**
- * Companion to {@link authLimiter}: the per-account budget alone would let one
+ * Companion to {@link authLimiter}: that budget alone would let one
  * host spray many accounts cheaply, so cap failed credential attempts per IP
  * too — high enough that a busy office never notices.
  */

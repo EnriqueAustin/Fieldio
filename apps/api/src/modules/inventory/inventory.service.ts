@@ -1,6 +1,7 @@
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
+import { assertOwned } from '../../utils/ownership';
 import { z } from 'zod';
 
 // The web form posts `minLevel`; older callers post `minQuantity`. Accept both
@@ -77,6 +78,8 @@ export const inventoryService = {
             }
         }
 
+        await assertOwned(companyId, { vanId: input.vanId });
+
         let sku = input.sku;
         if (sku) {
             if (await skuTaken(companyId, sku)) {
@@ -102,9 +105,17 @@ export const inventoryService = {
         });
     },
 
-    getAll: async (companyId: string, vanId?: string) => {
+    /** With `technicianId`, other crews' van stock is left out. */
+    getAll: async (companyId: string, vanId?: string, technicianId?: string) => {
         const where: any = { companyId };
         if (vanId) where.vanId = vanId;
+        if (technicianId) {
+            const crews = await prisma.vanMember.findMany({
+                where: { userId: technicianId, van: { companyId } },
+                select: { vanId: true },
+            });
+            where.OR = [{ vanId: null }, { vanId: { in: crews.map((c) => c.vanId) } }];
+        }
 
         return prisma.inventoryItem.findMany({
             where,

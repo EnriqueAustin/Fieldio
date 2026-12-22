@@ -6,8 +6,14 @@ type Row = Record<string, any>;
 
 let seq = 0;
 
-const matches = (row: Row, where: Row = {}) =>
-    Object.entries(where).every(([key, cond]) => (cond === null ? row[key] == null : row[key] === cond));
+const matches = (row: Row, where: Row = {}): boolean =>
+    Object.entries(where).every(([key, cond]) => {
+        if (key === 'OR') return cond.some((c: Row) => matches(row, c));
+        if (cond === null) return row[key] == null;
+        if (typeof cond === 'object' && 'lt' in cond) return row[key] != null && row[key] < cond.lt;
+        if (typeof cond === 'object' && 'equals' in cond) return JSON.stringify(row[key]) === JSON.stringify(cond.equals);
+        return row[key] === cond;
+    });
 
 export function createAuthFakePrisma() {
     const rows: Record<string, Row[]> = {

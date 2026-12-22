@@ -1,7 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
+import { assertSignatureSource } from '../../services/stored-file';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
+import { assertOwned } from '../../utils/ownership';
 import { z } from 'zod';
 import {
     answerForRole,
@@ -302,6 +304,8 @@ export const digitalFormsService = {
             }
         }
 
+        await assertOwned(companyId, { propertyAssetId: parsed.propertyAssetId });
+
         // Photo answers may only reference photos already on this job.
         const resolvePhotos: PhotoResolver = async (ids) => {
             if (!job) return new Map();
@@ -327,7 +331,8 @@ export const digitalFormsService = {
 
         // readTemplateSchema gives every field a key, so `f.key` is set here.
         const signatureKey = schema.fields.find((f) => f.type === 'signature' && typeof answers[f.key ?? ''] === 'string')?.key;
-        const signatureUrl = parsed.signatureUrl ?? (signatureKey ? (answers[signatureKey] as string) : undefined);
+        const givenSignature = parsed.signatureUrl || (signatureKey ? (answers[signatureKey] as string) : undefined);
+        const signatureUrl = givenSignature ? assertSignatureSource(givenSignature, companyId) : undefined;
 
         // The certificate goes to this customer, so never trust the client's id:
         // a job's form always belongs to the job's customer; otherwise the id

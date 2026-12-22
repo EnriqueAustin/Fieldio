@@ -17,5 +17,7 @@ publicPortalRouter.put('/:token/messaging', catchAsync(portalController.setMessa
 export const portalRouter = Router();
 
 portalRouter.use(requireUser);
+const officeOnly = restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES', 'ACCOUNTANT');
 // A portal link exposes the customer's quotes and invoices: office roles only.
-portalRouter.post('/customers/:customerId/portal-link', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES', 'ACCOUNTANT'), catchAsync(portalController.generateLink));
+portalRouter.post('/customers/:customerId/portal-link', officeOnly, catchAsync(portalController.generateLink));
+portalRouter.delete('/customers/:customerId/portal-links', officeOnly, catchAsync(portalController.revokeLinks));

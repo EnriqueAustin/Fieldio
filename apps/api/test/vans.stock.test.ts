@@ -324,6 +324,7 @@ describe('GET /vans/:id (cost leak)', () => {
 
     it('strips unitCost from the inventory for a technician', async () => {
         seedVanWithEmbeddedInventory();
+        fakePrisma.vanMember.seed([{ id: 'vm_1', vanId: 'van_1', userId: TECH, role: 'MEMBER' }]);
 
         const res = await request(app)
             .get('/vans/van_1')

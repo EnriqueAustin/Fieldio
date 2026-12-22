@@ -8,6 +8,7 @@ import {
   Copy,
   FileSignature,
   Link2,
+  Link2Off,
   Mail,
   MessageCircle,
   Phone,
@@ -63,6 +64,22 @@ export function CustomerQuickActions({
       toast({ title: "Couldn't create a portal link", variant: "destructive" }),
   });
 
+  const revoke = useMutation({
+    mutationFn: () => api.delete(`/portal/customers/${customer.id}/portal-links`),
+    onSuccess: () => {
+      setPortalUrl(null);
+      toast({
+        title: "Portal links turned off",
+        description: "Links already sent to this customer no longer work.",
+      });
+    },
+    onError: () =>
+      toast({
+        title: "Couldn't turn off the portal links",
+        variant: "destructive",
+      }),
+  });
+
   const first = customer.name.trim().split(/\s+/)[0] ?? "";
   const portalMessage = portalUrl
     ? `Hi ${first}, here is your ${companyName ? `${companyName} ` : ""}customer portal. You can see your quotes, invoices and job history: ${portalUrl}`
@@ -104,6 +121,22 @@ export function CustomerQuickActions({
         >
           <Link2 className="h-4 w-4" />{" "}
           {portal.isPending ? "Creating…" : "Portal link"}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (
+              window.confirm(
+                "Turn off every portal link sent to this customer? You can create a new one afterwards.",
+              )
+            )
+              revoke.mutate();
+          }}
+          disabled={revoke.isPending}
+          className={actionClass}
+        >
+          <Link2Off className="h-4 w-4" />{" "}
+          {revoke.isPending ? "Turning off…" : "Turn off links"}
         </button>
       </div>
 

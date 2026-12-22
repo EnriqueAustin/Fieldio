@@ -1,7 +1,17 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
+import { z } from 'zod';
 import { callsService } from './calls.service';
 import { resolveCompanyForInboundNumber } from '../messaging/twilio-webhook';
+
+const logCallSchema = z.object({
+    direction: z.enum(['INBOUND', 'OUTBOUND']),
+    fromNumber: z.string().trim().min(1).max(40),
+    toNumber: z.string().trim().min(1).max(40),
+    status: z.enum(['COMPLETED', 'MISSED', 'VOICEMAIL', 'FAILED', 'IN_PROGRESS', 'RINGING']).optional(),
+    durationSec: z.number().int().min(0).optional(),
+    notes: z.string().max(5000).optional(),
+});
 
 export const callsController = {
     list: async (req: Request, res: Response) => {
@@ -24,7 +34,11 @@ export const callsController = {
     },
 
     create: async (req: Request, res: Response) => {
-        const result = await callsService.log({ companyId: req.user!.companyId, userId: req.user!.userId, ...req.body });
+        const result = await callsService.log({
+            ...logCallSchema.parse(req.body),
+            companyId: req.user!.companyId,
+            userId: req.user!.userId,
+        });
         res.status(StatusCodes.CREATED).json({ status: 'success', data: result });
     },
 

@@ -28,4 +28,8 @@ authRouter.post('/logout', catchAsync(authController.logout));
 authRouter.post('/forgot-password', catchAsync(authController.forgotPassword));
 authRouter.post('/reset-password', catchAsync(authController.resetPassword));
 authRouter.post('/accept-invite', credentialIpLimiter, authLimiter, catchAsync(authController.acceptInvite));
+authRouter.get('/two-factor', requireUser, catchAsync(authController.twoFactorStatus));
+authRouter.post('/two-factor/setup', requireUser, authLimiter, catchAsync(authController.twoFactorSetup));
+authRouter.post('/two-factor/enable', requireUser, authLimiter, catchAsync(authController.twoFactorEnable));
+authRouter.post('/two-factor/disable', requireUser, authLimiter, catchAsync(authController.twoFactorDisable));
 authRouter.post('/change-password', requireUser, catchAsync(authController.changePassword));

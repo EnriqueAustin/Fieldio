@@ -9,6 +9,7 @@ import api from "../../../../lib/api";
 import { Button } from "../../../../components/ui/button";
 import { Input } from "../../../../components/ui/input";
 import { Label } from "../../../../components/ui/label";
+import { TwoFactorCard } from "../../../../components/settings/two-factor-card";
 import { useAuthStore } from "../../../../store/auth";
 import { displayName } from "../../../../lib/utils";
 
@@ -47,10 +48,12 @@ export default function AccountSettingsPage() {
         try {
             setError(null);
             setSaved(false);
-            await api.post("/auth/change-password", {
+            const res = await api.post("/auth/change-password", {
                 currentPassword: data.currentPassword,
                 newPassword: data.newPassword,
             });
+            const accessToken = res.data?.data?.accessToken;
+            if (user && accessToken) useAuthStore.getState().hydrateSession(user, accessToken);
             reset();
             setSaved(true);
         } catch (err: any) {
@@ -169,6 +172,8 @@ export default function AccountSettingsPage() {
                     </Button>
                 </form>
             </div>
+
+            <TwoFactorCard />
         </div>
     );
 }

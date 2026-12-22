@@ -35,6 +35,8 @@ const tech = () => authHeader({ role: 'TECHNICIAN', companyId: COMPANY });
 beforeEach(() => fakePrisma.$reset());
 
 describe('POST /credit-notes — create', () => {
+    beforeEach(() => fakePrisma.customer.seed([{ id: 'cust_1', companyId: COMPANY, name: 'Customer' }]));
+
     it('creates a DRAFT with explicit VAT, frozen line totals and a CN number', async () => {
         const res = await request(app)
             .post('/credit-notes')

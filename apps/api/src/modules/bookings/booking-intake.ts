@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { config } from "../../config/env";
 import { prisma } from "@fieldio/database";
 import { logger } from "../../utils/logger";
 import { normalizeCompanySettings } from "../company/company-settings";
@@ -219,6 +220,14 @@ export async function acknowledgeBooking(
   try {
     const settings = normalizeCompanySettings(company.settings as any);
     if (!settings.notifications?.enabled) return;
+    // Without the bot check, anyone could use the form to message other people's numbers.
+    if (process.env.NODE_ENV === "production" && !config.TURNSTILE_SECRET_KEY) {
+      logger.warn(
+        { companyId: company.id },
+        "Booking acknowledgement skipped: TURNSTILE_SECRET_KEY is not set",
+      );
+      return;
+    }
     if (
       !(await ackAllowed(company.id, booking.id, booking.phone, booking.email))
     ) {

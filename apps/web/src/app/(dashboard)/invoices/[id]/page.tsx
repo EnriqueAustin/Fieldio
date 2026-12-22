@@ -398,7 +398,7 @@ export default function InvoiceDetailPage() {
               {sendLabel}
             </Button>
           )}
-          {!isVoid && !isPaid && (
+          {!isVoid && !isPaid && data.status !== "DRAFT" && (
             <Button
               variant="outline"
               onClick={() => copyPayLink.mutate()}

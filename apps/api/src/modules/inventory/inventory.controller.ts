@@ -31,7 +31,11 @@ export const inventoryController = {
 
     getAll: async (req: Request, res: Response) => {
         const vanId = req.query.vanId as string | undefined;
-        const items = await inventoryService.getAll(req.user!.companyId, vanId);
+        const items = await inventoryService.getAll(
+            req.user!.companyId,
+            vanId,
+            req.user!.role === 'TECHNICIAN' ? req.user!.userId : undefined,
+        );
         const role = req.user!.role;
         res.status(StatusCodes.OK).json({
             status: 'success',

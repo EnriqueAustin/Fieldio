@@ -289,7 +289,7 @@ export const invoiceService = {
         // Idempotent: look up an existing (non-voided) invoice for this job rather
         // than relying on the include, so a resend never duplicates.
         const existing = await prisma.invoice.findFirst({
-            where: { jobId, companyId, deletedAt: null },
+            where: { jobId, companyId, deletedAt: null, status: { not: 'VOID' } },
         });
         const alreadyInvoiced = !!existing;
         const invoice = existing ?? (await invoiceService.createFromJob(jobId, companyId));
