@@ -9,6 +9,7 @@ import { toast } from "../ui/use-toast";
 import { Button } from "../ui/button";
 import { StatusPill } from "../ui/status-pill";
 import { CheckCircle2, Download, FileWarning, Loader2, RefreshCw } from "lucide-react";
+import { formatZAR, formatDate } from "../../lib/utils";
 
 interface ReconInvoice {
     id: string;
@@ -47,14 +48,9 @@ const BUCKETS: { key: Bucket; label: string; hint: string }[] = [
     { key: "clean", label: "Exported & clean", hint: "Exported and unchanged since" },
 ];
 
-function fmt(val: number) {
-    return new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(val);
-}
+const fmt = formatZAR;
 
-function fmtDate(d: string | null) {
-    if (!d) return "—";
-    return new Date(d).toLocaleDateString("en-ZA", { day: "2-digit", month: "short", year: "numeric" });
-}
+const fmtDate = formatDate;
 
 /**
  * Sage reconciliation view (G-5): buckets invoices by export state for a date

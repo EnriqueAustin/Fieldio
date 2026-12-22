@@ -24,7 +24,7 @@ import {
     CheckCircle2,
     AlertCircle,
 } from "lucide-react";
-import { cn } from "../../../lib/utils";
+import { cn, formatDate } from "../../../lib/utils";
 
 interface Tier {
     id: string;
@@ -286,7 +286,7 @@ export default function MembershipsPage() {
                                                 </span>
                                             </td>
                                             <td className="px-6 py-3.5 text-sm text-muted-foreground">
-                                                {m.nextBillingDate ? new Date(m.nextBillingDate).toLocaleDateString() : "—"}
+                                                {m.nextBillingDate ? formatDate(m.nextBillingDate) : "—"}
                                             </td>
                                             <td className="px-6 py-3.5 text-xs text-muted-foreground">
                                                 {m.tier.laborDiscountPct > 0 && <span className="mr-2">{m.tier.laborDiscountPct}% labor</span>}

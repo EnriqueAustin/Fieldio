@@ -15,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/dialog";
+import { formatZAR } from "../../lib/utils";
 
 export interface MarkupRule {
   id: string;
@@ -37,7 +38,7 @@ export function priceFromRule(
 }
 
 export const ruleLabel = (r: Pick<MarkupRule, "markupType" | "markupValue">) =>
-  r.markupType === "FLAT" ? `+ R${r.markupValue}` : `+ ${r.markupValue}%`;
+  r.markupType === "FLAT" ? `+ ${formatZAR(r.markupValue)}` : `+ ${r.markupValue}%`;
 
 interface Props {
   rules: MarkupRule[];

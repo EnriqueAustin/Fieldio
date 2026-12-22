@@ -11,7 +11,10 @@ import { computeMonthlyPayment } from '../financing/financing.service';
 import { isQuoteExpired } from '../estimates/quote-expiry';
 import { recordQuoteViews } from '../estimates/quote-tracking';
 import { estimateService } from '../estimates/estimates.service';
-import { signPhotoList } from '../../services/photo-urls';
+import { signPhotoList, signStoredUrl } from '../../services/photo-urls';
+import { ensurePublicLink, getJobCertificates } from '../digital-forms/coc-delivery.service';
+import { logger } from '../../utils/logger';
+import { quoteRef } from '../../utils/doc-numbers';
 import {
     BUSY_STATUSES,
     checkEligibility,
@@ -60,6 +63,7 @@ interface RescheduleContext {
 // prices, internal ids and office-only fields the customer must never see.
 const PORTAL_ESTIMATE_SELECT = {
     id: true,
+    number: true,
     status: true,
     subtotal: true,
     tax: true,
@@ -73,6 +77,10 @@ const PORTAL_ESTIMATE_SELECT = {
     signedAt: true,
     approvedAt: true,
     declinedAt: true,
+    EstimateOption: {
+        select: { id: true, name: true, description: true, items: true, total: true, accepted: true },
+        orderBy: { createdAt: 'asc' },
+    },
 } as const;
 
 const CUSTOMER_QUOTE_LINE_FIELDS = ['name', 'description', 'quantity', 'unitPrice', 'total', 'type'] as const;
@@ -91,8 +99,22 @@ function customerQuoteLines(items: unknown) {
     });
 }
 
-function toPortalEstimate<T extends { items: unknown }>(estimate: T) {
-    return { ...estimate, items: customerQuoteLines(estimate.items) };
+interface PortalOptionRow {
+    id: string;
+    name: string;
+    description: string | null;
+    items: unknown;
+    total: unknown;
+    accepted: boolean;
+}
+
+function toPortalEstimate<T extends { items: unknown; EstimateOption?: PortalOptionRow[] }>(estimate: T) {
+    const { EstimateOption, ...rest } = estimate;
+    return {
+        ...rest,
+        items: customerQuoteLines(rest.items),
+        options: (EstimateOption ?? []).map((o) => ({ ...o, items: customerQuoteLines(o.items) })),
+    };
 }
 
 const PORTAL_FINANCING_APPLICATION_SELECT = {
@@ -148,6 +170,19 @@ export const portalService = {
         if (record.expiresAt < new Date()) throw new AppError('Portal link expired', StatusCodes.GONE);
 
         return { customerId: record.customerId, companyId: record.companyId, customer };
+    },
+
+    /** Public contact details for an expired link, so the customer knows who to ask for a new one. */
+    contactForToken: async (token: string) => {
+        const record = await prisma.customerPortalToken.findUnique({ where: { token } });
+        if (!record) return null;
+        const company = await prisma.company.findFirst({
+            where: { id: record.companyId },
+            select: { name: true, settings: true },
+        });
+        if (!company) return null;
+        const settings = normalizeCompanySettings(company.settings);
+        return { name: company.name, phone: settings.contact.phone ?? null, email: settings.contact.email ?? null };
     },
 
     getPortalDashboard: async (token: string) => {
@@ -212,7 +247,12 @@ export const portalService = {
         const rules = settings.portal.selfReschedule;
 
         return {
-            company: { name: company?.name ?? null, phone: settings.contact.phone ?? null },
+            company: {
+                name: company?.name ?? null,
+                phone: settings.contact.phone ?? null,
+                email: settings.contact.email ?? null,
+                logoDataUrl: settings.branding.logoDataUrl ?? null,
+            },
             customer: {
                 id: customer.id,
                 name: customer.name,
@@ -301,10 +341,14 @@ export const portalService = {
         });
 
         try {
+            const quote = await prisma.estimate.findFirst({
+                where: { id: estimateId, companyId },
+                select: { id: true, number: true },
+            });
             await notificationService.notifyStaff(
                 companyId,
                 'Finance requested',
-                `${customer.name} wants to pay quote #${estimateId.slice(0, 8)} over ${offer.termMonths} months (${offer.name}).`
+                `${customer.name} wants to pay quote ${quoteRef(quote ?? { id: estimateId })} over ${offer.termMonths} months (${offer.name}).`
             );
         } catch {
             /* non-blocking */
@@ -454,7 +498,8 @@ export const portalService = {
                 actualEnd: true,
                 createdAt: true,
                 property: { select: { addressLine1: true, addressLine2: true, city: true, state: true, zip: true } },
-                tech: { select: { firstName: true, lastName: true } },
+                tech: { select: { firstName: true } },
+                summaryPdfUrl: true,
                 lineItems: { select: { name: true, description: true, quantity: true, unitPrice: true, total: true, type: true } },
                 photos: {
                     select: { url: true, thumbnailUrl: true, caption: true, tag: true, createdAt: true },
@@ -465,7 +510,32 @@ export const portalService = {
         });
 
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
-        return { ...job, photos: await signPhotoList(job.photos, companyId) };
+
+        const { summaryPdfUrl, ...rest } = job;
+        const [photos, summaryUrl, documents] = await Promise.all([
+            signPhotoList(job.photos, companyId),
+            summaryPdfUrl ? signStoredUrl(summaryPdfUrl, companyId) : null,
+            portalService.certificateLinks(jobId, companyId),
+        ]);
+        return { ...rest, photos, summaryUrl, documents };
+    },
+
+    /** Public PDF links for the customer-facing certificates on a job; a broken one never hides the job. */
+    certificateLinks: async (jobId: string, companyId: string) => {
+        try {
+            const certificates = await getJobCertificates(jobId, companyId);
+            return await Promise.all(
+                certificates.map(async (c) => ({
+                    title: c.title,
+                    certificateNumber: c.certificateNumber,
+                    issuedAt: c.issuedAt,
+                    url: await ensurePublicLink({ id: c.id, pdfUrl: c.pdfUrl }),
+                })),
+            );
+        } catch (err) {
+            logger.warn({ jobId, err: (err as Error).message }, 'Could not load certificates for portal job');
+            return [];
+        }
     },
 
     approveEstimateViaPortal: async (token: string, estimateId: string, signerName: string, signatureUrl: string) => {

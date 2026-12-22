@@ -159,6 +159,18 @@ export function useJobPhotos() {
         }
     }, [uploadQueued, loadQueued, queryClient]);
 
+    // The queued mutation deletes the blob once it uploads; refresh the "Waiting"
+    // list then, or the same photo shows twice (queued copy + the uploaded one).
+    useEffect(() => {
+        const photoKey = OFFLINE_KEYS.photo.join("|");
+        return queryClient.getMutationCache().subscribe((event) => {
+            const mutation = event.mutation;
+            if (event.type !== "updated" || !mutation) return;
+            if (mutation.options.mutationKey?.join("|") !== photoKey) return;
+            if (mutation.state.status === "success" || mutation.state.status === "error") void loadQueued();
+        });
+    }, [queryClient, loadQueued]);
+
     // On mount: show what's queued and try to flush it. Re-sweep on reconnect.
     useEffect(() => {
         void loadQueued();

@@ -2,26 +2,42 @@ import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { getAgedDebtors } from './aging';
 import { z } from 'zod';
-import { invoiceService } from './invoices.service';
+import { invoiceService, undeliveredText } from './invoices.service';
 import { invoicePdfService } from './invoice-pdf.service';
 import { assertPublicInvoiceLink } from '../payments/payments.service';
+import type { CustomerDelivery } from '../../services/notifications/notification.service';
 
 // Masks a contact so a technician sees who the pay link went to without exposing
 // the full email/phone. e.g. "jane@acme.co" -> "j***@acme.co", "+27821234567" -> "•••4567".
-const maskContact = (customer: { email?: string | null; phone?: string | null }): string | null => {
-    if (customer.email) {
-        const [local, domain] = customer.email.split('@');
-        if (domain) {
-            const head = local.slice(0, 1);
-            return `${head}${'*'.repeat(Math.max(1, local.length - 1))}@${domain}`;
-        }
-    }
-    if (customer.phone) {
-        const digits = customer.phone.replace(/\s+/g, '');
-        return `•••${digits.slice(-4)}`;
+const maskEmail = (email: string): string | null => {
+    const [local, domain] = email.split('@');
+    if (!domain) return null;
+    return `${local.slice(0, 1)}${'*'.repeat(Math.max(1, local.length - 1))}@${domain}`;
+};
+const maskPhone = (phone: string) => `•••${phone.replace(/\s+/g, '').slice(-4)}`;
+
+/** Masked address of the channel that actually carried the message, or null when nothing went out. */
+const maskDelivered = (
+    customer: { email?: string | null; phone?: string | null },
+    delivery: CustomerDelivery
+): string | null => {
+    if (delivery.channels.includes('EMAIL') && customer.email) return maskEmail(customer.email);
+    if ((delivery.channels.includes('SMS') || delivery.channels.includes('WHATSAPP')) && customer.phone) {
+        return maskPhone(customer.phone);
     }
     return null;
 };
+
+const deliveryView = (customer: { email?: string | null; phone?: string | null }, delivery: CustomerDelivery) => ({
+    sent: delivery.channels.length > 0,
+    channels: delivery.channels,
+    sentTo: maskDelivered(customer, delivery),
+    ...(delivery.channels.length === 0
+        ? {
+              notSentReason: undeliveredText(delivery, 'Invoice messaging'),
+          }
+        : {}),
+});
 
 export const invoiceController = {
     createFromJob: async (req: Request, res: Response) => {
@@ -37,12 +53,12 @@ export const invoiceController = {
             req.user!.companyId,
             { userId: req.user!.userId, role: req.user!.role }
         );
-        const sentTo = maskContact(result.customer ?? {});
+        const view = deliveryView(result.customer ?? {}, result.delivery);
 
         if (req.user!.role === 'TECHNICIAN') {
             res.status(StatusCodes.OK).json({
                 status: 'success',
-                data: { sent: true, alreadyInvoiced: result.alreadyInvoiced, sentTo },
+                data: { ...view, alreadyInvoiced: result.alreadyInvoiced },
             });
             return;
         }
@@ -50,9 +66,8 @@ export const invoiceController = {
         res.status(StatusCodes.OK).json({
             status: 'success',
             data: {
-                sent: true,
+                ...view,
                 alreadyInvoiced: result.alreadyInvoiced,
-                sentTo,
                 invoice: result.invoice,
             },
         });
@@ -99,7 +114,16 @@ export const invoiceController = {
     },
 
     send: async (req: Request, res: Response) => {
-        const invoice = await invoiceService.send(req.params.id, req.user!.companyId);
+        const { invoice, delivery, customer } = await invoiceService.send(req.params.id, req.user!.companyId);
+        res.status(StatusCodes.OK).json({
+            status: 'success',
+            data: { invoice, delivery: deliveryView(customer ?? {}, delivery) },
+        });
+    },
+
+    updateDueDate: async (req: Request, res: Response) => {
+        const { dueDate } = z.object({ dueDate: z.coerce.date() }).parse(req.body);
+        const invoice = await invoiceService.updateDueDate(req.params.id, req.user!.companyId, req.user!.userId, dueDate);
         res.status(StatusCodes.OK).json({ status: 'success', data: { invoice } });
     },
 

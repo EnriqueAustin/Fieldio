@@ -29,6 +29,7 @@ import {
     PackageMinus,
 } from "lucide-react";
 import { toast } from "../../../components/ui/use-toast";
+import { formatDate, formatDateTime } from "../../../lib/utils";
 
 interface VanMember {
     id: string;
@@ -175,8 +176,8 @@ export default function VansPage() {
         const reasons: string[] = [];
         if (v.nextServiceAt) {
             const due = new Date(v.nextServiceAt).getTime();
-            if (due < now) reasons.push(`overdue ${new Date(v.nextServiceAt).toLocaleDateString()}`);
-            else if (due - now < 14 * 86400000) reasons.push(`due ${new Date(v.nextServiceAt).toLocaleDateString()}`);
+            if (due < now) reasons.push(`overdue ${formatDate(v.nextServiceAt)}`);
+            else if (due - now < 14 * 86400000) reasons.push(`due ${formatDate(v.nextServiceAt)}`);
         }
         if (v.nextServiceKm != null && v.odometerKm != null) {
             const rem = v.nextServiceKm - v.odometerKm;
@@ -359,7 +360,7 @@ export default function VansPage() {
                                         </div>
                                         <div className="flex justify-between">
                                             <span className="text-muted-foreground">Next service</span>
-                                            <span className="font-medium">{van.nextServiceAt ? new Date(van.nextServiceAt).toLocaleDateString() : van.nextServiceKm ? `${van.nextServiceKm.toLocaleString()} km` : '—'}</span>
+                                            <span className="font-medium">{van.nextServiceAt ? formatDate(van.nextServiceAt) : van.nextServiceKm ? `${van.nextServiceKm.toLocaleString()} km` : '—'}</span>
                                         </div>
                                         {serviceStatus(van).length > 0 && (
                                             <div className="flex items-center gap-1.5 text-rose-600 mt-1">
@@ -427,7 +428,7 @@ export default function VansPage() {
                                             {u.jobTitle ?? "Job"} · {u.userName}
                                         </p>
                                         <p className="text-[11px] text-muted-foreground">
-                                            {new Date(u.createdAt).toLocaleString()}
+                                            {formatDateTime(u.createdAt)}
                                         </p>
                                     </div>
                                     <div className="shrink-0 text-right">

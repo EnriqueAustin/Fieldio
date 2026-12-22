@@ -9,6 +9,7 @@ export const customerController = {
     const search = req.query.search as string;
     const branchId = req.query.branchId as string | undefined;
     const owing = req.query.owing === "true";
+    const includeArchived = req.query.includeArchived === "true";
     const result = await customerService.findAll(
       req.user!.companyId,
       page,
@@ -16,6 +17,7 @@ export const customerController = {
       search,
       branchId,
       owing,
+      includeArchived,
     );
     res.status(StatusCodes.OK).json({ status: "success", data: result });
   },

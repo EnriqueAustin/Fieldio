@@ -9,6 +9,7 @@ import { toast } from "../../ui/use-toast";
 import { useAuthStore } from "../../../store/auth";
 import { viewCertificatePdf } from "../../forms/certificate-actions";
 import { FormFillSheet } from "./form-fill-sheet";
+import { SubmittedFormView } from "./submitted-form-view";
 import { getFields, getSchema, isRequiredForThisJob, useJobForms, type FormTemplate } from "./use-forms";
 
 interface FormsCardProps {
@@ -22,6 +23,8 @@ export function FormsCard({ jobId }: FormsCardProps) {
     const forms = useJobForms(jobId);
     const userId = useAuthStore((s) => s.user?.id);
     const [active, setActive] = useState<FormTemplate | null>(null);
+    const [viewingId, setViewingId] = useState<string | null>(null);
+    const [explainLockedId, setExplainLockedId] = useState<string | null>(null);
 
     // Slim while loading; render nothing at all if there are no forms to show.
     if (forms.query.isLoading || !forms.hasForms) return null;
@@ -29,7 +32,19 @@ export function FormsCard({ jobId }: FormsCardProps) {
     const canSubmitTemplate = (t: FormTemplate) =>
         getSchema(t).requiresCoc ? forms.canIssueCoC : true;
 
-    const openTemplate = (t: FormTemplate) => setActive(t);
+    const viewingTemplate = viewingId ? forms.templates.find((t) => t.id === viewingId) ?? null : null;
+    const viewingSubmission = viewingTemplate ? forms.submissionByTemplate.get(viewingTemplate.id) ?? null : null;
+
+    // A submitted form reopens read-only; a locked CoC explains who can issue it.
+    const openTemplate = (t: FormTemplate) => {
+        if (forms.submissionByTemplate.has(t.id)) {
+            setViewingId(t.id);
+        } else if (getSchema(t).requiresCoc && !forms.canIssueCoC) {
+            setExplainLockedId((cur) => (cur === t.id ? null : t.id));
+        } else {
+            setActive(t);
+        }
+    };
 
     const handleSubmit = async (payload: { data: Record<string, unknown>; signatureUrl?: string }): Promise<boolean> => {
         if (!active) return false;
@@ -121,9 +136,9 @@ export function FormsCard({ jobId }: FormsCardProps) {
                                             {queued
                                                 ? "Saved — will send when online"
                                                 : submitted && submission
-                                                ? `Submitted ${format(new Date(submission.createdAt), "MMM d, p")}`
+                                                ? `Submitted ${format(new Date(submission.createdAt), "d MMM yyyy, HH:mm")}`
                                                 : locked
-                                                ? "Restricted — needs “Issue CoC” permission"
+                                                ? "Restricted — tap to see who can issue it"
                                                 : requiredForCompletion
                                                 ? "Required before completion · Not started"
                                                 : `${questionCount} field${questionCount !== 1 ? "s" : ""} · Not started`}
@@ -131,6 +146,16 @@ export function FormsCard({ jobId }: FormsCardProps) {
                                     </div>
                                     <ChevronRight className="h-5 w-5 shrink-0 text-slate-300" />
                                 </button>
+                                {locked && !submitted && explainLockedId === t.id && (
+                                    <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                                        This is a Certificate of Compliance, so only a CoC-registered plumber can submit it.
+                                        {forms.cocIssuers.length > 0
+                                            ? ` On your team that is ${forms.cocIssuers.join(", ")}.`
+                                            : " Nobody on your team has been given the permission yet."}{" "}
+                                        Ask the office to give you the “Issue CoC” permission, or have a registered colleague
+                                        issue it.
+                                    </p>
+                                )}
                                 {canViewPdf && submission && (
                                     <button
                                         type="button"
@@ -151,6 +176,15 @@ export function FormsCard({ jobId }: FormsCardProps) {
                     )}
                 </CardContent>
             </Card>
+
+            {viewingTemplate && viewingSubmission && !viewingSubmission.pending && (
+                <SubmittedFormView
+                    template={viewingTemplate}
+                    submission={viewingSubmission}
+                    canViewPdf={!!userId && viewingSubmission.userId === userId}
+                    onClose={() => setViewingId(null)}
+                />
+            )}
 
             {active && (
                 <FormFillSheet

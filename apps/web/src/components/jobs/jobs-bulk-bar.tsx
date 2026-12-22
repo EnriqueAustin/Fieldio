@@ -17,6 +17,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Textarea } from "../ui/textarea";
 import { toast } from "../ui/use-toast";
+import { NOTIFY_CUSTOMER_LABEL, useNotifyCustomerPreference } from "../schedule/notify-preference";
 import {
   Dialog,
   DialogContent,
@@ -63,6 +64,7 @@ export function JobsBulkBar({
   const [techId, setTechId] = useState("");
   const [date, setDate] = useState("");
   const [reason, setReason] = useState("");
+  const [notifyCustomer, setNotifyCustomer] = useNotifyCustomerPreference();
   const [failures, setFailures] = useState<Failure[]>([]);
   const ids = selected.map((s) => s.id);
   const titleOf = (id: string) => selected.find((s) => s.id === id)?.title;
@@ -95,7 +97,7 @@ export function JobsBulkBar({
         action === "assign"
           ? { action, jobIds: ids, techId: techId === UNASSIGN ? null : techId }
           : action === "reschedule"
-            ? { action, jobIds: ids, date }
+            ? { action, jobIds: ids, date, notifyCustomer }
             : action === "cancel"
               ? { action, jobIds: ids, reason: reason.trim() }
               : { action, jobIds: ids };
@@ -105,10 +107,14 @@ export function JobsBulkBar({
     onSuccess: ({ done, failed }) => {
       setOpen(null);
       setFailures(failed);
+      const first = failed[0];
       toast({
         title: failed.length
-          ? `${done} done, ${failed.length} couldn't be changed`
+          ? `${done} updated, ${failed.length} not changed`
           : `${done} ${done === 1 ? "job" : "jobs"} updated`,
+        description: first
+          ? `${first.title ?? "A job"}: ${first.error}${failed.length > 1 ? ` (and ${failed.length - 1} more, listed below)` : ""}`
+          : undefined,
         variant: failed.length && !done ? "destructive" : undefined,
       });
       qc.invalidateQueries({ queryKey: ["jobs"] });
@@ -251,6 +257,15 @@ export function JobsBulkBar({
                   onChange={(e) => setDate(e.target.value)}
                 />
               </div>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={notifyCustomer}
+                  onChange={(e) => setNotifyCustomer(e.target.checked)}
+                  className="h-4 w-4 rounded border-border"
+                />
+                {NOTIFY_CUSTOMER_LABEL}
+              </label>
             </>
           )}
           {open === "complete" && (

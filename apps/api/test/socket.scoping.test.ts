@@ -107,6 +107,18 @@ describe('socket scoping of job events', () => {
         expect(e.except).not.toContain(role('TECHNICIAN'));
     });
 
+    it('gives dispatchers sell prices but no cost or margin', () => {
+        socketService.emitToCompany(C, 'job:lineitem:added', {
+            jobId: 'job_1',
+            item: { description: 'Kwikot 150L', unitPrice: 6200, unitCost: 4100, total: 6200 },
+        });
+        const [admin] = deliveredTo(role('ADMIN'), 'job:lineitem:added');
+        const [dispatcher] = deliveredTo(role('DISPATCHER'), 'job:lineitem:added');
+        expect(admin.data.item.unitCost).toBe(4100);
+        expect(dispatcher.data.item.unitCost).toBeUndefined();
+        expect(dispatcher.data.item.unitPrice).toBe(6200);
+    });
+
     it('looks up the job when the payload only carries a job id', async () => {
         socketService.emitToCompany(C, 'job:note:added', { id: 'note_1', jobId: 'job_1', message: 'Gate code 1234' });
         socketService.emitToCompany(C, 'schedule:updated', { id: 'job_1', status: 'ON_SITE' });

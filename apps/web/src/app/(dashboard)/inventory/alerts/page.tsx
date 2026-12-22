@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import api from "../../../../lib/api";
 import { Button } from "../../../../components/ui/button";
 import { AlertTriangle, FileText, Check, Truck, Warehouse } from "lucide-react";
+import { formatDate } from "../../../../lib/utils";
 
 interface Alert {
     id: string;
@@ -144,7 +145,7 @@ export default function LowStockAlertsPage() {
                                     <td className="px-4 py-3 text-sm tabular-nums">{a.currentQty}</td>
                                     <td className="px-4 py-3 text-sm tabular-nums">{a.targetQty}</td>
                                     <td className="px-4 py-3 text-xs text-muted-foreground">
-                                        {new Date(a.createdAt).toLocaleDateString()}
+                                        {formatDate(a.createdAt)}
                                     </td>
                                     <td className="px-4 py-3 text-right">
                                         <Button variant="ghost" size="sm" onClick={() => acknowledge(a.id)}>

@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { creditNotesService } from '../modules/credit-notes/credit-notes.service';
+import { creditNotePdfService } from '../modules/credit-notes/credit-note-pdf.service';
 import { requireUser, restrictTo } from '../middleware/auth';
 import { catchAsync } from '../utils/catchAsync';
 
@@ -11,8 +12,22 @@ creditNotesRouter.use(requireUser);
 const officeRead = restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES', 'ACCOUNTANT');
 
 creditNotesRouter.get('/', officeRead, catchAsync(async (req: Request, res: Response) => {
-    const notes = await creditNotesService.list(req.user!.companyId);
+    const invoiceId = typeof req.query.invoiceId === 'string' ? req.query.invoiceId : undefined;
+    const customerId = typeof req.query.customerId === 'string' ? req.query.customerId : undefined;
+    const notes = await creditNotesService.list(req.user!.companyId, { invoiceId, customerId });
     res.status(StatusCodes.OK).json({ status: 'success', data: { notes } });
+}));
+
+creditNotesRouter.get('/:id/pdf', officeRead, catchAsync(async (req: Request, res: Response) => {
+    const { buffer, number } = await creditNotePdfService.render(req.params.id, req.user!.companyId);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${number}.pdf"`);
+    res.status(StatusCodes.OK).send(buffer);
+}));
+
+creditNotesRouter.post('/:id/send', restrictTo('ADMIN', 'OFFICE', 'ACCOUNTANT'), catchAsync(async (req: Request, res: Response) => {
+    const result = await creditNotesService.send(req.params.id, req.user!.companyId);
+    res.status(StatusCodes.OK).json({ status: 'success', data: result });
 }));
 
 creditNotesRouter.get('/:id', officeRead, catchAsync(async (req: Request, res: Response) => {

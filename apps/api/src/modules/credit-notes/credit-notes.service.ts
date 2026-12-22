@@ -3,6 +3,8 @@ import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { round2, supplierChargesVat } from '../invoices/invoices.service';
 import { normalizeCompanySettings } from '../company/company-settings';
+import { emailService } from '../../services/notifications/email.service';
+import { creditNotePdfService } from './credit-note-pdf.service';
 
 // Credit notes carry their own gap-free series, mirroring how invoices are
 // numbered: a configurable prefix + a zero-padded sequence. The next value is
@@ -24,9 +26,13 @@ const nextNumber = async (companyId: string) => {
 };
 
 export const creditNotesService = {
-    list: (companyId: string) =>
+    list: (companyId: string, filter: { invoiceId?: string; customerId?: string } = {}) =>
         prisma.creditNote.findMany({
-            where: { companyId },
+            where: {
+                companyId,
+                ...(filter.invoiceId ? { invoiceId: filter.invoiceId } : {}),
+                ...(filter.customerId ? { customerId: filter.customerId } : {}),
+            },
             include: { customer: { select: { id: true, name: true } }, invoice: { select: { id: true, invoiceNumber: true } } },
             orderBy: { createdAt: 'desc' },
         }),
@@ -138,6 +144,30 @@ export const creditNotesService = {
             });
             return tx.creditNote.update({ where: { id }, data: { status: 'APPLIED', appliedAt: new Date() } });
         });
+    },
+
+    /** Email the credit note PDF to the customer. Drafts and voids are never sent. */
+    send: async (id: string, companyId: string) => {
+        const cn = await prisma.creditNote.findFirst({
+            where: { id, companyId },
+            include: { company: { select: { name: true } } },
+        });
+        if (!cn) throw new AppError('Credit note not found', StatusCodes.NOT_FOUND);
+        if (cn.status === 'DRAFT' || cn.status === 'VOID') {
+            throw new AppError('Issue the credit note before sending it', StatusCodes.BAD_REQUEST);
+        }
+        const { buffer, number, customerEmail, customerName } = await creditNotePdfService.render(id, companyId);
+        if (!customerEmail) throw new AppError('Customer has no email address', StatusCodes.BAD_REQUEST);
+
+        const result = await emailService.sendRawWithAttachments(
+            customerEmail,
+            `Credit note ${number} from ${(cn as any).company?.name ?? 'us'}`,
+            `Hi ${customerName},\n\nPlease find credit note ${number} attached.\n\nIf you have any questions, just reply to this email.`,
+            [{ filename: `${number}.pdf`, content: buffer, contentType: 'application/pdf' }],
+            companyId,
+        );
+        if (!result?.ok) throw new AppError('The credit note email could not be sent', StatusCodes.BAD_GATEWAY);
+        return { sentTo: customerEmail };
     },
 
     void: async (id: string, companyId: string) => {

@@ -5,6 +5,7 @@ import { jobsService, PAUSE_REASONS, type JobListFilters } from './jobs.service'
 import { runBulkJobAction } from './jobs-bulk';
 import { z } from 'zod';
 import { locationFixSchema } from '../tracking/location-ping';
+import { scheduleWarningsForJob } from '../scheduling/schedule-warnings';
 
 const updateStatusSchema = z.object({
     // CANCELED is accepted here only so the service can point the caller at
@@ -54,14 +55,17 @@ export const jobsController = {
 
     quickCreate: async (req: Request, res: Response) => {
         const job = await jobsService.quickCreate(req.user!.companyId, req.user!.userId, req.body);
-        res.status(StatusCodes.CREATED).json({ status: 'success', data: { job } });
+        const warnings = await scheduleWarningsForJob(req.user!.companyId, job);
+        res.status(StatusCodes.CREATED).json({ status: 'success', data: { job, warnings } });
     },
 
     update: async (req: Request, res: Response) => {
         const job = await jobsService.update(
             req.params.id, req.user!.companyId, req.user!.userId, req.body
         );
-        res.status(StatusCodes.OK).json({ status: 'success', data: { job } });
+        const scheduleTouched = 'scheduledStart' in (req.body ?? {}) || 'scheduledEnd' in (req.body ?? {});
+        const warnings = scheduleTouched ? await scheduleWarningsForJob(req.user!.companyId, job) : [];
+        res.status(StatusCodes.OK).json({ status: 'success', data: { job, warnings } });
     },
 
     getAssignedToMe: async (req: Request, res: Response) => {
@@ -184,6 +188,11 @@ export const jobsController = {
             res.status(StatusCodes.CREATED).json({ status: 'success', data: { item: priceFree } });
             return;
         }
+        if (req.user!.role === 'DISPATCHER' || req.user!.role === 'CSR') {
+            const { unitCost: _unitCost, ...costFree } = item as typeof item & Record<string, unknown>;
+            res.status(StatusCodes.CREATED).json({ status: 'success', data: { item: costFree } });
+            return;
+        }
         res.status(StatusCodes.CREATED).json({ status: 'success', data: { item } });
     },
 
@@ -194,6 +203,19 @@ export const jobsController = {
         }
         const item = await jobsService.updateLineItem(
             req.params.id, req.params.itemId, req.user!.companyId, req.user!.userId, req.body
+        );
+        if (req.user!.role === 'DISPATCHER' || req.user!.role === 'CSR') {
+            const { unitCost: _unitCost, ...costFree } = item as typeof item & Record<string, unknown>;
+            res.status(StatusCodes.OK).json({ status: 'success', data: { item: costFree } });
+            return;
+        }
+        res.status(StatusCodes.OK).json({ status: 'success', data: { item } });
+    },
+
+    setLineItemQuantity: async (req: Request, res: Response) => {
+        const { quantity } = z.object({ quantity: z.number() }).parse(req.body);
+        const item = await jobsService.setLineItemQuantity(
+            req.params.id, req.params.itemId, req.user!.companyId, req.user!.userId, quantity
         );
         res.status(StatusCodes.OK).json({ status: 'success', data: { item } });
     },
@@ -210,6 +232,11 @@ export const jobsController = {
             req.params.id, req.user!.companyId, req.body, req.user!.userId, req.user!.role
         );
         res.status(StatusCodes.CREATED).json({ status: 'success', data: { item } });
+    },
+
+    updateChecklistItem: async (req: Request, res: Response) => {
+        const item = await jobsService.updateChecklistItem(req.params.id, req.params.checkId, req.user!.companyId, req.body);
+        res.status(StatusCodes.OK).json({ status: 'success', data: { item } });
     },
 
     removeChecklistItem: async (req: Request, res: Response) => {

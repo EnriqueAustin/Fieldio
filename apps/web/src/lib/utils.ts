@@ -1,5 +1,6 @@
 import { type ClassValue, clsx } from "clsx"
 import { twMerge } from "tailwind-merge"
+import { format } from "date-fns"
 
 export function cn(...inputs: ClassValue[]) {
     return twMerge(clsx(inputs))
@@ -36,13 +37,40 @@ export function firstNameOf(person: NamedPerson, fallback = "there"): string {
     return fallback;
 }
 
-/** Canonical money formatter. The product is ZAR-only today. */
+/** Intl groups with no-break spaces, which copy and wrap badly; use plain spaces. */
+export function plainSpaces(text: string) {
+    return text.replace(/[\u00A0\u202F]/g, " ");
+}
+
+/** Canonical money formatter ("R 2 093,00"). The product is ZAR-only today. */
 export function formatZAR(value: number | string | null | undefined, opts?: { decimals?: number }) {
     const decimals = opts?.decimals ?? 2;
-    return new Intl.NumberFormat("en-ZA", {
-        style: "currency",
-        currency: "ZAR",
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-    }).format(Number(value || 0));
+    return plainSpaces(
+        new Intl.NumberFormat("en-ZA", {
+            style: "currency",
+            currency: "ZAR",
+            minimumFractionDigits: decimals,
+            maximumFractionDigits: decimals,
+        }).format(Number(value || 0))
+    );
 }
+
+type DateInput = Date | string | number | null | undefined;
+
+function formatWith(value: DateInput, pattern: string, fallback: string) {
+    if (value === null || value === undefined || value === "") return fallback;
+    const date = value instanceof Date ? value : new Date(value);
+    return Number.isNaN(date.getTime()) ? fallback : format(date, pattern);
+}
+
+/** Canonical date: "19 Dec 2026". */
+export const formatDate = (value: DateInput, fallback = "—") => formatWith(value, "d MMM yyyy", fallback);
+
+/** Canonical day and month without a year: "19 Dec". */
+export const formatDayMonth = (value: DateInput, fallback = "—") => formatWith(value, "d MMM", fallback);
+
+/** Canonical 24-hour time: "14:30". */
+export const formatTime = (value: DateInput, fallback = "—") => formatWith(value, "HH:mm", fallback);
+
+/** Canonical date and time: "19 Dec 2026, 14:30". */
+export const formatDateTime = (value: DateInput, fallback = "—") => formatWith(value, "d MMM yyyy, HH:mm", fallback);

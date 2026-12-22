@@ -14,6 +14,7 @@ import {
 } from "../../../components/ui/dialog";
 import { Input } from "../../../components/ui/input";
 import { Label } from "../../../components/ui/label";
+import { formatZAR, formatDate } from "../../../lib/utils";
 
 interface Supplier {
     id: string;
@@ -243,11 +244,11 @@ export default function SuppliersPage() {
                                     <td className="px-6 py-3.5 font-mono text-sm font-medium">{po.orderNumber}</td>
                                     <td className="px-6 py-3.5 text-sm">{po.supplier.name}</td>
                                     <td className="px-6 py-3.5 text-sm">{po.job?.title || "—"}</td>
-                                    <td className="px-6 py-3.5 text-sm font-medium">R {Number(po.total).toFixed(2)}</td>
+                                    <td className="px-6 py-3.5 text-sm font-medium">{formatZAR(po.total)}</td>
                                     <td className="px-6 py-3.5">
                                         <span className={`status-pill ${statusColors[po.status] || ""}`}>{po.status}</span>
                                     </td>
-                                    <td className="px-6 py-3.5 text-sm text-muted-foreground">{new Date(po.createdAt).toLocaleDateString()}</td>
+                                    <td className="px-6 py-3.5 text-sm text-muted-foreground">{formatDate(po.createdAt)}</td>
                                 </tr>
                             ))}
                             {purchaseOrders.length === 0 && (

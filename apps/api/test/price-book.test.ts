@@ -32,6 +32,8 @@ const EXISTING = 'pb_existing';
 
 const tech = authHeader({ role: 'TECHNICIAN', userId: 'tech_1' });
 const office = authHeader({ role: 'OFFICE' });
+const dispatcher = authHeader({ role: 'DISPATCHER', userId: 'disp_1' });
+const csr = authHeader({ role: 'CSR', userId: 'csr_1' });
 const admin = authHeader({ role: 'ADMIN' });
 
 beforeEach(() => {
@@ -62,6 +64,21 @@ describe('reads', () => {
         const one = await request(app).get(`/price-book/${EXISTING}`).set('Authorization', tech);
         expect(one.status).toBe(200);
         expect(one.body.data.item).not.toHaveProperty('unitPrice');
+        expect(one.body.data.item).not.toHaveProperty('costPrice');
+    });
+});
+
+describe('cost price is hidden from dispatch and call-taking', () => {
+    it.each([['DISPATCHER', dispatcher], ['CSR', csr]])('%s sees the sell price but never the cost', async (_role, auth) => {
+        const list = await request(app).get('/price-book?missingCost=true').set('Authorization', auth);
+        expect(list.status).toBe(200);
+        expect(list.body.data.items[0].unitPrice).toBe(450);
+        expect(list.body.data.items[0]).not.toHaveProperty('costPrice');
+        expect(list.body.data.missingCostCount).toBeUndefined();
+
+        const one = await request(app).get(`/price-book/${EXISTING}`).set('Authorization', auth);
+        expect(one.status).toBe(200);
+        expect(one.body.data.item.unitPrice).toBe(450);
         expect(one.body.data.item).not.toHaveProperty('costPrice');
     });
 });

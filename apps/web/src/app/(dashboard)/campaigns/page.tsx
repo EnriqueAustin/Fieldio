@@ -25,7 +25,7 @@ import {
     Send,
     BarChart3,
 } from "lucide-react";
-import { cn } from "../../../lib/utils";
+import { cn, formatDate } from "../../../lib/utils";
 import { useCan } from "../../../lib/permissions";
 
 interface Campaign {
@@ -220,7 +220,7 @@ export default function CampaignsPage() {
                                 <tr key={c.id} className="hover:bg-slate-50/70 transition">
                                     <td className="px-6 py-3.5">
                                         <p className="font-medium">{c.name}</p>
-                                        <p className="text-xs text-muted-foreground">Created {new Date(c.createdAt).toLocaleDateString()}</p>
+                                        <p className="text-xs text-muted-foreground">Created {formatDate(c.createdAt)}</p>
                                     </td>
                                     <td className="px-6 py-3.5 text-sm text-muted-foreground">{typeLabels[c.type] || c.type}</td>
                                     <td className="px-6 py-3.5">

@@ -74,7 +74,7 @@ export function NotesCard({ job, noteDraft, setNoteDraft, onSaveNote }: NotesCar
                                                 {displayName(note.author, "Team")}
                                             </span>
                                             <span className="text-xs text-muted-foreground">
-                                                {format(new Date(note.createdAt), "MMM d, p")}
+                                                {format(new Date(note.createdAt), "d MMM yyyy, HH:mm")}
                                             </span>
                                         </div>
                                         <p className="mt-2 text-sm text-slate-700">{note.message}</p>

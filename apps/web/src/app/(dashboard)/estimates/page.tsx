@@ -9,9 +9,12 @@ import { FileSignature, Plus, Search, ArrowUpRight } from "lucide-react";
 import { StatusPill } from "../../../components/ui/status-pill";
 import { CreateEstimateDialog } from "../../../components/estimates/create-estimate-dialog";
 import { QuoteViewedNote, declineReasonLabel } from "../../../components/estimates/quote-engagement";
+import { quoteRef } from "../../../lib/doc-numbers";
+import { formatZAR, formatDate } from "../../../lib/utils";
 
 interface EstimateRow {
     id: string;
+    number?: number | null;
     status: string;
     total: string;
     validUntil: string | null;
@@ -22,18 +25,10 @@ interface EstimateRow {
     viewCount: number;
     declineReason: string | null;
     customer: { name: string } | null;
+    template?: { id: string; name: string } | null;
 }
 
 const STATUS_TABS = ["ALL", "DRAFT", "SENT", "APPROVED", "DECLINED", "EXPIRED"] as const;
-
-function formatCurrency(val: number) {
-    return new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(val);
-}
-
-function formatDate(d: string | null) {
-    if (!d) return "—";
-    return new Date(d).toLocaleDateString("en-ZA", { day: "2-digit", month: "short", year: "numeric" });
-}
 
 type StatusTab = (typeof STATUS_TABS)[number];
 
@@ -79,13 +74,15 @@ function EstimatesPageInner() {
         const q = search.trim().toLowerCase();
         return estimates.filter((e) => {
             if (tab !== "ALL" && e.status !== tab) return false;
-            if (q && !(e.customer?.name ?? "").toLowerCase().includes(q) && !e.id.toLowerCase().includes(q))
+            if (q && !(e.customer?.name ?? "").toLowerCase().includes(q) && !e.id.toLowerCase().includes(q) && !quoteRef(e).toLowerCase().includes(q))
                 return false;
             return true;
         });
     }, [estimates, tab, search]);
 
-    const pipelineValue = filtered.reduce((sum, e) => sum + Number(e.total), 0);
+    // Only quotes still waiting on the customer (sent, viewed or not) are pipeline.
+    const openQuotes = filtered.filter((e) => e.status === "SENT");
+    const pipelineValue = openQuotes.reduce((sum, e) => sum + Number(e.total), 0);
 
     return (
         <div className="space-y-6">
@@ -160,7 +157,7 @@ function EstimatesPageInner() {
                             {filtered.length} quote{filtered.length !== 1 ? "s" : ""}
                         </span>
                         <span>
-                            Pipeline value (incl. VAT): <span className="font-semibold text-foreground">{formatCurrency(pipelineValue)}</span>
+                            Open quotes ({openQuotes.length}, incl. VAT): <span className="font-semibold text-foreground">{formatZAR(pipelineValue)}</span>
                         </span>
                     </div>
                     <div className="divide-y divide-border/60">
@@ -181,7 +178,8 @@ function EstimatesPageInner() {
                                         <StatusPill status={e.status} />
                                     </div>
                                     <div className="text-xs text-muted-foreground truncate">
-                                        #{e.id.slice(0, 8)} · created {formatDate(e.createdAt)}
+                                        {quoteRef(e)}
+                                        {e.template ? ` · ${e.template.name}` : ""} · created {formatDate(e.createdAt)}
                                         {e.validUntil ? ` · valid until ${formatDate(e.validUntil)}` : ""}
                                     </div>
                                     {e.status === "SENT" && <QuoteViewedNote quote={e} className="mt-0.5 text-[11px]" />}
@@ -190,7 +188,7 @@ function EstimatesPageInner() {
                                     )}
                                 </div>
                                 <div className="text-right shrink-0">
-                                    <div className="font-semibold text-sm">{formatCurrency(Number(e.total))}</div>
+                                    <div className="font-semibold text-sm">{formatZAR(Number(e.total))}</div>
                                     <div className="text-[11px] text-muted-foreground">incl. VAT</div>
                                 </div>
                                 <ArrowUpRight className="h-4 w-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition shrink-0" />

@@ -10,7 +10,6 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
     MapPin,
     CheckCircle2,
-    Circle,
     DollarSign,
     FileText,
     Plus,
@@ -42,7 +41,10 @@ import { JobDocumentsPanel, useJobDocuments } from "@/components/jobs/job-docume
 import { PhotoTagBadge, PhotoTagPicker, PhotoViewer, type PhotoTag } from "@/components/jobs/photo-viewer";
 import { useAuthStore } from "@/store/auth";
 import { JobOfficeControls } from "@/components/jobs/job-office-controls";
+import { JobChecklistCard } from "@/components/jobs/job-checklist-card";
+import { jobRef } from "@/lib/doc-numbers";
 import { JobNextStep } from "@/components/jobs/job-next-step";
+import { JobQuoteRequestBanner } from "@/components/jobs/quote-requests";
 import { CertificatesSection } from "@/components/forms/certificates-section";
 import {
     Dialog,
@@ -55,7 +57,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
+import { cn, formatZAR } from "@/lib/utils";
 import { toast } from "@/components/ui/use-toast";
 
 interface LineItem {
@@ -121,6 +123,8 @@ interface JobSignature {
 
 interface Job {
     id: string;
+    number?: number | null;
+    template?: { id: string; name: string } | null;
     title: string;
     status: string;
     priority?: string | null;
@@ -131,7 +135,7 @@ interface Job {
     vanId?: string | null;
     customer: { name: string; phone: string; email: string };
     property: { addressLine1: string; city: string; state: string; zip: string; latitude?: number | null; longitude?: number | null };
-    checklist: { id: string; label: string; isCompleted: boolean }[];
+    checklist: { id: string; label: string; isCompleted: boolean; required?: boolean }[];
     lineItems: LineItem[];
     tech: { firstName?: string; lastName?: string; email: string } | null;
     van?: { id: string; name: string; registration?: string | null; members: VanMember[] } | null;
@@ -278,6 +282,8 @@ export default function JobDetailPage() {
     // Technicians never get the office controls (edit / cancel / reopen /
     // reschedule); they work the job from the mobile console instead.
     const isOffice = !!role && role !== "TECHNICIAN";
+    // Mirrors the API: only these roles may add, flag or remove checklist items.
+    const canManageChecklist = role === "ADMIN" || role === "OFFICE" || role === "DISPATCHER";
     const canPriceLines = role === "ADMIN" || role === "OFFICE" || role === "DISPATCHER";
 
     const expensesQuery = useQuery<Expense[]>({
@@ -324,12 +330,6 @@ export default function JobDetailPage() {
                 variant: "destructive",
             });
         }
-    };
-
-    const toggleChecklist = async (checkId: string, currentStatus: boolean) => {
-        if (!job) return;
-        await api.patch(`/jobs/${job.id}/checklist/${checkId}`, { isCompleted: !currentStatus });
-        fetchJob();
     };
 
     const generateInvoice = async () => {
@@ -450,9 +450,14 @@ export default function JobDetailPage() {
                 <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
                     <div className="space-y-2">
                         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                            <span className="font-mono">#{job.id.substring(0, 8)}</span>
+                            <span className="font-mono">{jobRef(job)}</span>
                             <ChevronRight className="h-3 w-3" />
                             <StatusPill status={job.status} />
+                            {isOffice && (
+                                <span className={cn("rounded px-1.5 py-0.5", job.template ? "bg-slate-100 text-slate-700" : "bg-amber-50 text-amber-800")}>
+                                    {job.template ? job.template.name : "No job type"}
+                                </span>
+                            )}
                         </div>
                         <h1 className="text-2xl font-semibold tracking-tight">{job.title}</h1>
                         <div className="flex items-center gap-4 text-sm text-muted-foreground">
@@ -463,7 +468,7 @@ export default function JobDetailPage() {
                             {job.scheduledStart && (
                                 <span className="inline-flex items-center gap-1.5">
                                     <Calendar className="h-4 w-4" />
-                                    {format(new Date(job.scheduledStart), "MMM d, h:mm a")}
+                                    {format(new Date(job.scheduledStart), "d MMM yyyy, HH:mm")}
                                 </span>
                             )}
                         </div>
@@ -504,8 +509,8 @@ export default function JobDetailPage() {
                             </>
                         )}
                         {job.status === "ON_SITE" && (() => {
-                            const incomplete = job.checklist.filter((c) => !c.isCompleted).length;
-                            const blocked = job.checklist.length > 0 && incomplete > 0;
+                            const incomplete = job.checklist.filter((c) => c.required && !c.isCompleted).length;
+                            const blocked = incomplete > 0;
                             return (
                                 <div className="flex items-center gap-2">
                                     <Button
@@ -521,7 +526,7 @@ export default function JobDetailPage() {
                                     </Button>
                                     {blocked && (
                                         <span className="text-xs text-amber-600 font-medium">
-                                            {incomplete} checklist item{incomplete > 1 ? "s" : ""} remaining
+                                            {incomplete} required checklist item{incomplete > 1 ? "s" : ""} remaining
                                         </span>
                                     )}
                                 </div>
@@ -558,6 +563,7 @@ export default function JobDetailPage() {
                                 title: job.title,
                                 description: job.description,
                                 priority: job.priority,
+                                template: job.template ?? null,
                                 status: job.status,
                                 techId: job.techId,
                                 vanId: job.vanId,
@@ -621,6 +627,7 @@ export default function JobDetailPage() {
             {/* Content */}
             <div className="grid lg:grid-cols-3 gap-6">
                 <div className="lg:col-span-2 space-y-4">
+                    {isOffice && <JobQuoteRequestBanner jobId={job.id} />}
                     <Tabs defaultValue="overview">
                         <TabsList className="max-w-full justify-start overflow-x-auto bg-slate-100/70">
                             <TabsTrigger value="overview">Overview</TabsTrigger>
@@ -708,7 +715,7 @@ export default function JobDetailPage() {
                                             <p className="mt-1 text-sm text-muted-foreground">
                                                 {job.estimate.status ? job.estimate.status : "Linked estimate"}
                                                 {job.estimate.total != null
-                                                    ? ` · R${Number(job.estimate.total).toFixed(2)}`
+                                                    ? ` · ${formatZAR(job.estimate.total)}`
                                                     : ""}
                                             </p>
                                             <Link
@@ -734,7 +741,7 @@ export default function JobDetailPage() {
                                             <div className="flex-1">
                                                 <h3 className="font-semibold">Customer sign-off</h3>
                                                 <p className="mt-1 text-sm text-muted-foreground">
-                                                    {sig.signerName} · {format(new Date(sig.signedAt), "MMM d, h:mm a")}
+                                                    {sig.signerName} · {format(new Date(sig.signedAt), "d MMM yyyy, HH:mm")}
                                                 </p>
                                                 {src && (
                                                     <img
@@ -774,7 +781,7 @@ export default function JobDetailPage() {
                                                     <p className="text-sm whitespace-pre-line">{n.message}</p>
                                                     <p className="mt-0.5 text-xs text-muted-foreground">
                                                         {n.author?.name ? `${n.author.name} · ` : ""}
-                                                        {format(new Date(n.createdAt), "MMM d, h:mm a")}
+                                                        {format(new Date(n.createdAt), "d MMM yyyy, HH:mm")}
                                                     </p>
                                                 </div>
                                             </li>
@@ -791,7 +798,7 @@ export default function JobDetailPage() {
                                         <h3 className="font-semibold">Line Items</h3>
                                         {job.lineItems?.length > 0 && (
                                             <p className="text-xs text-muted-foreground mt-0.5">
-                                                Total: R{job.lineItems.reduce((sum, i) => sum + Number(i.total), 0).toFixed(2)}
+                                                Total: {formatZAR(job.lineItems.reduce((sum, i) => sum + Number(i.total), 0))}
                                             </p>
                                         )}
                                         {job.lineItems?.some((i) => i.needsPricing) && (
@@ -844,7 +851,7 @@ export default function JobDetailPage() {
                                                                             </div>
                                                                         </div>
                                                                         <span className="text-xs font-medium text-emerald-700 shrink-0 ml-2">
-                                                                            R{Number(item.unitPrice).toFixed(2)}
+                                                                            {formatZAR(item.unitPrice)}
                                                                         </span>
                                                                     </button>
                                                                 ))
@@ -898,7 +905,7 @@ export default function JobDetailPage() {
                                                     <div className="space-y-2">
                                                         <Label>Line Total</Label>
                                                         <div className="rounded-md border border-border bg-slate-50 px-3 py-2 text-sm font-medium">
-                                                            R{(newLineItem.quantity * (parseFloat(newLineItem.unitPrice) || 0)).toFixed(2)}
+                                                            {formatZAR(newLineItem.quantity * (parseFloat(newLineItem.unitPrice) || 0))}
                                                         </div>
                                                     </div>
                                                     <div className="col-span-2 space-y-2">
@@ -948,7 +955,7 @@ export default function JobDetailPage() {
                                                                 )}
                                                             </div>
                                                             <div className="text-xs text-muted-foreground">
-                                                                {item.quantity} × R{Number(item.unitPrice).toFixed(2)} · {item.type.toLowerCase()}
+                                                                {item.quantity} × {formatZAR(item.unitPrice)} · {item.type.toLowerCase()}
                                                             </div>
                                                         </div>
                                                     </div>
@@ -985,7 +992,7 @@ export default function JobDetailPage() {
                                                             </form>
                                                         )}
                                                         <div className="font-medium text-sm">
-                                                            R{Number(item.total).toFixed(2)}
+                                                            {formatZAR(item.total)}
                                                         </div>
                                                         <button
                                                             onClick={() => removeLineItem(item.id)}
@@ -999,7 +1006,7 @@ export default function JobDetailPage() {
                                             <div className="flex justify-between p-3 pt-4 border-t border-border/60 mt-2">
                                                 <span className="font-semibold text-sm">Subtotal</span>
                                                 <span className="font-semibold">
-                                                    R{job.lineItems.reduce((sum, i) => sum + Number(i.total), 0).toFixed(2)}
+                                                    {formatZAR(job.lineItems.reduce((sum, i) => sum + Number(i.total), 0))}
                                                 </span>
                                             </div>
                                         </div>
@@ -1009,43 +1016,7 @@ export default function JobDetailPage() {
                         </TabsContent>
 
                         <TabsContent value="checklist" className="mt-4">
-                            <div className="surface-card p-6">
-                                <h3 className="font-semibold mb-4">Tasks</h3>
-                                {job.checklist.length === 0 ? (
-                                    <p className="text-sm text-muted-foreground">No tasks added.</p>
-                                ) : (
-                                    <div className="space-y-1">
-                                        {job.checklist.map((item) => (
-                                            <button
-                                                key={item.id}
-                                                onClick={() => toggleChecklist(item.id, item.isCompleted)}
-                                                className={cn(
-                                                    "w-full flex items-center gap-3 p-3 rounded-lg text-left transition",
-                                                    item.isCompleted
-                                                        ? "bg-emerald-50/50 hover:bg-emerald-50"
-                                                        : "hover:bg-slate-50"
-                                                )}
-                                            >
-                                                {item.isCompleted ? (
-                                                    <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />
-                                                ) : (
-                                                    <Circle className="h-5 w-5 text-slate-300 shrink-0" />
-                                                )}
-                                                <span
-                                                    className={cn(
-                                                        "text-sm",
-                                                        item.isCompleted
-                                                            ? "line-through text-muted-foreground"
-                                                            : ""
-                                                    )}
-                                                >
-                                                    {item.label}
-                                                </span>
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
+                            <JobChecklistCard jobId={job.id} items={job.checklist} canManage={canManageChecklist} onChanged={fetchJob} />
                         </TabsContent>
 
                         <TabsContent value="finance" className="mt-4">
@@ -1056,11 +1027,11 @@ export default function JobDetailPage() {
                                             <div>
                                                 <p className="text-sm text-slate-300">Invoice total</p>
                                                 <p className="text-3xl font-semibold mt-1">
-                                                    R{Number(job.invoice.total).toFixed(2)}
+                                                    {formatZAR(job.invoice.total)}
                                                 </p>
                                                 {job.invoice.balance !== undefined && (
                                                     <p className="text-xs text-slate-300 mt-1">
-                                                        Balance: R{Number(job.invoice.balance).toFixed(2)}
+                                                        Balance: {formatZAR(job.invoice.balance)}
                                                     </p>
                                                 )}
                                             </div>
@@ -1229,12 +1200,12 @@ export default function JobDetailPage() {
                                                                 {exp.description}
                                                             </div>
                                                             <div className="text-xs text-muted-foreground">
-                                                                {format(new Date(exp.date), "MMM d, yyyy")}
+                                                                {format(new Date(exp.date), "d MMM yyyy")}
                                                             </div>
                                                         </div>
                                                     </div>
                                                     <div className="font-medium text-rose-600">
-                                                        -R{Number(exp.amount).toFixed(2)}
+                                                        -{formatZAR(exp.amount)}
                                                     </div>
                                                 </div>
                                             ))}
@@ -1349,7 +1320,7 @@ export default function JobDetailPage() {
                                                 </p>
                                                 <div className="flex items-center justify-between mt-1">
                                                     <p className="text-xs text-muted-foreground">
-                                                        {format(new Date(photo.createdAt), "MMM d, h:mm a")}
+                                                        {format(new Date(photo.createdAt), "d MMM yyyy, HH:mm")}
                                                     </p>
                                                     <a
                                                         href={photo.url}
@@ -1381,11 +1352,11 @@ export default function JobDetailPage() {
                             Schedule
                         </h3>
                         <p className="mt-2 text-2xl font-semibold tracking-tight">
-                            {job.scheduledStart ? format(new Date(job.scheduledStart), "h:mm a") : "TBD"}
+                            {job.scheduledStart ? format(new Date(job.scheduledStart), "HH:mm") : "TBD"}
                         </p>
                         <p className="text-sm text-muted-foreground">
                             {job.scheduledStart
-                                ? format(new Date(job.scheduledStart), "EEEE, MMMM d")
+                                ? format(new Date(job.scheduledStart), "EEEE d MMMM")
                                 : "Unscheduled"}
                         </p>
                     </div>
@@ -1475,7 +1446,7 @@ export default function JobDetailPage() {
 }
 
 
-const zar = (v: number) => `R${v.toLocaleString("en-ZA", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const zar = (v: number) => formatZAR(v);
 
 /** Office job costing: billed vs what the job cost (materials at cost, clocked
  *  labour at each person's hourly cost, receipts). Unknown costs are called out

@@ -254,7 +254,7 @@ export default function BookingsPage() {
                                             {b.preferredDate && (
                                                 <span className="text-[11px] text-muted-foreground inline-flex items-center gap-1">
                                                     <Calendar className="h-3 w-3" />
-                                                    {format(new Date(b.preferredDate), "MMM d")}
+                                                    {format(new Date(b.preferredDate), "d MMM")}
                                                 </span>
                                             )}
                                         </div>
@@ -290,7 +290,7 @@ export default function BookingsPage() {
                                 </span>
                                 <h3 className="mt-3 text-lg font-semibold">{selected.name}</h3>
                                 <p className="text-xs text-muted-foreground">
-                                    Submitted {format(new Date(selected.createdAt), "MMM d, h:mm a")}
+                                    Submitted {format(new Date(selected.createdAt), "d MMM yyyy, HH:mm")}
                                 </p>
                             </div>
 
@@ -314,7 +314,7 @@ export default function BookingsPage() {
                                         icon={Calendar}
                                         text={`Preferred: ${format(
                                             new Date(selected.preferredDate),
-                                            "EEE MMM d, h:mm a"
+                                            "EEE d MMM, HH:mm"
                                         )}`}
                                     />
                                 )}

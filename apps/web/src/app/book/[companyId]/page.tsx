@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { TurnstileWidget } from '@/components/public/turnstile-widget';
 import { LegalLinks } from '@/components/public/legal-links';
@@ -20,6 +21,21 @@ const PROVINCES = [
     'Western Cape',
 ];
 
+const PHONE_HINT = 'Enter a valid phone number, for example 082 123 4567';
+
+/** SA numbers in any common format, or an international number with a leading +. Mirrors the API check. */
+function isPlausiblePhone(value: string) {
+    if (!/^[+\d\s()\-.]+$/.test(value)) return false;
+    const digits = value.replace(/\D/g, '');
+    const sa =
+        (digits.startsWith('0027') && digits.length === 13) ||
+        (digits.startsWith('27') && digits.length === 11) ||
+        (digits.startsWith('0') && digits.length === 10);
+    return sa || /^\+\d{8,15}$/.test(value.replace(/[^\d+]/g, ''));
+}
+
+const DESCRIPTION_MAX = 2000;
+
 interface Window {
     start: string;
     end: string;
@@ -37,6 +53,8 @@ export default function BookPage() {
     const [submitting, setSubmitting] = useState(false);
     const [done, setDone] = useState<{ when: string | null } | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+    const [descriptionLength, setDescriptionLength] = useState(0);
     const [info, setInfo] = useState<WindowsResponse | null>(null);
     const [loadFailed, setLoadFailed] = useState(false);
     const [day, setDay] = useState<string | null>(null);
@@ -97,11 +115,25 @@ export default function BookPage() {
 
     const chosen = info?.windows.find((w) => w.start === slot) ?? null;
 
+    const clearFieldError = (name: string) =>
+        setFieldErrors((prev) => {
+            if (!prev[name]) return prev;
+            const { [name]: _removed, ...rest } = prev;
+            return rest;
+        });
+
     const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
-        setSubmitting(true);
         setError(null);
         const fd = new FormData(e.currentTarget);
+        const phone = String(fd.get('phone') ?? '').trim();
+        if (phone && !isPlausiblePhone(phone)) {
+            setFieldErrors({ phone: PHONE_HINT });
+            document.getElementById('phone')?.focus();
+            return;
+        }
+        setFieldErrors({});
+        setSubmitting(true);
         const body: Record<string, unknown> = {};
         for (const [k, v] of fd.entries()) {
             const s = String(v).trim();
@@ -124,6 +156,16 @@ export default function BookPage() {
                 body: JSON.stringify(body),
             });
             const data = await res.json();
+            if (res.status === 400 && Array.isArray(data.errors) && data.errors.length) {
+                const byField: Record<string, string> = {};
+                for (const err of data.errors as Array<{ field?: string; message?: string }>) {
+                    if (err.field && err.message && !byField[err.field]) byField[err.field] = err.message;
+                }
+                if (Object.keys(byField).length) {
+                    setFieldErrors(byField);
+                    throw new Error('Please check the highlighted fields and try again.');
+                }
+            }
             if (res.status === 409) {
                 setSlot(null);
                 void loadWindows();
@@ -246,14 +288,14 @@ export default function BookPage() {
 
                     {/* Who and where */}
                     <section className="grid min-w-0 gap-4">
-                        <Field label="Your name" name="name" required autoComplete="name" />
+                        <Field label="Your name" name="name" required autoComplete="name" maxLength={80} errors={fieldErrors} onEdit={clearFieldError} />
                         <div className="grid gap-4 sm:grid-cols-2">
-                            <Field label="Mobile number" name="phone" type="tel" required autoComplete="tel" />
-                            <Field label="Email (optional)" name="email" type="email" autoComplete="email" />
+                            <Field label="Mobile number" name="phone" type="tel" required autoComplete="tel" maxLength={30} placeholder="082 123 4567" errors={fieldErrors} onEdit={clearFieldError} />
+                            <Field label="Email (optional)" name="email" type="email" autoComplete="email" maxLength={200} errors={fieldErrors} onEdit={clearFieldError} />
                         </div>
-                        <Field label="Street address" name="addressLine1" required autoComplete="street-address" />
+                        <Field label="Street address" name="addressLine1" required autoComplete="street-address" maxLength={200} errors={fieldErrors} onEdit={clearFieldError} />
                         <div className="grid gap-4 sm:grid-cols-3">
-                            <Field label="Suburb / town" name="city" required autoComplete="address-level2" />
+                            <Field label="Suburb / town" name="city" required autoComplete="address-level2" maxLength={80} errors={fieldErrors} onEdit={clearFieldError} />
                             <div>
                                 <label htmlFor="state" className="mb-1 block text-sm font-medium text-slate-700">
                                     Province
@@ -270,7 +312,7 @@ export default function BookPage() {
                                     ))}
                                 </select>
                             </div>
-                            <Field label="Postal code" name="zip" inputMode="numeric" autoComplete="postal-code" />
+                            <Field label="Postal code" name="zip" inputMode="numeric" autoComplete="postal-code" maxLength={20} errors={fieldErrors} onEdit={clearFieldError} />
                         </div>
                     </section>
 
@@ -284,7 +326,7 @@ export default function BookPage() {
                                 </span>
                             </span>
                         </label>
-                        <Field label="Type of work" name="serviceType" placeholder="e.g. burst geyser, DB board, leak" />
+                        <Field label="Type of work" name="serviceType" placeholder="e.g. burst geyser, DB board, leak" maxLength={120} errors={fieldErrors} onEdit={clearFieldError} />
                         <div>
                             <label htmlFor="description" className="mb-1 block text-sm font-medium text-slate-700">
                                 What&apos;s going on?
@@ -294,9 +336,24 @@ export default function BookPage() {
                                 name="description"
                                 required
                                 minLength={5}
+                                maxLength={DESCRIPTION_MAX}
                                 rows={4}
-                                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                                aria-invalid={!!fieldErrors.description}
+                                aria-describedby="description-help"
+                                onChange={(e) => {
+                                    setDescriptionLength(e.target.value.length);
+                                    clearFieldError('description');
+                                }}
+                                className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900 ${
+                                    fieldErrors.description ? 'border-rose-400' : 'border-slate-300'
+                                }`}
                             />
+                            <div id="description-help" className="mt-1 flex justify-between gap-3 text-xs">
+                                <span className="text-rose-700">{fieldErrors.description}</span>
+                                <span className="shrink-0 tabular-nums text-slate-500">
+                                    {descriptionLength}/{DESCRIPTION_MAX}
+                                </span>
+                            </div>
                         </div>
                     </section>
 
@@ -317,6 +374,16 @@ export default function BookPage() {
                     )}
 
                     {error && <div className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{error}</div>}
+
+                    <p className="text-xs text-slate-500">
+                        We use your details only to contact you about this request and to book and carry out the work.
+                        {info?.companyName ? ` ${info.companyName} is responsible for your information.` : ''} We may message you by SMS, WhatsApp or email
+                        about this visit; reply STOP to any message to opt out. See our{' '}
+                        <Link href="/privacy" className="underline underline-offset-2">
+                            privacy notice
+                        </Link>
+                        .
+                    </p>
 
                     <button
                         type="submit"
@@ -340,6 +407,9 @@ function Field({
     placeholder,
     autoComplete,
     inputMode,
+    maxLength,
+    errors,
+    onEdit,
 }: {
     label: string;
     name: string;
@@ -348,7 +418,11 @@ function Field({
     placeholder?: string;
     autoComplete?: string;
     inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode'];
+    maxLength?: number;
+    errors: Record<string, string>;
+    onEdit: (name: string) => void;
 }) {
+    const error = errors[name];
     return (
         <div>
             <label htmlFor={name} className="mb-1 block text-sm font-medium text-slate-700">
@@ -362,8 +436,19 @@ function Field({
                 placeholder={placeholder}
                 autoComplete={autoComplete}
                 inputMode={inputMode}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900"
+                maxLength={maxLength}
+                aria-invalid={!!error}
+                aria-describedby={error ? `${name}-error` : undefined}
+                onChange={() => onEdit(name)}
+                className={`w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900 ${
+                    error ? 'border-rose-400' : 'border-slate-300'
+                }`}
             />
+            {error && (
+                <p id={`${name}-error`} className="mt-1 text-xs text-rose-700">
+                    {error}
+                </p>
+            )}
         </div>
     );
 }

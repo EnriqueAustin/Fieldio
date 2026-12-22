@@ -51,6 +51,7 @@ export const searchService = {
                 where: {
                     companyId,
                     deletedAt: null,
+                    status: { not: 'ARCHIVED' },
                     OR: [
                         { name: insensitive },
                         { email: insensitive },

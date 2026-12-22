@@ -53,6 +53,28 @@ const PRICE_KEYS = new Set([
     'expenses', 'payments', 'purchaseOrders',
 ]);
 
+// Cost and margin keys: dispatchers see sell prices but never what the company pays.
+const COST_KEYS = new Set([
+    'unitCost', 'cost', 'costPrice', 'buyPrice', 'margin', 'markup', 'hourlyCost', 'costSummary',
+    'materialsCost', 'totalExpenses', 'expenses', 'purchaseOrders',
+]);
+
+const stripKeys = (keys: Set<string>, data: unknown, depth = 0): unknown => {
+    if (data === null || data === undefined || depth > 8) return data;
+    if (Array.isArray(data)) return data.map((d) => stripKeys(keys, d, depth + 1));
+    if (data instanceof Date || typeof data !== 'object') return data;
+    const proto = Object.getPrototypeOf(data);
+    if (proto !== Object.prototype && proto !== null) return data;
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+        if (keys.has(key)) continue;
+        out[key] = stripKeys(keys, value, depth + 1);
+    }
+    return out;
+};
+
+export const stripCostFields = (data: unknown): unknown => stripKeys(COST_KEYS, data);
+
 /** Deep copy of `data` with every price-bearing key removed. */
 export const stripPriceFields = (data: unknown, depth = 0): unknown => {
     if (data === null || data === undefined || depth > 8) return data;
@@ -135,9 +157,10 @@ class SocketService {
         logger.info('Socket.io initialized');
     }
 
-    /** Full payload to the money-cleared office roles only. */
+    /** Money-cleared office roles: ADMIN and OFFICE get it all, DISPATCHER without costs or margins. */
     public emitToOffice(companyId: string, event: string, data: unknown) {
-        this.emitToRoles(companyId, OFFICE_ROLES, event, data);
+        this.emitToRoles(companyId, ['ADMIN', 'OFFICE'], event, data);
+        this.emitToRoles(companyId, ['DISPATCHER'], event, stripCostFields(data));
     }
 
     public emitToRoles(companyId: string, roles: readonly string[], event: string, data: unknown) {

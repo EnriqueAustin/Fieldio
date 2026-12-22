@@ -9,6 +9,7 @@ import { DateRangePicker, rangeToQuery, type RangeValue } from "../../../compone
 import { LineAreaChart, type LineAreaPoint } from "../../../components/dashboard/charts/line-area-chart";
 import { StackedBarChart } from "../../../components/dashboard/charts/stacked-bar-chart";
 import { FunnelChart } from "../../../components/dashboard/charts/funnel-chart";
+import { formatZAR, formatDayMonth } from "../../../lib/utils";
 
 const JOB_STATUS_SERIES = [
     { key: "COMPLETED", label: "Completed", color: "#059669" },
@@ -23,7 +24,7 @@ export default function KpiPage() {
     const [range, setRange] = useState<RangeValue>({ days: 30 });
     const query = rangeToQuery(range);
 
-    const { data, isLoading } = useQuery({
+    const { data, isLoading, isError } = useQuery({
         queryKey: ["kpi-snapshot", query],
         queryFn: () => api.get(`/analytics/kpi?${query}`).then((r) => r.data.data.snapshot),
         refetchInterval: 60_000,
@@ -34,7 +35,7 @@ export default function KpiPage() {
         queryFn: () => api.get(`/analytics/timeseries?${query}`).then((r) => r.data.data.report),
     });
 
-    const fmtMoney = (n: number) => `R ${Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+    const fmtMoney = (n: number) => formatZAR(n, { decimals: 0 });
     const fmtPct = (n: number) => `${(n * 100).toFixed(0)}%`;
 
     const revenuePoints: LineAreaPoint[] = useMemo(
@@ -57,6 +58,11 @@ export default function KpiPage() {
                 <DateRangePicker value={range} onChange={setRange} />
             </div>
             {isLoading && <div className="text-sm text-slate-500">Loading…</div>}
+            {isError && (
+                <div role="alert" className="surface-card p-6 text-sm text-slate-600">
+                    The KPI dashboard couldn&apos;t load. It is only available to the owner, office and accountant roles; if that is you, refresh to try again.
+                </div>
+            )}
             {data && (
                 <>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -149,8 +155,7 @@ export default function KpiPage() {
 }
 
 function weekLabel(iso: string) {
-    const d = new Date(iso);
-    return d.toLocaleDateString("en-ZA", { day: "2-digit", month: "short" });
+    return formatDayMonth(iso);
 }
 
 function Card({ icon, label, value, delta, href }: { icon: any; label: string; value: string; delta?: number; href?: string }) {

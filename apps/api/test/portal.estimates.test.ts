@@ -92,6 +92,31 @@ describe('POST /public/portal/:token/estimates/:id/approve', () => {
     });
 });
 
+describe('quote signatures', () => {
+    const approve = (signatureUrl: string) =>
+        request(app)
+            .post('/public/portal/valid-token-A/estimates/estA_sent/approve')
+            .send({ signerName: 'Alice', signatureUrl });
+
+    it('accepts a real phone-sized PNG signature (far above the old 5000-char cap)', async () => {
+        const png = `data:image/png;base64,${'A'.repeat(60_000)}`;
+        const res = await approve(png);
+        expect(res.status).toBe(200);
+        expect(fakePrisma.estimate.rows.find((e: any) => e.id === 'estA_sent').signatureUrl).toBe(png);
+    });
+
+    it('accepts a JPEG signature', async () => {
+        expect((await approve('data:image/jpeg;base64,/9j/4AAQSkZJRg==')).status).toBe(200);
+    });
+
+    it('rejects non-image and malformed signatures', async () => {
+        expect((await approve('data:text/html;base64,PHNjcmlwdD4=')).status).toBe(400);
+        expect((await approve('data:image/svg+xml;base64,PHN2Zz4=')).status).toBe(400);
+        expect((await approve('data:image/png;base64,not base64!')).status).toBe(400);
+        expect(fakePrisma.estimate.rows.find((e: any) => e.id === 'estA_sent').status).toBe('SENT');
+    });
+});
+
 describe('POST /public/portal/:token/estimates/:id/decline', () => {
     it('declines a SENT estimate with a valid token', async () => {
         const res = await request(app)

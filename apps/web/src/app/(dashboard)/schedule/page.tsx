@@ -38,6 +38,9 @@ import { patchJobSchedule, useOverlapConfirm } from "../../../components/schedul
 import { JobQuickView, type QuickViewJob } from "../../../components/schedule/job-quick-view";
 import { TechRoutePanel } from "../../../components/schedule/tech-route-panel";
 import { WeekBoard, type LeaveBlock } from "../../../components/schedule/week-board";
+import { BoardLegend } from "../../../components/schedule/board-legend";
+import { NOTIFY_CUSTOMER_LABEL, useNotifyCustomerPreference } from "../../../components/schedule/notify-preference";
+import { centreForAddress } from "../../../lib/sa-cities";
 import { useCompanySettings } from "../../../components/dashboard/technician/use-company-settings";
 import { toast } from "../../../components/ui/use-toast";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -190,6 +193,7 @@ const toBoardEvent = (event: ScheduleEvent): BoardEvent => ({
         address: event.extendedProps.address,
         techName: event.extendedProps.techName ?? undefined,
         vanName: event.extendedProps.vanName ?? undefined,
+        priority: event.extendedProps.priority ?? undefined,
     },
 });
 
@@ -234,7 +238,8 @@ export default function SchedulePage() {
     const [suggestJobId, setSuggestJobId] = useState<string | null>(null);
     const [reassignJob, setReassignJob] = useState<ScheduleEvent | null>(null);
     const { confirmOverlap, overlapDialog } = useOverlapConfirm();
-    const [notifyOnMove, setNotifyOnMove] = useState(false);
+    const [notifyOnMove, setNotifyOnMove] = useNotifyCustomerPreference();
+    const mapView = useMemo(() => centreForAddress(settings?.contact?.address), [settings?.contact?.address]);
     const [quickJob, setQuickJob] = useState<ScheduleEvent | null>(null);
     const [events, setEvents] = useState<ScheduleEvent[]>([]);
     const [todayEvents, setTodayEvents] = useState<ScheduleEvent[]>([]);
@@ -444,12 +449,14 @@ export default function SchedulePage() {
         };
 
         socket.on("job:created", onScheduleChange);
+        socket.on("job:updated", onScheduleChange);
         socket.on("schedule:updated", onScheduleChange);
         socket.on("tech:location", onTechLocation);
 
         return () => {
             // Only remove our own listeners; the socket is shared, so don't disconnect it.
             socket.off("job:created", onScheduleChange);
+            socket.off("job:updated", onScheduleChange);
             socket.off("schedule:updated", onScheduleChange);
             socket.off("tech:location", onTechLocation);
         };
@@ -843,7 +850,7 @@ export default function SchedulePage() {
                             onChange={(e) => setNotifyOnMove(e.target.checked)}
                             className="h-4 w-4 rounded border-border"
                         />
-                        Tell customers when I move a job
+                        {NOTIFY_CUSTOMER_LABEL}
                     </label>
                     <Button
                         variant={showUnscheduled ? "secondary" : "outline"}
@@ -1135,6 +1142,7 @@ export default function SchedulePage() {
                                 />
                             )}
                         </div>
+                        {view !== "calendar" && <BoardLegend className="mt-2 px-1" />}
                     </CardContent>
                 </Card>
 
@@ -1148,7 +1156,13 @@ export default function SchedulePage() {
                             </CardTitle>
                         </CardHeader>
                         <CardContent className="space-y-4 p-4">
-                            <DispatchMap techPoints={techPoints} jobPoints={jobPoints} />
+                            <DispatchMap
+                                key={mapView.centre.join(",")}
+                                techPoints={techPoints}
+                                jobPoints={jobPoints}
+                                centre={mapView.centre}
+                                zoom={mapView.zoom}
+                            />
                         </CardContent>
                     </Card>
 

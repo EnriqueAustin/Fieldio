@@ -1,14 +1,86 @@
 import { prisma } from '@fieldio/database';
-import { getCompanyTimezone, zonedParts, zonedTimeToUtc } from '../../utils/timezone';
+import { getCompanyTimezone, startOfWeekInTimeZone, zonedParts, zonedTimeToUtc } from '../../utils/timezone';
+import { loadJobCostings, timeEntrySeconds } from './job-costing';
 
 // Invoice statuses that represent real, issued revenue — DRAFT (not issued) and
-// VOID (cancelled) are always excluded from revenue and margin.
+// VOID (cancelled) are excluded from invoice-based revenue. Job margins bill from
+// the job's line items, so a completed job with no invoice or a DRAFT counts as
+// work done, while a VOID invoice takes the job out of revenue and margin.
 const REVENUE_STATUSES = ['SENT', 'PAID', 'PARTIAL', 'OVERDUE'] as const;
+
+const countsTowardMargin = (job: { invoice: { status: string } | null }) => job.invoice?.status !== 'VOID';
 
 // Start of the current month in the company's timezone (not the server's UTC).
 const monthStartInTz = (tz: string): Date => {
     const p = zonedParts(new Date(), tz);
     return zonedTimeToUtc(p.year, p.month, 1, 0, 0, tz);
+};
+
+// Completed jobs in the period with the shared per-job costing. Everything that
+// shows a job margin goes through here so the figures can never disagree.
+const costCompletedJobs = async (companyId: string, from: Date, to: Date) => {
+    const jobs = await prisma.job.findMany({
+        where: { companyId, deletedAt: null, status: 'COMPLETED', actualEnd: { gte: from, lte: to } },
+        include: {
+            lineItems: true,
+            expenses: true,
+            invoice: { select: { status: true } },
+            customer: { select: { name: true } },
+            tech: { select: { id: true, email: true, firstName: true, lastName: true } },
+            van: { select: { name: true } },
+        },
+    });
+    const costings = await loadJobCostings(companyId, jobs);
+    return jobs.map((job) => ({ job, costing: costings.get(job.id)! }));
+};
+
+type CrewPerson = { id: string; email: string; firstName: string | null; lastName: string | null };
+
+/** One person's clocked time on a job; `seconds` is null when the job has no time entries. */
+type CrewShare = { person: CrewPerson; seconds: number | null; start: Date | null; end: Date | null };
+
+/**
+ * The people who worked each job, from their own time entries (crew clocking
+ * writes one per person), so a later van reshuffle never rewrites history. A job
+ * with no entries falls back to its assigned tech.
+ */
+const crewForJobs = async (
+    companyId: string,
+    jobs: Array<{ id: string; tech: CrewPerson | null }>,
+): Promise<Map<string, CrewShare[]>> => {
+    const entries = jobs.length
+        ? await prisma.timeEntry.findMany({
+              where: { companyId, jobId: { in: jobs.map((j) => j.id) } },
+              select: {
+                  jobId: true,
+                  startTime: true,
+                  endTime: true,
+                  duration: true,
+                  user: { select: { id: true, email: true, firstName: true, lastName: true } },
+              },
+          })
+        : [];
+    const now = Date.now();
+    const byJob = new Map<string, Map<string, CrewShare>>();
+    for (const t of entries) {
+        if (!t.jobId || !t.user) continue;
+        const people = byJob.get(t.jobId) ?? new Map<string, CrewShare>();
+        const share = people.get(t.user.id) ?? { person: t.user, seconds: 0, start: null, end: null };
+        const end = t.endTime ?? new Date(now);
+        share.seconds = (share.seconds ?? 0) + Math.max(0, timeEntrySeconds(t, now));
+        if (!share.start || t.startTime < share.start) share.start = t.startTime;
+        if (!share.end || end > share.end) share.end = end;
+        people.set(t.user.id, share);
+        byJob.set(t.jobId, people);
+    }
+
+    const crew = new Map<string, CrewShare[]>();
+    for (const job of jobs) {
+        const clocked = byJob.get(job.id);
+        if (clocked?.size) crew.set(job.id, [...clocked.values()]);
+        else crew.set(job.id, job.tech ? [{ person: job.tech, seconds: null, start: null, end: null }] : []);
+    }
+    return crew;
 };
 
 export const analyticsService = {
@@ -155,99 +227,133 @@ export const analyticsService = {
         const from = range?.from ?? monthStartInTz(tz);
         const to = range?.to ?? now;
 
-        const jobs = await prisma.job.findMany({
-            where: {
-                companyId,
-                deletedAt: null,
-                status: 'COMPLETED',
-                actualEnd: { gte: from, lte: to },
-            },
-            include: {
-                expenses: true,
-                invoice: { select: { subtotal: true, total: true, balance: true, status: true } },
-                customer: { select: { name: true } },
-                tech: { select: { id: true, email: true, firstName: true, lastName: true, hourlyCost: true } },
-                purchaseOrders: { select: { total: true, status: true } },
-            },
-        });
+        const rows = (await costCompletedJobs(companyId, from, to)).filter(({ job }) => countsTowardMargin(job));
 
-        // Whether any tech on these jobs has a cost rate — drives the UI label and
-        // whether labour is included in cost at all.
-        let anyLabourCosted = false;
-
-        const report = jobs.map((job) => {
-            // Real out-of-pocket cost only. JobLineItem carries the SELLING price,
-            // not a cost, so line items are NOT cost — material cost comes from
-            // purchase orders and expenses. Labour cost is added only when the
-            // assigned tech has an hourlyCost rate; otherwise it is left out.
-            const expenseTotal = job.expenses.reduce((sum, e) => sum + Number(e.amount), 0);
-            const poTotal = job.purchaseOrders
-                .filter((po) => po.status !== 'CANCELED')
-                .reduce((sum, po) => sum + Number(po.total), 0);
-            const materialCost = expenseTotal + poTotal;
-
-            const durationHours = job.actualStart && job.actualEnd
-                ? (job.actualEnd.getTime() - job.actualStart.getTime()) / (1000 * 60 * 60)
-                : 0;
-
-            const hourlyCost = job.tech?.hourlyCost != null ? Number(job.tech.hourlyCost) : null;
-            const labourCosted = hourlyCost != null && hourlyCost > 0 && durationHours > 0;
-            const labourCost = labourCosted ? hourlyCost! * durationHours : 0;
-            if (labourCosted) anyLabourCosted = true;
-
-            const totalCost = materialCost + labourCost;
-
-            // Revenue EX-VAT from the invoice subtotal; VOID/DRAFT invoices earn nothing.
-            const invoiceCounts =
-                job.invoice && REVENUE_STATUSES.includes(job.invoice.status as any);
-            const revenue = invoiceCounts ? Number(job.invoice!.subtotal) : 0;
-            const profit = revenue - totalCost;
-            const margin = revenue > 0 ? Math.round((profit / revenue) * 100) : 0;
-
+        const report = rows.map(({ job, costing }) => {
+            const hasLabour = costing.labourCost > 0;
             return {
                 jobId: job.id,
                 title: job.title,
                 customer: job.customer.name,
                 tech: job.tech
                     ? [job.tech.firstName, job.tech.lastName].filter(Boolean).join(' ') || job.tech.email
-                    : null,
+                    : (job.van?.name ?? null),
                 completedAt: job.actualEnd,
-                durationHours: Math.round(durationHours * 100) / 100,
+                durationHours: costing.labourHours,
                 costs: {
-                    material: Math.round(materialCost * 100) / 100,
-                    expenses: Math.round(expenseTotal * 100) / 100,
-                    purchaseOrders: Math.round(poTotal * 100) / 100,
-                    labour: Math.round(labourCost * 100) / 100,
-                    labourCosted,
-                    total: Math.round(totalCost * 100) / 100,
+                    material: costing.materialsCost,
+                    expenses: costing.totalExpenses,
+                    labour: costing.labourCost,
+                    labourCosted: hasLabour,
+                    total: costing.totalCost,
                 },
-                // Revenue EX-VAT (invoice subtotal). `invoiceTotal` kept for the
-                // existing UI column; it is the ex-VAT revenue, not the gross total.
-                invoiceTotal: Math.round(revenue * 100) / 100,
-                profit: Math.round(profit * 100) / 100,
-                margin,
+                // Billed value ex VAT, the same revenue the job page uses.
+                invoiceTotal: costing.totalRevenue,
+                invoiceStatus: job.invoice?.status ?? null,
+                profit: costing.margin,
+                margin: costing.marginPct ?? 0,
+                complete: costing.complete,
             };
         });
 
+        const round2 = (v: number) => Math.round(v * 100) / 100;
+        const totalRevenue = round2(report.reduce((s, r) => s + r.invoiceTotal, 0));
+        const totalCosts = round2(report.reduce((s, r) => s + r.costs.total, 0));
+        const totalProfit = round2(totalRevenue - totalCosts);
         const summary = {
             totalJobs: report.length,
-            totalRevenue: Math.round(report.reduce((s, r) => s + r.invoiceTotal, 0) * 100) / 100,
-            totalCosts: Math.round(report.reduce((s, r) => s + r.costs.total, 0) * 100) / 100,
-            totalProfit: Math.round(report.reduce((s, r) => s + r.profit, 0) * 100) / 100,
-            avgMargin: report.length
-                ? Math.round(report.reduce((s, r) => s + r.margin, 0) / report.length)
-                : 0,
+            totalRevenue,
+            totalCosts,
+            totalProfit,
+            // Weighted across the period, so it matches the per-job margin definition.
+            avgMargin: totalRevenue > 0 ? Math.round((totalProfit / totalRevenue) * 1000) / 10 : 0,
             avgDurationHours: report.length
-                ? Math.round((report.reduce((s, r) => s + r.durationHours, 0) / report.length) * 100) / 100
+                ? round2(report.reduce((s, r) => s + r.durationHours, 0) / report.length)
                 : 0,
-            // Flags for the UI: revenue is ex-VAT, material cost is PO+expenses,
-            // and labour is only included for techs with a cost rate.
-            revenueBasis: 'ex_vat_subtotal',
-            materialCostBasis: 'purchase_orders_and_expenses',
-            labourIncluded: anyLabourCosted,
+            incompleteJobs: report.filter((r) => !r.complete).length,
+            revenueBasis: 'job_line_items_ex_vat',
+            materialCostBasis: 'line_item_cost_prices_and_expenses',
+            labourIncluded: report.some((r) => r.costs.labourCosted),
         };
 
         return { range: { from, to }, summary, jobs: report };
+    },
+
+    /**
+     * "How did we do?" for a period: cash in, billed, still owed, jobs done and
+     * margin. Margin uses the same per-job costing as the job page and the job
+     * costing report, and is only returned when `includeMargin` is set.
+     */
+    getPeriodSummary: async (
+        companyId: string,
+        range?: { from?: Date; to?: Date },
+        options: { includeMargin: boolean } = { includeMargin: false },
+    ) => {
+        const tz = await getCompanyTimezone(companyId);
+        const now = new Date();
+        const from = range?.from ?? startOfWeekInTimeZone(now, tz);
+        const to = range?.to ?? now;
+
+        const [payments, invoiced, openInvoices, costed] = await Promise.all([
+            prisma.payment.findMany({
+                where: { companyId, status: 'SUCCEEDED', createdAt: { gte: from, lte: to } },
+                select: { amount: true },
+            }),
+            prisma.invoice.findMany({
+                where: {
+                    companyId,
+                    deletedAt: null,
+                    createdAt: { gte: from, lte: to },
+                    status: { in: [...REVENUE_STATUSES] },
+                },
+                select: { subtotal: true, tax: true, total: true },
+            }),
+            prisma.invoice.findMany({
+                where: { companyId, deletedAt: null, status: { in: ['SENT', 'PARTIAL', 'OVERDUE'] } },
+                select: { balance: true, dueDate: true },
+            }),
+            costCompletedJobs(companyId, from, to),
+        ]);
+
+        const sum = (values: unknown[]) => values.reduce<number>((s, v) => s + Number(v ?? 0), 0);
+        const round2 = (v: number) => Math.round(v * 100) / 100;
+
+        const overdueInvoices = openInvoices.filter((i) => i.dueDate && i.dueDate < now);
+
+        const margin = options.includeMargin
+            ? (() => {
+                  const billable = costed.filter(({ job }) => countsTowardMargin(job));
+                  const revenue = round2(sum(billable.map((c) => c.costing.totalRevenue)));
+                  const cost = round2(sum(billable.map((c) => c.costing.totalCost)));
+                  const profit = round2(revenue - cost);
+                  return {
+                      revenue,
+                      cost,
+                      profit,
+                      marginPct: revenue > 0 ? Math.round((profit / revenue) * 1000) / 10 : null,
+                      incompleteJobs: billable.filter((c) => !c.costing.complete).length,
+                  };
+              })()
+            : null;
+
+        return {
+            range: { from, to },
+            cashCollected: round2(sum(payments.map((p) => p.amount))),
+            invoiced: {
+                count: invoiced.length,
+                exVat: round2(sum(invoiced.map((i) => i.subtotal))),
+                vat: round2(sum(invoiced.map((i) => i.tax))),
+                total: round2(sum(invoiced.map((i) => i.total))),
+            },
+            outstanding: {
+                count: openInvoices.length,
+                amount: round2(sum(openInvoices.map((i) => i.balance))),
+                overdueCount: overdueInvoices.length,
+                overdueAmount: round2(sum(overdueInvoices.map((i) => i.balance))),
+            },
+            jobsCompleted: costed.length,
+            margin,
+        };
     },
 
     getTimesheetReport: async (companyId: string, range?: { from?: Date; to?: Date }) => {
@@ -260,12 +366,13 @@ export const analyticsService = {
             where: {
                 companyId,
                 deletedAt: null,
-                techId: { not: null },
+                OR: [{ techId: { not: null } }, { vanId: { not: null } }],
                 actualStart: { not: null },
                 actualEnd: { not: null, gte: from, lte: to },
             },
             select: {
                 id: true,
+                vanId: true,
                 title: true,
                 actualStart: true,
                 actualEnd: true,
@@ -291,20 +398,29 @@ export const analyticsService = {
             totalHours: number;
         }>();
 
-        for (const job of jobs) {
-            if (!job.tech || !job.actualStart || !job.actualEnd) continue;
-            const techId = job.tech.id;
-            const techName = [job.tech.firstName, job.tech.lastName].filter(Boolean).join(' ') || job.tech.email;
+        const crewByJob = await crewForJobs(companyId, jobs);
+        const rows = jobs.flatMap((job) => (crewByJob.get(job.id) ?? []).map((share) => ({ job, share })));
+
+        for (const { job, share } of rows) {
+            if (!job.actualStart || !job.actualEnd) continue;
+            const { person } = share;
+            const techId = person.id;
+            const techName = [person.firstName, person.lastName].filter(Boolean).join(' ') || person.email;
 
             if (!techMap.has(techId)) {
                 techMap.set(techId, {
-                    tech: { id: techId, name: techName, email: job.tech.email },
+                    tech: { id: techId, name: techName, email: person.email },
                     entries: [],
                     totalHours: 0,
                 });
             }
 
-            const hours = (job.actualEnd.getTime() - job.actualStart.getTime()) / (1000 * 60 * 60);
+            // Each person's own clocked time; the job's span only when nobody clocked it.
+            const start = share.start ?? job.actualStart;
+            const end = share.end ?? job.actualEnd;
+            const hours = share.seconds !== null
+                ? share.seconds / 3600
+                : (job.actualEnd.getTime() - job.actualStart.getTime()) / (1000 * 60 * 60);
             const rounded = Math.round(hours * 100) / 100;
 
             const record = techMap.get(techId)!;
@@ -312,9 +428,9 @@ export const analyticsService = {
                 jobId: job.id,
                 title: job.title,
                 customer: job.customer.name,
-                date: job.actualStart.toISOString().split('T')[0],
-                startTime: job.actualStart.toISOString(),
-                endTime: job.actualEnd.toISOString(),
+                date: start.toISOString().split('T')[0],
+                startTime: start.toISOString(),
+                endTime: end.toISOString(),
                 hours: rounded,
             });
             record.totalHours += rounded;
@@ -347,7 +463,7 @@ export const analyticsService = {
                 companyId,
                 deletedAt: null,
                 status: 'COMPLETED',
-                techId: { not: null },
+                OR: [{ techId: { not: null } }, { vanId: { not: null } }],
                 actualEnd: { gte: from, lte: to },
             },
             include: {
@@ -365,41 +481,50 @@ export const analyticsService = {
             jobs: Array<{ id: string; title: string; revenue: number; laborValue: number; completedAt: Date | null }>;
         }>();
 
-        for (const job of jobs) {
-            if (!job.tech) continue;
-            const techId = job.tech.id;
-            const techName = [job.tech.firstName, job.tech.lastName].filter(Boolean).join(' ') || job.tech.email;
+        const crewByJob = await crewForJobs(companyId, jobs);
 
-            if (!techMap.has(techId)) {
-                techMap.set(techId, {
-                    tech: { id: techId, name: techName, email: job.tech.email },
-                    jobCount: 0,
-                    totalRevenue: 0,
-                    totalLaborValue: 0,
-                    jobs: [],
+        for (const job of jobs) {
+            const crew = crewByJob.get(job.id) ?? [];
+            // A crew job's revenue is split by each person's clocked time (equally
+            // when there is none), so company totals stay true.
+            const crewSeconds = crew.reduce((s, c) => s + (c.seconds ?? 0), 0);
+            for (const { person, seconds } of crew) {
+                const portion = crewSeconds > 0 ? (seconds ?? 0) / crewSeconds : 1 / crew.length;
+                const techId = person.id;
+                const techName = [person.firstName, person.lastName].filter(Boolean).join(' ') || person.email;
+
+                if (!techMap.has(techId)) {
+                    techMap.set(techId, {
+                        tech: { id: techId, name: techName, email: person.email },
+                        jobCount: 0,
+                        totalRevenue: 0,
+                        totalLaborValue: 0,
+                        jobs: [],
+                    });
+                }
+
+                // Revenue EX-VAT (invoice subtotal); exclude DRAFT / VOID invoices.
+                const revenue =
+                    (job.invoice && REVENUE_STATUSES.includes(job.invoice.status as any)
+                        ? Number(job.invoice.subtotal)
+                        : 0) * portion;
+                const laborValue =
+                    job.lineItems
+                        .filter((li) => li.type === 'LABOR')
+                        .reduce((sum, li) => sum + Number(li.total), 0) * portion;
+
+                const record = techMap.get(techId)!;
+                record.jobCount++;
+                record.totalRevenue += revenue;
+                record.totalLaborValue += laborValue;
+                record.jobs.push({
+                    id: job.id,
+                    title: job.title,
+                    revenue,
+                    laborValue,
+                    completedAt: job.actualEnd,
                 });
             }
-
-            // Revenue EX-VAT (invoice subtotal); exclude DRAFT / VOID invoices.
-            const revenue =
-                job.invoice && REVENUE_STATUSES.includes(job.invoice.status as any)
-                    ? Number(job.invoice.subtotal)
-                    : 0;
-            const laborValue = job.lineItems
-                .filter((li) => li.type === 'LABOR')
-                .reduce((sum, li) => sum + Number(li.total), 0);
-
-            const record = techMap.get(techId)!;
-            record.jobCount++;
-            record.totalRevenue += revenue;
-            record.totalLaborValue += laborValue;
-            record.jobs.push({
-                id: job.id,
-                title: job.title,
-                revenue,
-                laborValue,
-                completedAt: job.actualEnd,
-            });
         }
 
         return {

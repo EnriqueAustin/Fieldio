@@ -23,7 +23,7 @@ import {
     Clock,
     AlertTriangle,
 } from "lucide-react";
-import { cn } from "../../../lib/utils";
+import { cn, formatDate } from "../../../lib/utils";
 import { JobPicker } from "../../../components/pickers/job-picker";
 
 interface Permit {
@@ -173,7 +173,7 @@ export default function PermitsPage() {
                                     <p className="text-xs text-muted-foreground">{insp.permit?.permitType} - {insp.permit?.permitNumber || "No #"}</p>
                                 </div>
                                 <div className="text-right">
-                                    <p className="font-medium">{new Date(insp.scheduledDate).toLocaleDateString()}</p>
+                                    <p className="font-medium">{formatDate(insp.scheduledDate)}</p>
                                     {insp.inspectorName && <p className="text-xs text-muted-foreground">{insp.inspectorName}</p>}
                                 </div>
                             </div>
@@ -229,7 +229,7 @@ export default function PermitsPage() {
                                                         {insp.result === "PASS" ? <CheckCircle2 className="h-3 w-3 text-emerald-500" /> :
                                                          insp.result === "FAIL" ? <XCircle className="h-3 w-3 text-rose-500" /> :
                                                          <Clock className="h-3 w-3 text-amber-500" />}
-                                                        {new Date(insp.scheduledDate).toLocaleDateString()}
+                                                        {formatDate(insp.scheduledDate)}
                                                         {insp.result && <span className="text-muted-foreground">({insp.result})</span>}
                                                     </div>
                                                 ))

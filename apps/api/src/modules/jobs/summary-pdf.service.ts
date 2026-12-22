@@ -6,6 +6,7 @@ import { whatsappService } from '../../services/notifications/whatsapp.service';
 import { logger } from '../../utils/logger';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { drawLogo, logoBuffer } from '../../utils/pdf-logo';
+import { round2, supplierChargesVat } from '../invoices/invoices.service';
 import { PUBLIC_USER_SELECT } from '../../utils/publicSelects';
 import { formatDateTimeInTimeZone, resolveTimeZone } from '../../utils/timezone';
 import {
@@ -21,11 +22,21 @@ import {
 const SUMMARY_LINK_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 const fmtCurrency = (n: number, currency: string) =>
-    new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'narrowSymbol' })
-        .format(Number(n));
+    new Intl.NumberFormat('en-ZA', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' })
+        .format(Number(n)).replace(/[\u00a0\u202f]/g, ' ');
 
 const fmtDate = (d: Date | null | undefined, tz: string) =>
     d ? formatDateTimeInTimeZone(d, tz) : '—';
+
+// Office-only scope notes copied from the quote ("per quote", "CoC required") are
+// not for the customer; drop those fragments from the printed description.
+const customerFacingDescription = (text: string): string =>
+    text
+        .split(/(?<=[.!?])\s+/)
+        .filter((sentence) => !/\bCoC required\b/i.test(sentence))
+        .join(' ')
+        .replace(/\s+per quote\b/gi, '')
+        .trim();
 
 const generateBuffer = async (
     job: any,
@@ -74,10 +85,11 @@ const generateBuffer = async (
         doc.moveDown(0.8);
 
         // Work performed
-        if (job.description) {
+        const workDescription = job.description ? customerFacingDescription(String(job.description)) : '';
+        if (workDescription) {
             doc.fontSize(12).fillColor('#0f172a').text('Work performed', { underline: false });
             doc.moveDown(0.2);
-            doc.fontSize(10).fillColor('#334155').text(job.description, { width: 495 });
+            doc.fontSize(10).fillColor('#334155').text(workDescription, { width: 495 });
             doc.moveDown(0.6);
         }
 
@@ -119,9 +131,19 @@ const generateBuffer = async (
                 doc.moveDown(0.5);
             }
             doc.moveDown(0.3);
-            doc.fontSize(10).fillColor('#0f172a')
-                .text(`Subtotal: ${fmtCurrency(subtotal, currency)}`, 50, doc.y, { width: 495, align: 'right' });
-            doc.moveDown(0.6);
+            const taxRate = supplierChargesVat(settings.billing?.taxNumber) ? Number(settings.billing?.taxRate ?? 0) : 0;
+            const tax = round2((subtotal * taxRate) / 100);
+            const summaryRow = (label: string, value: string, bold = false) => {
+                const y = doc.y;
+                doc.fontSize(bold ? 11 : 10).fillColor(bold ? '#0f172a' : '#475569');
+                doc.text(label, 300, y, { width: 130, align: 'right' });
+                doc.text(value, 435, y, { width: 110, align: 'right' });
+                doc.moveDown(0.3);
+            };
+            summaryRow('Subtotal', fmtCurrency(subtotal, currency));
+            if (taxRate > 0) summaryRow(`${settings.billing?.taxLabel || 'VAT'} (${taxRate}%)`, fmtCurrency(tax, currency));
+            summaryRow('Total', fmtCurrency(round2(subtotal + tax), currency), true);
+            doc.moveDown(0.4);
         }
 
         // Photos (thumbnails — embed first 4)

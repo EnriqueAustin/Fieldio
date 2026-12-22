@@ -35,11 +35,13 @@ export const OFFLINE_KEYS = {
     note: ["job", "note"] as const,
     lineItemAdd: ["job", "lineItem", "add"] as const,
     lineItemRemove: ["job", "lineItem", "remove"] as const,
+    lineItemQty: ["job", "lineItem", "qty"] as const,
     signature: ["job", "signature"] as const,
     expense: ["job", "expense"] as const,
     photo: ["job", "photo"] as const,
     fieldQuote: ["job", "fieldQuote"] as const,
     fieldInvoice: ["job", "fieldInvoice"] as const,
+    fieldPayment: ["job", "fieldPayment"] as const,
     formSubmit: ["job", "formSubmit"] as const,
     summary: ["job", "summary"] as const,
     onMyWay: ["job", "onMyWay"] as const,
@@ -542,6 +544,22 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
         },
     });
 
+    qc.setMutationDefaults(OFFLINE_KEYS.lineItemQty, {
+        scope: FIELD_OPS_SCOPE,
+        mutationFn: async ({ jobId, itemId, quantity, clientMutationId }: { jobId: string; itemId: string; quantity: number; clientMutationId?: string }) => {
+            await api.patch(`/jobs/${jobId}/line-items/${itemId}/quantity`, { quantity }, fieldRequest(clientMutationId));
+        },
+        onMutate: async (variables: { jobId: string; itemId: string; quantity: number; clientMutationId?: string }) => {
+            stampId(variables);
+            const { jobId, itemId, quantity } = variables;
+            await qc.cancelQueries({ queryKey: ASSIGNED_JOBS_KEY });
+            patchJob(qc, jobId, (job) => {
+                job.lineItems = (job.lineItems ?? []).map((li: any) => (li.id === itemId ? { ...li, quantity } : li));
+                return job;
+            });
+        },
+    });
+
     qc.setMutationDefaults(OFFLINE_KEYS.signature, {
         scope: FIELD_OPS_SCOPE,
         mutationFn: async ({ jobId, signerName, signatureDataUrl, clientMutationId }: { jobId: string; signerName: string; signatureDataUrl: string; clientMutationId?: string }) => {
@@ -580,6 +598,15 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
         },
         onMutate: async (variables: { jobId: string; description: string; amount: number; category: string; receiptBlobId?: string; clientMutationId?: string }) => {
             stampId(variables);
+            const { jobId, description, amount, category, receiptBlobId } = variables;
+            await qc.cancelQueries({ queryKey: ASSIGNED_JOBS_KEY });
+            patchJob(qc, jobId, (job) => {
+                job.myExpenses = [
+                    { id: tempId(), description, amount, category, date: new Date().toISOString(), hasReceipt: !!receiptBlobId, pending: true },
+                    ...(job.myExpenses ?? []),
+                ];
+                return job;
+            });
         },
         onSettled: () => refreshFieldQueriesWhenIdle(qc),
     });
@@ -610,6 +637,18 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
             return (await api.post(`/finance/jobs/${jobId}/field-invoice`, {}, fieldRequest(clientMutationId))).data;
         },
         onMutate: async (variables: { jobId: string; clientMutationId?: string }) => {
+            stampId(variables);
+        },
+    });
+
+    // Money taken on site. The amount is optional (the server settles the whole
+    // balance, which the tech never sees) so queued variables carry no invoice figures.
+    qc.setMutationDefaults(OFFLINE_KEYS.fieldPayment, {
+        scope: FIELD_OPS_SCOPE,
+        mutationFn: async ({ jobId, method, amount, reference, clientMutationId }: { jobId: string; method: string; amount?: number; reference?: string; clientMutationId?: string }) => {
+            return (await api.post(`/payments/jobs/${jobId}/field-payment`, { method, amount, reference }, fieldRequest(clientMutationId))).data;
+        },
+        onMutate: async (variables: { jobId: string; method: string; amount?: number; reference?: string; clientMutationId?: string }) => {
             stampId(variables);
         },
     });
@@ -813,6 +852,10 @@ export function mutationLabel(mutation: Mutation<any, any, any, any>): { action:
         }
         case k.fieldInvoice.join("|"):
             return { action: "Invoice & pay link", jobId: v.jobId };
+        case k.fieldPayment.join("|"):
+            return { action: "Payment taken on site", jobId: v.jobId };
+        case k.lineItemQty.join("|"):
+            return { action: "Line item quantity changed", jobId: v.jobId };
         case k.formSubmit.join("|"):
             return { action: "Form submission", jobId: v.jobId };
         case k.photo.join("|"):

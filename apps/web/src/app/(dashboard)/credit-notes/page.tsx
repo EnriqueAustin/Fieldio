@@ -5,10 +5,11 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "../../../lib/api";
 import { FileText, Plus, Trash2, X } from "lucide-react";
+import { formatZAR } from "../../../lib/utils";
 
 type LineItem = { name: string; description?: string; quantity: number; unitPrice: number };
 
-const money = (n: number) => `R ${Number(n || 0).toFixed(2)}`;
+const money = (n: number) => formatZAR(n);
 const blankLine = (): LineItem => ({ name: "", description: "", quantity: 1, unitPrice: 0 });
 
 function NewCreditNoteDialog({
@@ -366,7 +367,7 @@ export default function CreditNotesPage() {
                                 <td className="px-4 py-2 font-mono text-xs">{n.number ?? "—"}</td>
                                 <td>{n.customer?.name}</td>
                                 <td>{n.invoice?.invoiceNumber ?? <span className="text-slate-400 italic">—</span>}</td>
-                                <td>R {Number(n.total).toFixed(2)}</td>
+                                <td>{money(Number(n.total))}</td>
                                 <td>
                                     <span className={`text-xs uppercase px-2 py-0.5 rounded ${
                                         n.status === "APPLIED" ? "bg-emerald-100 text-emerald-700" :

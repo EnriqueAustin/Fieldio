@@ -5,6 +5,7 @@ import { normalizeCompanySettings } from "../company/company-settings";
 import { whatsappService } from "../../services/notifications/whatsapp.service";
 import { smsService } from "../../services/notifications/sms.service";
 import { emailService } from "../../services/notifications/email.service";
+import { OPT_OUT_FOOTER } from "../../services/notifications/opt-out";
 
 // Hint only: these also match "flood lights", "smoke detector", "not urgent",
 // so they never set priority or change the customer's message.
@@ -258,6 +259,8 @@ export async function acknowledgeBooking(
 
     const phone = toSaE164(booking.phone);
     if (phone) {
+      // First contact with this number: tell them how to stop messages (POPIA).
+      const textWithOptOut = `${text} ${OPT_OUT_FOOTER}`;
       const useWhatsapp =
         settings.integrations?.whatsapp?.enabled &&
         whatsappService.isConfigured();
@@ -265,12 +268,17 @@ export async function acknowledgeBooking(
       if (useWhatsapp) {
         await whatsappService.sendUpdate(phone, {
           companyName: company.name,
-          body: text,
+          body: textWithOptOut,
           companyId: company.id,
           template: "booking_received",
         });
       } else {
-        await smsService.sendText(phone, text, company.id, "booking_received");
+        await smsService.sendText(
+          phone,
+          textWithOptOut,
+          company.id,
+          "booking_received",
+        );
       }
     }
     if (booking.email) {

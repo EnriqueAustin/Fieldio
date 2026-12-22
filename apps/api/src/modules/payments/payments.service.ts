@@ -191,6 +191,33 @@ const ensureToken = async (invoiceId: string) => {
     return token;
 };
 
+/**
+ * Best-effort receipt to the customer. Imported lazily: notification.service
+ * imports this module, so a top-level import would be circular.
+ */
+async function sendPaymentReceipt(
+    invoice: { id: string; companyId: string; jobId: string; invoiceNumber: string | null; balance: unknown },
+    amount: number,
+    paymentId?: string
+) {
+    try {
+        const job = await prisma.job.findFirst({
+            where: { id: invoice.jobId, companyId: invoice.companyId },
+            select: { customerId: true },
+        });
+        if (!job?.customerId) return;
+        const { notificationService } = await import('../../services/notifications/notification.service');
+        await notificationService.notifyCustomer(job.customerId, invoice.companyId, 'PAYMENT_RECEIPT', {
+            invoiceId: invoice.id,
+            invoiceNumber: invoice.invoiceNumber,
+            amount,
+            balance: Number(invoice.balance),
+        });
+    } catch (err) {
+        logger.warn({ invoiceId: invoice.id, paymentId, err: (err as Error).message }, 'Payment receipt not sent');
+    }
+}
+
 export const paymentsService = {
     /**
      * Get an invoice via its public token (no auth) — used by customer-facing pay page.
@@ -394,17 +421,24 @@ export const paymentsService = {
      */
     _recordPayment: async (params: {
         invoiceId: string;
-        amount: number;
+        /** 'BALANCE' records whatever is owed at the moment the payment is written. */
+        amount: number | 'BALANCE';
         paymentIntentId: string | null;
         method: PaymentMethodName;
         pendingPaymentId?: string;
         metadata?: Record<string, unknown>;
+        /** Refuse an amount above the balance instead of recording an overpayment. */
+        rejectOverpayment?: boolean;
+        /** Let an unsent DRAFT take the payment; it leaves the DRAFT state in the same transaction. */
+        allowDraft?: boolean;
     }) => {
-        const amountCents = toCents(params.amount);
-        if (!(amountCents > 0)) throw new AppError('Amount must be positive', StatusCodes.BAD_REQUEST);
+        const fixedCents = params.amount === 'BALANCE' ? null : toCents(params.amount);
+        if (fixedCents !== null && !(fixedCents > 0)) {
+            throw new AppError('Amount must be positive', StatusCodes.BAD_REQUEST);
+        }
 
         const MAX_ATTEMPTS = 5;
-        let result!: { payment: any; invoice: any; overpayment: number };
+        let result!: { payment: any; invoice: any; overpayment: number; amount: number };
         for (let attempt = 1; ; attempt++) {
             try {
                 result = await prisma.$transaction(async (tx) => {
@@ -414,7 +448,7 @@ export const paymentsService = {
                     // A VOID invoice must never resurrect as PAID, and a DRAFT has
                     // not been issued yet — neither may take a payment. 409 so the
                     // office sees a clear conflict (matches the bulk-EFT guard).
-                    if (invoice.status === 'VOID' || invoice.status === 'DRAFT') {
+                    if (invoice.status === 'VOID' || (invoice.status === 'DRAFT' && !params.allowDraft)) {
                         throw new AppError(
                             invoice.status === 'VOID'
                                 ? 'This invoice is void and cannot take a payment'
@@ -423,7 +457,16 @@ export const paymentsService = {
                         );
                     }
 
+                    // Checked against the balance read here, so two concurrent full
+                    // payments cannot both pass: the loser retries and sees it paid.
                     const balanceCents = Math.max(0, toCents(invoice.balance));
+                    if ((fixedCents === null || params.rejectOverpayment) && balanceCents <= 0) {
+                        throw new AppError('This invoice is already paid', StatusCodes.CONFLICT);
+                    }
+                    const amountCents = fixedCents ?? balanceCents;
+                    if (params.rejectOverpayment && amountCents > balanceCents) {
+                        throw new AppError('That amount can\'t be recorded — ask the office', StatusCodes.BAD_REQUEST);
+                    }
                     const newBalanceCents = Math.max(0, balanceCents - amountCents);
                     const overpaymentCents = Math.max(0, amountCents - balanceCents);
                     const fullyPaid = newBalanceCents === 0;
@@ -475,7 +518,12 @@ export const paymentsService = {
                     if (written.count === 0) throw new BalanceConflictError();
 
                     const updated = await tx.invoice.findUnique({ where: { id: invoice.id } });
-                    return { payment, invoice: updated!, overpayment: fromCents(overpaymentCents) };
+                    return {
+                        payment,
+                        invoice: updated!,
+                        overpayment: fromCents(overpaymentCents),
+                        amount: fromCents(amountCents),
+                    };
                 });
                 break;
             } catch (e) {
@@ -502,6 +550,11 @@ export const paymentsService = {
             status: result.invoice.status,
             overpayment: result.overpayment,
         });
+
+        // A bulk statement import records many lines at once and would spam receipts.
+        if (params.metadata?.source !== 'bulk-eft') {
+            void sendPaymentReceipt(result.invoice, result.amount, result.payment?.id);
+        }
 
         return result;
     },

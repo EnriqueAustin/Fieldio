@@ -12,6 +12,11 @@ type Row = Record<string, any>;
 
 const matchScalar = (rowVal: any, cond: any): boolean => {
     if (cond === null) return rowVal === null || rowVal === undefined;
+    // Prisma JSON path filter: { path: ['a', 'b'], equals: x }
+    if (cond && typeof cond === 'object' && Array.isArray(cond.path)) {
+        const v = cond.path.reduce((o: any, k: string) => (o == null ? undefined : o[k]), rowVal);
+        return 'equals' in cond ? v === cond.equals : v !== undefined;
+    }
     if (cond && typeof cond === 'object' && 'in' in cond) {
         return Array.isArray(cond.in) && cond.in.includes(rowVal);
     }

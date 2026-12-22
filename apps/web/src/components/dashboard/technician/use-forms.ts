@@ -35,6 +35,9 @@ export interface FormSubmissionLite {
     signatureUrl?: string | null;
     createdAt: string;
     user?: { firstName: string | null; lastName: string | null } | null;
+    /** Answers and the schema they were filled against, for the read-only view. */
+    answers?: Record<string, unknown>;
+    schema?: unknown;
     pending?: boolean;
 }
 
@@ -42,6 +45,8 @@ interface JobFormsResponse {
     templates: FormTemplate[];
     submissions: FormSubmissionLite[];
     canIssueCoC: boolean;
+    /** Names of people who can issue a CoC, sent only when the caller cannot. */
+    cocIssuers?: string[];
 }
 
 /** Query key + fetcher shared by the hook and the prefetcher so both land in the
@@ -124,6 +129,7 @@ export function useJobForms(jobId: string | null | undefined) {
 
     const submissions = query.data?.submissions ?? [];
     const canIssueCoC = query.data?.canIssueCoC ?? false;
+    const cocIssuers = query.data?.cocIssuers ?? [];
 
     // Latest submission per template for this job.
     const submissionByTemplate = useMemo(() => {
@@ -153,6 +159,7 @@ export function useJobForms(jobId: string | null | undefined) {
         templates,
         submissionByTemplate,
         canIssueCoC,
+        cocIssuers,
         requiredPending,
         hasForms,
         submit: (vars: { jobId: string; templateId: string; data: Record<string, unknown>; signatureUrl?: string; detached?: boolean }) =>

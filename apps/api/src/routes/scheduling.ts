@@ -14,6 +14,8 @@ const DISPATCH_BOARD = ['ADMIN', 'OFFICE', 'DISPATCHER'] as const;
 
 schedulingRouter.get('/events', restrictTo(...DISPATCH_BOARD), catchAsync(schedulingController.getEvents));
 schedulingRouter.get('/unscheduled', restrictTo(...DISPATCH_BOARD), catchAsync(schedulingController.getUnscheduled));
+// Technicians' "ask the office for a quote" requests still waiting on a quote.
+schedulingRouter.get('/quote-requests', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES'), catchAsync(schedulingController.quoteRequests));
 schedulingRouter.get('/my-week', catchAsync(schedulingController.getMyWeek));
 schedulingRouter.get('/my-route', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'TECHNICIAN'), catchAsync(schedulingController.getDayRoute));
 schedulingRouter.post('/jobs', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(schedulingController.createJob));

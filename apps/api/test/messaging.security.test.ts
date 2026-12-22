@@ -212,8 +212,7 @@ describe('socket routing', () => {
     it('keeps invoice:paid to office roles', () => {
         const sent = makeIo();
         socketService.emitToCompany('company_1', 'invoice:paid', { invoiceId: 'i1', amount: 500 });
-        expect(sent).toHaveLength(1);
-        expect(sent[0].rooms.sort()).toEqual(['role:company_1:ADMIN', 'role:company_1:DISPATCHER', 'role:company_1:OFFICE']);
+        expect(sent.flatMap((e: any) => e.rooms).sort()).toEqual(['role:company_1:ADMIN', 'role:company_1:DISPATCHER', 'role:company_1:OFFICE']);
     });
 
     it('strips prices from line items for non-office roles', () => {

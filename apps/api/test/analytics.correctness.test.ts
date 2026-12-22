@@ -77,7 +77,7 @@ describe('GET /analytics/dashboard — revenue correctness', () => {
 });
 
 describe('GET /analytics/job-costing — range + ex-VAT revenue', () => {
-    it('honours the from/to range and uses the invoice subtotal', async () => {
+    it('honours the from/to range and bills the job line items ex VAT', async () => {
         fakePrisma.job.seed([
             {
                 id: 'ja',
@@ -88,8 +88,8 @@ describe('GET /analytics/job-costing — range + ex-VAT revenue', () => {
                 actualEnd: new Date('2026-11-05T10:00:00Z'),
                 customer: { name: 'Acme' },
                 invoice: { subtotal: 1000, total: 1150, balance: 0, status: 'PAID' },
+                lineItems: [{ type: 'SERVICE', quantity: 1, total: 1000, unitCost: null }],
                 expenses: [],
-                purchaseOrders: [],
                 tech: null,
             },
             {
@@ -101,8 +101,8 @@ describe('GET /analytics/job-costing — range + ex-VAT revenue', () => {
                 actualEnd: new Date('2026-10-01T10:00:00Z'),
                 customer: { name: 'Beta' },
                 invoice: { subtotal: 2000, total: 2300, balance: 0, status: 'PAID' },
+                lineItems: [{ type: 'SERVICE', quantity: 1, total: 2000, unitCost: null }],
                 expenses: [],
-                purchaseOrders: [],
                 tech: null,
             },
         ]);
@@ -116,10 +116,10 @@ describe('GET /analytics/job-costing — range + ex-VAT revenue', () => {
         const report = res.body.data.report;
         expect(report.jobs).toHaveLength(1);
         expect(report.jobs[0].jobId).toBe('ja');
-        // Revenue is ex-VAT subtotal (1000), not the gross 1150.
+        // Revenue is the ex-VAT billed value (1000), not the gross 1150.
         expect(report.jobs[0].invoiceTotal).toBe(1000);
         expect(report.summary.totalRevenue).toBe(1000);
-        expect(report.summary.revenueBasis).toBe('ex_vat_subtotal');
+        expect(report.summary.revenueBasis).toBe('job_line_items_ex_vat');
     });
 
     it('rejects an inverted range with 400', async () => {

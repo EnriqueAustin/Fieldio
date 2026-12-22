@@ -60,6 +60,13 @@ paymentsRouter.post(
     idempotency,
     catchAsync(paymentsController.recordManual)
 );
+// Cash / EFT / card machine taken on site by the technician on the job.
+paymentsRouter.post(
+    '/jobs/:jobId/field-payment',
+    restrictTo('ADMIN', 'OFFICE', 'TECHNICIAN'),
+    idempotency,
+    catchAsync(paymentsController.recordFieldPayment)
+);
 // Reverse a mis-keyed payment. ACCOUNTANT may correct the books too.
 paymentsRouter.post(
     '/:paymentId/reverse',

@@ -1,14 +1,11 @@
 import { MessageSquareOff } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { formatDate } from "../../lib/utils";
 
 /** Shown when the customer replied STOP: no SMS or WhatsApp reaches them until they reply START. */
 export function MessagingOptOutBadge({ optedOutAt }: { optedOutAt?: string | null }) {
     if (!optedOutAt) return null;
-    const since = new Date(optedOutAt).toLocaleDateString("en-ZA", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-    });
+    const since = formatDate(optedOutAt);
     return (
         <Badge
             variant="outline"

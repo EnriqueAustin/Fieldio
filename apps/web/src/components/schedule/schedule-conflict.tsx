@@ -6,6 +6,19 @@ import api from "../../lib/api";
 import { Button } from "../ui/button";
 import { describeConflict, type ScheduleConflict, type ScheduleConflictInfo } from "./conflict-text";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import { toast } from "../ui/use-toast";
+
+interface ScheduleWarning {
+    code: string;
+    message: string;
+}
+
+/** Holiday / closed-day / out-of-hours notes from a saved booking; the booking itself is never blocked. */
+export function showScheduleWarnings(response: { data?: { data?: { warnings?: ScheduleWarning[] } } }) {
+    const warnings = response.data?.data?.warnings ?? [];
+    if (warnings.length === 0) return;
+    toast({ title: "Saved, but check the time", description: warnings.map((w) => w.message).join(" ") });
+}
 
 /** The 409 body of a double-booking the office may override; null for any other error. */
 export function getScheduleConflict(err: unknown): ScheduleConflictInfo | null {
@@ -65,13 +78,13 @@ export async function patchJobSchedule(
     confirmOverlap: ConfirmOverlap
 ): Promise<"saved" | "declined"> {
     try {
-        await api.patch(`/schedule/jobs/${jobId}`, payload);
+        showScheduleWarnings(await api.patch(`/schedule/jobs/${jobId}`, payload));
         return "saved";
     } catch (err) {
         const conflict = getScheduleConflict(err);
         if (!conflict) throw err;
         if (!(await confirmOverlap(conflict))) return "declined";
-        await api.patch(`/schedule/jobs/${jobId}`, { ...payload, allowOverlap: true });
+        showScheduleWarnings(await api.patch(`/schedule/jobs/${jobId}`, { ...payload, allowOverlap: true }));
         return "saved";
     }
 }

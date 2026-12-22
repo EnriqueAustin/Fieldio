@@ -35,10 +35,10 @@ import { useFieldLiveUpdates } from "./technician/use-live-updates";
 import { useLocationSharing } from "./technician/use-location-sharing";
 import { LocationSharingIndicator } from "./technician/active-job-header";
 
-/** True once the job is on-site with a full checklist and a captured signature. */
+/** True once the job is on-site with every required checklist item done and a captured signature. */
 function jobCanComplete(job: TechnicianJob) {
-    const done = job.checklist.filter((item) => item.isCompleted).length;
-    return job.status === "ON_SITE" && done === job.checklist.length && job.signatures.length > 0;
+    const requiredOpen = job.checklist.some((item) => item.required && !item.isCompleted);
+    return job.status === "ON_SITE" && !requiredOpen && job.signatures.length > 0;
 }
 
 export function TechnicianView({ user }: TechnicianViewProps) {
@@ -228,8 +228,9 @@ export function TechnicianView({ user }: TechnicianViewProps) {
 
     // Detail-view props shared by mobile full-screen and desktop pane.
     const detailFor = (job: TechnicianJob) => {
-        const checklistCompleted = job.checklist.filter((item) => item.isCompleted).length;
-        const checklistRequired = job.checklist.length;
+        const requiredItems = job.checklist.filter((item) => item.required);
+        const checklistCompleted = requiredItems.filter((item) => item.isCompleted).length;
+        const checklistRequired = requiredItems.length;
         const canComplete = jobCanComplete(job);
         const nextStatus = JOB_STATUS_FLOW[job.status] ?? null;
         // Directions (not a search) to the property's coordinates when geocoded —

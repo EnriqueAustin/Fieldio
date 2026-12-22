@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeBookingWindows, isOfferedWindowStart, type BusinessHours } from '../src/modules/bookings/booking-slots';
+import { isSaPublicHoliday } from '../src/modules/bookings/sa-public-holidays';
 
 const hours: BusinessHours = {
     mon: { open: true, start: '08:00', end: '17:00' },
@@ -48,5 +49,35 @@ describe('computeBookingWindows', () => {
     it('only accepts exact offered window starts', () => {
         expect(isOfferedWindowStart(windows, new Date('2026-11-29T00:00:00Z'))).toBeNull(); // 02:00 Sunday
         expect(isOfferedWindowStart(windows, new Date('2026-11-27T06:00:00Z'))).not.toBeNull();
+    });
+});
+
+describe('South African public holidays', () => {
+    it('knows the fixed and moveable holidays', () => {
+        expect(isSaPublicHoliday(2026, 11, 25)).toBe(true); // Christmas Day
+        expect(isSaPublicHoliday(2026, 11, 26)).toBe(true); // Day of Goodwill
+        expect(isSaPublicHoliday(2026, 3, 3)).toBe(true); // Good Friday 2026
+        expect(isSaPublicHoliday(2026, 3, 6)).toBe(true); // Family Day 2026
+        expect(isSaPublicHoliday(2027, 2, 26)).toBe(true); // Good Friday 2027
+        expect(isSaPublicHoliday(2024, 2, 29)).toBe(true); // Good Friday 2024 (Easter 31 March)
+        expect(isSaPublicHoliday(2026, 10, 27)).toBe(false);
+    });
+
+    it('moves a Sunday holiday to the Monday', () => {
+        // 16 Dec 2029 is a Sunday.
+        expect(isSaPublicHoliday(2029, 11, 17)).toBe(true);
+        // 27 Apr 2025 (Freedom Day) was a Sunday, so Monday 28 April was the holiday.
+        expect(isSaPublicHoliday(2025, 3, 28)).toBe(true);
+    });
+
+    it('offers no windows on a public holiday, even in a company that works that weekday', () => {
+        const thursdayBefore = new Date('2026-12-22T08:00:00Z');
+        const open = computeBookingWindows({ businessHours: hours, timeZone: TZ, now: thursdayBefore, techCount: 2, busy: [], horizonDays: 6 });
+        const sast = (d: Date) => new Date(d.getTime() + 2 * 3600_000).toISOString().slice(0, 10);
+        const days = new Set(open.map((w) => sast(w.start)));
+        expect(days.has('2026-12-24')).toBe(true);
+        expect(days.has('2026-12-25')).toBe(false); // Friday, Christmas Day
+        expect(days.has('2026-12-26')).toBe(false); // Saturday, Day of Goodwill
+        expect(days.has('2026-12-28')).toBe(true);
     });
 });

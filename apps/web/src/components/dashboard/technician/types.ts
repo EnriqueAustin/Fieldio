@@ -15,6 +15,7 @@ export interface JobChecklistItem {
     id: string;
     label: string;
     isCompleted: boolean;
+    required?: boolean;
     completedAt?: string | null;
 }
 
@@ -59,6 +60,26 @@ export interface JobLineItem {
     description?: string | null;
     quantity: number;
     type: "SERVICE" | "MATERIAL" | "LABOR";
+    // Optimistic row for a change still waiting to sync.
+    pending?: boolean;
+}
+
+/** An expense this tech logged, so they can see it saved. */
+export interface MyExpense {
+    id: string;
+    description: string;
+    amount: string | number;
+    category: string;
+    date: string;
+    hasReceipt: boolean;
+    pending?: boolean;
+}
+
+/** Travel vs on-site time for this tech on the job; `running` is the clock ticking now. */
+export interface JobTimeSplit {
+    travelSeconds: number;
+    onSiteSeconds: number;
+    running: { type: "TRAVEL" | "WRENCH"; since: string } | null;
 }
 
 // Pricing is intentionally omitted from technician-facing payloads — the API
@@ -86,6 +107,12 @@ export interface TechnicianJob {
     // Set once the job has been invoiced (timestamp only — never an amount) so the
     // closeout tab can show "invoice sent" without exposing pricing to the tech.
     invoicedAt?: string | null;
+    // True once the invoice is issued: the office has to void it before items change.
+    lineItemsLocked?: boolean;
+    // Invoice fully paid (a status only, never an amount).
+    invoicePaid?: boolean;
+    myExpenses?: MyExpense[];
+    timeSplit?: JobTimeSplit | null;
     // Set on van-crew jobs; used to tell whether a live job push is ours.
     vanId?: string | null;
     customer: {
@@ -175,9 +202,9 @@ export function getJobTiming(job: TechnicianJob) {
         const start = new Date(job.scheduledStart);
         const day = dayPrefix(start);
         if (job.scheduledEnd) {
-            return `${day}${format(start, "p")} - ${format(new Date(job.scheduledEnd), "p")}`;
+            return `${day}${format(start, "HH:mm")} - ${format(new Date(job.scheduledEnd), "HH:mm")}`;
         }
-        return `${day}${format(start, "p")}`;
+        return `${day}${format(start, "HH:mm")}`;
     }
     return "Schedule pending";
 }

@@ -25,8 +25,16 @@ const billingAddressSchema = z
   .or(z.literal(""))
   .nullable();
 
+const customerTypeSchema = z.enum(["RESIDENTIAL", "COMMERCIAL", "BODY_CORPORATE"]);
+// Null clears an override so the company's default terms apply again.
+const paymentTermsSchema = z.number().int().min(0).max(365).nullable().optional();
+const contactPersonSchema = z.string().trim().max(200).optional().nullable();
+
 const createCustomerSchema = z.object({
   name: z.string().min(2),
+  customerType: customerTypeSchema.optional(),
+  contactPerson: contactPersonSchema,
+  paymentTermsDays: paymentTermsSchema,
   email: z.string().email().optional().or(z.literal("")),
   phone: z.string().optional(),
   notes: z.string().optional(),
@@ -52,6 +60,9 @@ const updateCustomerSchema = z.object({
   vatNumber: vatNumberSchema,
   billingAddress: billingAddressSchema,
   status: z.enum(["ACTIVE", "LEAD", "ARCHIVED"]).optional(),
+  customerType: customerTypeSchema.optional(),
+  contactPerson: contactPersonSchema,
+  paymentTermsDays: paymentTermsSchema,
 });
 
 // One row of a bulk customer import. Only `name` is required; everything else
@@ -155,9 +166,12 @@ export const customerService = {
     search?: string,
     branchId?: string,
     owing = false,
+    includeArchived = false,
   ) => {
     const skip = (page - 1) * limit;
     const where: any = { companyId, deletedAt: null };
+    // Archived customers stay out of lists and pickers unless asked for.
+    if (!includeArchived) where.status = { not: "ARCHIVED" };
     if (branchId) where.branchId = branchId;
     if (owing) {
       where.jobs = {
@@ -286,6 +300,9 @@ export const customerService = {
           notes: data.notes,
           vatNumber: data.vatNumber || null,
           billingAddress: data.billingAddress || null,
+          customerType: data.customerType,
+          contactPerson: data.contactPerson || null,
+          paymentTermsDays: data.paymentTermsDays ?? null,
         },
       });
 
@@ -313,6 +330,8 @@ export const customerService = {
     if ("vatNumber" in data) updateData.vatNumber = data.vatNumber || null;
     if ("billingAddress" in data)
       updateData.billingAddress = data.billingAddress || null;
+    if ("contactPerson" in data)
+      updateData.contactPerson = data.contactPerson || null;
 
     return prisma.customer.update({ where: { id }, data: updateData });
   },

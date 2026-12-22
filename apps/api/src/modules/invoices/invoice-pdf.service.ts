@@ -3,23 +3,20 @@ import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { normalizeCompanySettings } from '../company/company-settings';
-import { drawLogo, logoBuffer } from '../../utils/pdf-logo';
+import { drawLetterhead, PAGE_LEFT, PAGE_RIGHT } from './pdf-letterhead';
 import { resolveInvoiceHeading, round2, supplierChargesVat } from './invoices.service';
 import { formatDateInTimeZone, resolveTimeZone } from '../../utils/timezone';
 
 // ZAR amounts render en-ZA by default ("R 1 234,50"); narrowSymbol keeps the "R".
-const fmtMoney = (n: number, locale: string, currency: string) =>
+export const fmtMoney = (n: number, locale: string, currency: string) =>
     new Intl.NumberFormat(locale || 'en-ZA', {
         style: 'currency',
         currency: currency || 'ZAR',
         currencyDisplay: 'narrowSymbol',
-    }).format(Number(n || 0));
+    }).format(Number(n || 0)).replace(/[\u00a0\u202f]/g, ' ');
 
-const fmtDate = (d: Date | string | null | undefined, tz: string, locale: string) =>
+export const fmtDate = (d: Date | string | null | undefined, tz: string, locale: string) =>
     d ? formatDateInTimeZone(d, tz, locale) : '—';
-
-const PAGE_LEFT = 50;
-const PAGE_RIGHT = 545;
 
 type BranchAddress = { address: string | null; city: string | null } | null | undefined;
 
@@ -67,29 +64,20 @@ const buildInvoicePdf = (invoice: any, settings: any, supplierAddress: string | 
 
         const supplierName = invoice.supplierName || settings.contact?.companyName || '';
         const supplierReg = invoice.supplierCompanyRegistration || settings.billing?.companyRegistrationNumber || null;
-        const contact = settings.contact ?? {};
 
-        // --- Header: supplier (left) + heading / meta (right) ---
-        const logoH = drawLogo(doc, logoBuffer(settings), PAGE_LEFT, 40);
-        doc.fontSize(20).fillColor('#0f172a').text(supplierName, PAGE_LEFT, logoH ? 40 + logoH + 6 : 50, { width: 300 });
-        doc.moveDown(0.2);
-        doc.fontSize(9).fillColor('#64748b');
-        if (supplierAddress) doc.text(supplierAddress, { width: 240 });
-        if (supplierReg) doc.text(`Reg no: ${supplierReg}`);
-        if (chargesVat && taxNumber) doc.text(`VAT no: ${taxNumber}`);
-        if (contact.phone) doc.text(String(contact.phone));
-        if (contact.email) doc.text(String(contact.email));
-        if (contact.website) doc.text(String(contact.website));
-
-        doc.fontSize(22).fillColor('#0f172a').text(heading, 300, 50, { width: 245, align: 'right' });
-        doc.fontSize(10).fillColor('#475569');
-        doc.text(`No: ${invoice.invoiceNumber ?? '—'}`, 300, 82, { width: 245, align: 'right' });
-        doc.text(`Issued: ${fmtDate(invoice.createdAt, tz, locale)}`, 300, doc.y, { width: 245, align: 'right' });
-        doc.text(`Due: ${fmtDate(invoice.dueDate, tz, locale)}`, 300, doc.y, { width: 245, align: 'right' });
-
-        doc.moveDown(1.2);
-        const ruleY = Math.max(doc.y, 150);
-        doc.moveTo(PAGE_LEFT, ruleY).lineTo(PAGE_RIGHT, ruleY).strokeColor('#e2e8f0').stroke();
+        const ruleY = drawLetterhead(doc, {
+            settings,
+            supplierName,
+            supplierAddress,
+            supplierReg,
+            vatNumber: chargesVat ? taxNumber : null,
+            title: heading,
+            meta: [
+                `No: ${invoice.invoiceNumber ?? '—'}`,
+                `Issued: ${fmtDate(invoice.createdAt, tz, locale)}`,
+                `Due: ${fmtDate(invoice.dueDate, tz, locale)}`,
+            ],
+        });
 
         // --- Bill-to (buyer snapshot) ---
         doc.y = ruleY + 12;

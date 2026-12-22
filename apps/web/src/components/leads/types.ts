@@ -1,3 +1,4 @@
+import { formatZAR } from "../../lib/utils";
 export const STAGES = ["NEW", "CONTACTED", "QUALIFIED", "PROPOSAL", "WON", "LOST"] as const;
 export type Stage = (typeof STAGES)[number];
 
@@ -31,5 +32,5 @@ export const NOTE_TYPES = [
 
 export function formatRand(val: number | null | undefined): string {
     const n = Number(val ?? 0);
-    return new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR", maximumFractionDigits: 0 }).format(n);
+    return formatZAR(n, { decimals: 0 });
 }

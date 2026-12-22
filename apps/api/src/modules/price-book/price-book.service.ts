@@ -37,6 +37,8 @@ const importRowSchema = z.object({
     taxable: z.coerce.boolean().optional().nullable(),
 });
 
+const COST_HIDDEN_ROLES = ['DISPATCHER', 'CSR'];
+
 const MAX_IMPORT_ROWS = 2000;
 // Callers that don't paginate (estimate picker, job line items, field quoting)
 // expect the whole book, so the default page is generous and also the hard cap.
@@ -60,8 +62,14 @@ export interface ListOptions {
  * it can't be read from the network response or client memory either.
  */
 function hidePricesForTech<T extends { unitPrice?: unknown; costPrice?: unknown }>(items: T[], role?: string) {
-    if (role !== 'TECHNICIAN') return items;
-    return items.map(({ unitPrice: _unitPrice, costPrice: _costPrice, ...rest }) => rest);
+    if (role === 'TECHNICIAN') {
+        return items.map(({ unitPrice: _unitPrice, costPrice: _costPrice, ...rest }) => rest);
+    }
+    // Dispatchers and CSRs quote at the sell price but never see what it costs.
+    if (role && COST_HIDDEN_ROLES.includes(role)) {
+        return items.map(({ costPrice: _costPrice, ...rest }) => rest);
+    }
+    return items;
 }
 
 export const priceBookService = {
@@ -93,7 +101,7 @@ export const priceBookService = {
             prisma.priceBookItem.count({ where }),
         ]);
         const missingCostCount =
-            role === 'TECHNICIAN'
+            role === 'TECHNICIAN' || (role && COST_HIDDEN_ROLES.includes(role))
                 ? undefined
                 : await prisma.priceBookItem.count({ where: { companyId, active: true, costPrice: null } });
 

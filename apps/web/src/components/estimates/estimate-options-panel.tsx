@@ -15,7 +15,7 @@ import { Textarea } from '@/components/ui/textarea';
 import {
     Collapsible, CollapsibleContent, CollapsibleTrigger
 } from '@/components/ui/collapsible';
-import { cn } from '@/lib/utils';
+import { cn, formatZAR } from '@/lib/utils';
 import api from '@/lib/api';
 
 type LineItem = { name: string; quantity: number; unitPrice: number; total: number; type: string };
@@ -27,10 +27,6 @@ type EstimateOption = {
     total: number;
     accepted: boolean;
 };
-
-function formatCurrency(val: number) {
-    return new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(val);
-}
 
 const TIER_STYLES = [
     { ring: 'ring-slate-200',  badge: 'bg-slate-100 text-slate-700',  icon: null,  label: 'Basic'   },
@@ -49,7 +45,7 @@ export function EstimateOptionsPanel({ estimateId }: Props) {
 
     const { data, isLoading } = useQuery({
         queryKey: ['estimate-options', estimateId],
-        queryFn: () => api.get(`/estimates/${estimateId}/options`).then(r => r.data.data.options),
+        queryFn: () => api.get(`/finance/estimates/${estimateId}/options`).then(r => r.data.data.options),
         enabled: !!estimateId,
     });
 
@@ -61,7 +57,7 @@ export function EstimateOptionsPanel({ estimateId }: Props) {
                 type: 'SERVICE',
             }));
             const total = items.reduce((acc, i) => acc + i.total, 0);
-            return api.post(`/estimates/${estimateId}/options`, { ...payload, items, total });
+            return api.post(`/finance/estimates/${estimateId}/options`, { ...payload, items, total });
         },
         onSuccess: () => {
             qc.invalidateQueries({ queryKey: ['estimate-options', estimateId] });
@@ -72,7 +68,7 @@ export function EstimateOptionsPanel({ estimateId }: Props) {
 
     const acceptOption = useMutation({
         mutationFn: (optionId: string) =>
-            api.post(`/estimates/${estimateId}/options/${optionId}/accept`),
+            api.post(`/finance/estimates/${estimateId}/options/${optionId}/accept`),
         onSuccess: () => qc.invalidateQueries({ queryKey: ['estimate-options', estimateId] }),
     });
 
@@ -109,7 +105,7 @@ export function EstimateOptionsPanel({ estimateId }: Props) {
             {acceptedOption && (
                 <div className="flex items-center gap-2 rounded-lg bg-green-50 border border-green-200 px-3 py-2 text-sm text-green-700">
                     <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    Customer accepted: <strong>{acceptedOption.name}</strong> — {formatCurrency(acceptedOption.total)}
+                    Customer accepted: <strong>{acceptedOption.name}</strong> — {formatZAR(acceptedOption.total)}
                 </div>
             )}
 
@@ -168,14 +164,14 @@ export function EstimateOptionsPanel({ estimateId }: Props) {
                                             {option.items?.map((item, i) => (
                                                 <div key={i} className="flex items-center justify-between text-xs py-0.5">
                                                     <span className="text-muted-foreground truncate">{item.name} × {item.quantity}</span>
-                                                    <span>{formatCurrency(item.total)}</span>
+                                                    <span>{formatZAR(item.total)}</span>
                                                 </div>
                                             ))}
                                         </CollapsibleContent>
                                     </Collapsible>
                                     <div className="border-t pt-2 flex items-center justify-between">
                                         <span className="text-xl font-bold">
-                                            {formatCurrency(option.total)}
+                                            {formatZAR(option.total)}
                                             <span className="ml-1 text-[11px] font-normal text-muted-foreground">excl. VAT</span>
                                         </span>
                                         {!acceptedOption && (
@@ -257,7 +253,7 @@ export function EstimateOptionsPanel({ estimateId }: Props) {
                                         onChange={e => updateItem(idx, 'unitPrice', Number(e.target.value))}
                                     />
                                     <div className="col-span-1 text-xs text-right text-muted-foreground">
-                                        {formatCurrency(item.quantity * item.unitPrice)}
+                                        {formatZAR(item.quantity * item.unitPrice)}
                                     </div>
                                     <Button
                                         variant="ghost"
@@ -277,7 +273,7 @@ export function EstimateOptionsPanel({ estimateId }: Props) {
 
                         <div className="flex items-center justify-between pt-2 border-t">
                             <div className="font-semibold text-sm">
-                                Total: {formatCurrency(newOption.items.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0))}
+                                Total: {formatZAR(newOption.items.reduce((acc, i) => acc + i.quantity * i.unitPrice, 0))}
                                 <span className="ml-1 text-[11px] font-normal text-muted-foreground">excl. VAT</span>
                             </div>
                             <div className="flex gap-2">

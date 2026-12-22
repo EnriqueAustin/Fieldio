@@ -162,7 +162,8 @@ export default function MySchedulePage() {
             return response.data.data.events as WeekEvent[];
         },
     });
-    const events = eventsQuery.data ?? [];
+    // A cancelled job is no longer work, so it doesn't belong on the week.
+    const events = (eventsQuery.data ?? []).filter((e) => e.extendedProps.status !== "CANCELED");
     const rangeLabel = `${format(new Date(range.start), "d MMM")} – ${format(new Date(new Date(range.end).getTime() - 1), "d MMM yyyy")}`;
 
     // All open jobs (any date) — the source of the backlog / overdue counts so
@@ -432,10 +433,10 @@ export default function MySchedulePage() {
                             <div className="flex items-start gap-2">
                                 <Clock className="mt-0.5 h-4 w-4 text-muted-foreground" />
                                 <div>
-                                    {job.start && <p>{format(new Date(job.start), "EEEE d MMM, p")}</p>}
+                                    {job.start && <p>{format(new Date(job.start), "EEEE d MMM, HH:mm")}</p>}
                                     {job.end && (
                                         <p className="text-muted-foreground">
-                                            to {format(new Date(job.end), "p")}
+                                            to {format(new Date(job.end), "HH:mm")}
                                         </p>
                                     )}
                                     {!job.start && <p className="text-muted-foreground">No time scheduled</p>}
@@ -703,11 +704,11 @@ export default function MySchedulePage() {
                                         <Clock className="mt-0.5 h-4 w-4 text-muted-foreground" />
                                         <div>
                                             {selectedEvent.start && (
-                                                <p>{format(new Date(selectedEvent.start), "EEEE d MMM, p")}</p>
+                                                <p>{format(new Date(selectedEvent.start), "EEEE d MMM, HH:mm")}</p>
                                             )}
                                             {selectedEvent.end && (
                                                 <p className="text-muted-foreground">
-                                                    to {format(new Date(selectedEvent.end), "p")}
+                                                    to {format(new Date(selectedEvent.end), "HH:mm")}
                                                 </p>
                                             )}
                                         </div>
@@ -784,7 +785,7 @@ export default function MySchedulePage() {
                                             <div className="min-w-0">
                                                 <p className="truncate text-sm font-medium">{ev.title}</p>
                                                 <p className="text-xs text-muted-foreground">
-                                                    {ev.start ? format(new Date(ev.start), "EEE d MMM, p") : "TBD"}
+                                                    {ev.start ? format(new Date(ev.start), "EEE d MMM, HH:mm") : "TBD"}
                                                 </p>
                                             </div>
                                             <span

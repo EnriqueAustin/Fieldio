@@ -3,6 +3,7 @@ import { logger } from '../../utils/logger';
 import { notificationService } from '../../services/notifications/notification.service';
 import { config } from '../../config/env';
 import { expireStaleQuotes } from './quote-expiry';
+import { quoteRef } from '../../utils/doc-numbers';
 
 const FOLLOWUP_INTERVAL_DAYS = [3, 7, 14]; // each followup tier
 
@@ -34,6 +35,7 @@ export const estimateFollowupsService = {
                 const viewUrl = token ? `${config.WEB_URL}/estimate/${token}` : `${config.WEB_URL}/estimates/${est.id}`;
                 await notificationService.notifyCustomer(est.customerId, est.companyId, 'ESTIMATE_SENT', {
                     estimateId: est.id,
+                    quoteNumber: quoteRef(est),
                     total: Number(est.total),
                     viewUrl,
                 });

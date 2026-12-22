@@ -17,10 +17,7 @@ import {
     DialogFooter,
 } from "../ui/dialog";
 import { useToast } from "../../hooks/use-toast";
-
-function formatCurrency(val: number) {
-    return new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(val);
-}
+import { formatZAR } from "../../lib/utils";
 
 // The API accepts a fixed enum (CASH | CHECK | EFT | OTHER). We surface a few
 // friendlier labels and map them onto that enum, carrying the human label into
@@ -111,7 +108,7 @@ export function RecordPaymentDialog({
                 title: "Payment recorded",
                 description:
                     data?.overpayment && data.overpayment > 0
-                        ? `${formatCurrency(data.overpayment)} recorded as an overpayment.`
+                        ? `${formatZAR(data.overpayment)} recorded as an overpayment.`
                         : undefined,
             });
         },
@@ -147,13 +144,13 @@ export function RecordPaymentDialog({
                             placeholder="0.00"
                         />
                         <p className="text-xs text-muted-foreground">
-                            Balance outstanding: {formatCurrency(balance)}
+                            Balance outstanding: {formatZAR(balance)}
                         </p>
                         {overpaying && (
                             <div className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
                                 <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                                 <span>
-                                    This is more than the balance — {formatCurrency(amountNum - balance)} will be
+                                    This is more than the balance — {formatZAR(amountNum - balance)} will be
                                     recorded as an overpayment.
                                 </span>
                             </div>

@@ -10,6 +10,7 @@ import { Input } from "../ui/input";
 import { toast } from "../ui/use-toast";
 import { ONLINE_ONLY_MUTATION } from "../../lib/offline-mutations";
 import { patchJobSchedule, useOverlapConfirm } from "./schedule-conflict";
+import { NOTIFY_CUSTOMER_LABEL, useNotifyCustomerPreference } from "./notify-preference";
 
 interface Tech {
     id: string;
@@ -69,7 +70,7 @@ export function ReassignDialog({
     const [scheduledStart, setScheduledStart] = useState(toLocalInput(currentStart));
     const [scheduledEnd, setScheduledEnd] = useState(toLocalInput(currentEnd));
 
-    const [notifyCustomer, setNotifyCustomer] = useState(false);
+    const [notifyCustomer, setNotifyCustomer] = useNotifyCustomerPreference();
 
     // Only an existing visit that moves to a different time is worth telling the customer about.
     const timeMoved =
@@ -102,7 +103,13 @@ export function ReassignDialog({
         },
         onSuccess: async (result) => {
             if (result === "declined") return;
-            toast({ title: isAssigned ? "Job re-assigned" : "Job assigned" });
+            const newTechId = assignmentType === "tech" ? techId || null : null;
+            const newVanId = assignmentType === "van" ? vanId || null : null;
+            const assignmentChanged = newTechId !== (currentTechId ?? null) || newVanId !== (currentVanId ?? null);
+            toast({
+                title: !assignmentChanged ? "Job rescheduled" : isAssigned ? "Job re-assigned" : "Job assigned",
+                description: timeMoved ? (notifyCustomer ? "Customer notice sent (SMS, or email if there is no mobile number)." : "Customer was not notified.") : undefined,
+            });
             await queryClient.invalidateQueries({ queryKey: ["unscheduled-jobs"] });
             onReassigned?.();
             onClose();
@@ -234,7 +241,7 @@ export function ReassignDialog({
                                 onChange={(e) => setNotifyCustomer(e.target.checked)}
                                 className="h-4 w-4 rounded border-border"
                             />
-                            Let the customer know the time has changed
+                            {NOTIFY_CUSTOMER_LABEL}
                         </label>
                     )}
                 </div>

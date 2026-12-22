@@ -20,6 +20,9 @@ model Company {
   settings        Json? // Branding, Modules, Localization
   // Last tax invoice number issued (SARS: sequential, never reused). Bumped atomically.
   invoiceSequence Int      @default(0)
+  // Last quote / job number issued; bumped by BEFORE INSERT triggers on Estimate and Job.
+  estimateSequence Int     @default(0)
+  jobSequence      Int     @default(0)
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -188,6 +191,12 @@ model UserLocationPing {
 // CRM
 // -----------------------------------------------------------------------------
 
+enum CustomerType {
+  RESIDENTIAL
+  COMMERCIAL
+  BODY_CORPORATE
+}
+
 enum CustomerStatus {
   ACTIVE
   LEAD
@@ -215,6 +224,10 @@ model Customer {
   billingAddress String?
   notes          String?
   status         CustomerStatus @default(ACTIVE)
+  customerType   CustomerType   @default(RESIDENTIAL)
+  contactPerson  String?
+  // Null means the company's default payment terms apply.
+  paymentTermsDays Int?
   // CRM / lead pipeline fields
   leadStage      LeadStage      @default(NEW)
   leadSourceId   String?
@@ -338,6 +351,8 @@ model Job {
   techId                String?
   vanId                 String?
   templateId            String?
+  // Per-company sequential number (J-00001), assigned by a DB trigger on insert.
+  number                Int?
   status                JobStatus   @default(REQUESTED)
   priority              JobPriority @default(MEDIUM)
   title                 String
@@ -393,6 +408,7 @@ model Job {
   permits                  Permit[]
   subcontractorAssignments SubcontractorAssignment[]
 
+  @@unique([companyId, number])
   @@index([companyId])
   @@index([techId])
   @@index([vanId])
@@ -463,6 +479,9 @@ model JobChecklist {
   id          String    @id @default(uuid())
   jobId       String
   label       String
+  // Only required items block completion.
+  required    Boolean   @default(false)
+  position    Int       @default(0)
   isCompleted Boolean   @default(false)
   completedAt DateTime?
 
@@ -489,6 +508,10 @@ model Estimate {
   projectId          String?
   customerId         String
   jobId              String?        @unique
+  // Per-company sequential number (Q-00001), assigned by a DB trigger on insert.
+  number             Int?
+  // Job type the converted job gets (drives required forms and checklist).
+  templateId         String?
   status             EstimateStatus @default(DRAFT)
   items              Json? // Snapshot of line items
   // VAT breakdown (null on quotes created before VAT was tracked).
@@ -527,8 +550,10 @@ model Estimate {
   project        Project?         @relation(fields: [projectId], references: [id])
   customer       Customer         @relation(fields: [customerId], references: [id])
   job            Job?             @relation(fields: [jobId], references: [id])
+  template       JobTemplate?     @relation(fields: [templateId], references: [id])
   EstimateOption EstimateOption[]
 
+  @@unique([companyId, number])
   @@index([companyId])
   @@index([status, followupLastSentAt])
 }
@@ -1729,14 +1754,15 @@ model JobTemplate {
   requiredSkills     String[]    @default([])
   // Snapshotted defaults
   defaultLineItems   Json? // [{ name, qty, unitPrice, type }]
-  defaultChecklist   Json? // [{ label }]
+  defaultChecklist   Json? // [{ label, required }]
   defaultDescription String?
   active             Boolean     @default(true)
   createdAt          DateTime    @default(now())
   updatedAt          DateTime    @updatedAt
 
-  company Company @relation(fields: [companyId], references: [id])
-  jobs    Job[]
+  company   Company    @relation(fields: [companyId], references: [id])
+  jobs      Job[]
+  estimates Estimate[]
 
   @@unique([companyId, name])
   @@index([companyId])

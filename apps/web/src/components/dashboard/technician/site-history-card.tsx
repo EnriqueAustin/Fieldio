@@ -57,7 +57,7 @@ export function SiteHistoryCard({ job }: SiteHistoryCardProps) {
                                     <div className="flex flex-wrap items-center justify-between gap-2">
                                         <span className="font-medium">{visit.title}</span>
                                         <span className="text-xs text-muted-foreground">
-                                            {format(new Date(visit.date), "MMM d, yyyy")}
+                                            {format(new Date(visit.date), "d MMM yyyy")}
                                         </span>
                                     </div>
                                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

@@ -32,6 +32,13 @@ statementsRouter.get('/outstanding-customers', officeRead, catchAsync(async (req
     res.status(StatusCodes.OK).json({ status: 'success', data: { customers } });
 }));
 
+statementsRouter.get('/:id/pdf', officeRead, catchAsync(async (req: Request, res: Response) => {
+    const { buffer, filename } = await statementsService.pdf(req.user!.companyId, req.params.id);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+    res.status(StatusCodes.OK).send(buffer);
+}));
+
 // Full statement with recomputed line detail, for the printable HTML view.
 statementsRouter.get('/:id', officeRead, catchAsync(async (req: Request, res: Response) => {
     const statement = await statementsService.detail(req.user!.companyId, req.params.id);

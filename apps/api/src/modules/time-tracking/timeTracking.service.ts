@@ -110,11 +110,13 @@ export async function closeOpenEntries(
     at: Date = new Date(),
     // The one clock that should keep running — used when a transition finds the
     // correct entry already open and must not restart it.
-    exceptId?: string
+    exceptId?: string,
+    // Close only this job's entries (a crew mate's clock on another job stays).
+    onlyJobId?: string
 ): Promise<number> {
     const open = (
         await prisma.timeEntry.findMany({
-            where: { companyId, userId, endTime: null },
+            where: { companyId, userId, endTime: null, ...(onlyJobId ? { jobId: onlyJobId } : {}) },
         })
     ).filter((entry) => entry.id !== exceptId);
 
@@ -130,6 +132,39 @@ export async function closeOpenEntries(
     }
 
     return open.length;
+}
+
+export interface JobTimeSplit {
+    travelSeconds: number;
+    onSiteSeconds: number;
+    /** The clock currently running on this job, if any. */
+    running: { type: 'TRAVEL' | 'WRENCH'; since: Date } | null;
+}
+
+/**
+ * Per job, how long this person spent driving vs working on site (closed
+ * entries only; the running one is reported separately so the phone can tick it).
+ */
+export async function timeSplitByJob(companyId: string, userId: string, jobIds: string[]): Promise<Map<string, JobTimeSplit>> {
+    const split = new Map<string, JobTimeSplit>();
+    if (jobIds.length === 0) return split;
+    const entries = await prisma.timeEntry.findMany({
+        where: { companyId, userId, jobId: { in: jobIds }, type: { in: ['TRAVEL', 'WRENCH'] } },
+        select: { jobId: true, type: true, startTime: true, endTime: true, duration: true },
+    });
+    for (const e of entries) {
+        if (!e.jobId) continue;
+        const row = split.get(e.jobId) ?? { travelSeconds: 0, onSiteSeconds: 0, running: null };
+        if (!e.endTime) {
+            row.running = { type: e.type as 'TRAVEL' | 'WRENCH', since: e.startTime };
+        } else {
+            const seconds = e.duration ?? Math.max(0, Math.round((e.endTime.getTime() - e.startTime.getTime()) / 1000));
+            if (e.type === 'TRAVEL') row.travelSeconds += seconds;
+            else row.onSiteSeconds += seconds;
+        }
+        split.set(e.jobId, row);
+    }
+    return split;
 }
 
 // A forgotten "on site" must not bill three days of labour. Anything still open

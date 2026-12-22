@@ -169,7 +169,7 @@ export function ActiveJobHeader({
                 <CardContent className="px-4 pb-4 pt-0 md:px-6 md:pb-6">
                     <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
                         {blockReason ??
-                            "Complete every checklist item and capture a customer signature before closing this job."}
+                            "Complete the required checklist items and capture a customer signature before closing this job."}
                     </div>
                 </CardContent>
             )}

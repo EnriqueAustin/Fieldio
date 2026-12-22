@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
-import { onlineManager } from "@tanstack/react-query";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import api from "../../../lib/api";
+import { OFFLINE_KEYS } from "../../../lib/offline-mutations";
 import { toast } from "../../ui/use-toast";
 import type { TechnicianJob } from "./types";
 
@@ -19,6 +20,8 @@ const SEND_AFTER_MOVED_M = 150;
 const MIN_GAP_MS = 10_000;
 /** Hidden longer than this → stop the GPS; resume when visible again. */
 const HIDDEN_STOP_MS = 2 * 60_000;
+/** Re-check after this long when the status change is still in flight. */
+const STATUS_PENDING_RETRY_MS = 2_000;
 /** Fixes coarser than this would make the customer's map jump around. */
 const MAX_ACCURACY_M = 2_000;
 const EXPLAINER_KEY = "fieldio.location-explainer-shown";
@@ -89,6 +92,7 @@ function showExplainerOnce() {
  * in the field console with the tech's (optimistically updated) job list.
  */
 export function useLocationSharing(jobs: TechnicianJob[]) {
+    const queryClient = useQueryClient();
     const enRouteJobId = jobs.find((job) => job.status === "EN_ROUTE")?.id ?? null;
 
     useEffect(() => {
@@ -107,6 +111,7 @@ export function useLocationSharing(jobs: TechnicianJob[]) {
         let inFlight = false;
         let denied = false;
         let disposed = false;
+        let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
         const send = (position: GeolocationPosition) => {
             const { coords } = position;
@@ -120,6 +125,13 @@ export function useLocationSharing(jobs: TechnicianJob[]) {
             }
             // A live position is worthless later: offline fixes are dropped, never queued.
             if (inFlight || !onlineManager.isOnline()) return;
+            // The EN_ROUTE flip is optimistic: until the server has recorded it, a
+            // ping is refused with a 409 and that first fix of the trip is lost.
+            if (queryClient.isMutating({ mutationKey: OFFLINE_KEYS.status }) > 0) {
+                if (retryTimer) clearTimeout(retryTimer);
+                retryTimer = setTimeout(() => send(position), STATUS_PENDING_RETRY_MS);
+                return;
+            }
             inFlight = true;
             api.post("/tracking/ping", {
                 lat: coords.latitude,
@@ -207,10 +219,11 @@ export function useLocationSharing(jobs: TechnicianJob[]) {
         return () => {
             disposed = true;
             stopWatching();
+            if (retryTimer) clearTimeout(retryTimer);
             if (hiddenTimer) clearTimeout(hiddenTimer);
             document.removeEventListener("visibilitychange", onVisibility);
             permission?.removeEventListener("change", onPermissionChange);
             setStatus("off");
         };
-    }, [enRouteJobId]);
+    }, [enRouteJobId, queryClient]);
 }

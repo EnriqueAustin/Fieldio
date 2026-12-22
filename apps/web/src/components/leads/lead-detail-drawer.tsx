@@ -10,6 +10,7 @@ import { Textarea } from "../ui/textarea";
 import api from "../../lib/api";
 import { useAuthStore } from "../../store/auth";
 import { STAGES, NOTE_TYPES, formatRand, type Lead, type LeadSource } from "./types";
+import { formatDateTime } from "../../lib/utils";
 
 interface Note {
     id: string;
@@ -209,7 +210,7 @@ export function LeadDetailDrawer({ lead, onClose, onConvert }: Props) {
                             <div key={n.id} className="rounded-lg border p-2.5 text-sm">
                                 <div className="flex justify-between text-[11px] text-slate-400 uppercase tracking-wide">
                                     <span>{NOTE_TYPES.find((t) => t.value === n.type)?.label ?? n.type}</span>
-                                    <span>{new Date(n.createdAt).toLocaleString("en-ZA")}</span>
+                                    <span>{formatDateTime(n.createdAt)}</span>
                                 </div>
                                 <div className="mt-1 whitespace-pre-wrap">{n.body}</div>
                                 {n.user && (

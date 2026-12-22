@@ -5,7 +5,12 @@ import api from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { AlertCircle, Mail, CheckCircle2, ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { formatDistanceToNowStrict } from "date-fns";
+import { differenceInCalendarDays } from "date-fns";
+import { toast } from "@/components/ui/use-toast";
+import { AutoRemindersBanner } from "@/components/invoices/auto-reminders-banner";
+import { formatMoney } from "@/components/dashboard/shared";
+
+const CHANNEL_LABEL: Record<string, string> = { EMAIL: "email", SMS: "SMS", WHATSAPP: "WhatsApp" };
 
 interface OverdueInvoice {
     id: string;
@@ -59,10 +64,21 @@ export default function OverdueInvoicesPage() {
     const sendReminder = async (id: string) => {
         setSending((prev) => new Set(prev).add(id));
         try {
-            await api.post(`/finance/invoices/${id}/reminder`);
+            const res = await api.post(`/finance/invoices/${id}/reminder`);
+            const result = res.data?.data ?? {};
+            if (!result.sent) {
+                toast({ title: "Reminder not sent", description: result.error ?? "Nothing was sent.", variant: "destructive" });
+                return;
+            }
             setSent((prev) => new Set(prev).add(id));
-        } catch (e) {
-            console.error(e);
+            const how = (result.channels ?? []).map((c: string) => CHANNEL_LABEL[c] ?? c).join(" and ");
+            toast({ title: "Overdue reminder sent", description: how ? `Sent by ${how}.` : undefined });
+        } catch (e: any) {
+            toast({
+                title: "Reminder not sent",
+                description: e?.response?.data?.message ?? "Please try again.",
+                variant: "destructive",
+            });
         } finally {
             setSending((prev) => { const next = new Set(prev); next.delete(id); return next; });
         }
@@ -71,11 +87,25 @@ export default function OverdueInvoicesPage() {
     const sendBulkReminders = async () => {
         setBulkSending(true);
         try {
-            await api.post("/finance/invoices/bulk-reminder", { ids: Array.from(selected) });
-            setSent((prev) => new Set([...prev, ...selected]));
-            setSelected(new Set());
-        } catch (e) {
-            console.error(e);
+            const res = await api.post("/finance/invoices/bulk-reminder", { ids: Array.from(selected) });
+            const results: { id: string; sent: boolean; error?: string }[] = res.data?.data?.results ?? [];
+            const ok = results.filter((r) => r.sent).map((r) => r.id);
+            const failed = results.filter((r) => !r.sent);
+            setSent((prev) => new Set([...prev, ...ok]));
+            setSelected(new Set(failed.map((r) => r.id)));
+            toast({
+                title: `${ok.length} reminder${ok.length === 1 ? "" : "s"} sent`,
+                description: failed.length
+                    ? `${failed.length} not sent (still selected): ${failed[0].error ?? "no email or mobile number"}`
+                    : undefined,
+                variant: failed.length ? "destructive" : undefined,
+            });
+        } catch (e: any) {
+            toast({
+                title: "Reminders not sent",
+                description: e?.response?.data?.message ?? "Please try again.",
+                variant: "destructive",
+            });
         } finally {
             setBulkSending(false);
         }
@@ -107,7 +137,7 @@ export default function OverdueInvoicesPage() {
                     <h1 className="page-title">Overdue Invoices</h1>
                     <p className="page-subtitle">
                         {invoices.length} overdue invoice{invoices.length !== 1 ? "s" : ""} totalling{" "}
-                        <span className="font-semibold text-rose-600">R{totalOverdue.toFixed(2)}</span>
+                        <span className="font-semibold text-rose-600">{formatMoney(totalOverdue)}</span>
                     </p>
                 </div>
                 {selected.size > 0 && (
@@ -121,6 +151,8 @@ export default function OverdueInvoicesPage() {
                     </Button>
                 )}
             </div>
+
+            <AutoRemindersBanner />
 
             {invoices.length === 0 ? (
                 <div className="surface-card p-12 text-center">
@@ -145,7 +177,8 @@ export default function OverdueInvoicesPage() {
                     </div>
                     <div className="divide-y divide-border/60">
                         {invoices.map((inv) => {
-                            const overdueDays = formatDistanceToNowStrict(new Date(inv.dueDate), { addSuffix: true });
+                            const daysLate = Math.max(1, differenceInCalendarDays(new Date(), new Date(inv.dueDate)));
+                            const overdueDays = `${daysLate} day${daysLate === 1 ? "" : "s"} late`;
                             const isSent = sent.has(inv.id);
                             const isSending = sending.has(inv.id);
 
@@ -164,7 +197,7 @@ export default function OverdueInvoicesPage() {
                                         <div className="min-w-0 flex-1">
                                             <div className="flex items-center gap-2">
                                                 <Link
-                                                    href={`/jobs/${inv.job.id}`}
+                                                    href={`/invoices/${inv.id}`}
                                                     className="text-sm font-medium truncate hover:text-blue-600"
                                                 >
                                                     {inv.invoiceNumber || inv.id.slice(0, 8)}
@@ -180,10 +213,10 @@ export default function OverdueInvoicesPage() {
                                     </div>
                                     <div className="text-right shrink-0">
                                         <div className="font-semibold text-sm text-rose-600">
-                                            R{Number(inv.balance).toFixed(2)}
+                                            {formatMoney(Number(inv.balance))}
                                         </div>
                                         <div className="text-[10px] text-muted-foreground">
-                                            of R{Number(inv.total).toFixed(2)}
+                                            of {formatMoney(Number(inv.total))}
                                         </div>
                                     </div>
                                     <div className="shrink-0">

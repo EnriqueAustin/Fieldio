@@ -263,8 +263,11 @@ export function WeekBoard({
                           className="block w-full cursor-grab rounded border-l-[3px] bg-card px-1.5 py-1 text-left text-[11px] leading-tight shadow-sm ring-1 ring-border transition hover:ring-slate-400 active:cursor-grabbing"
                           style={{ borderLeftColor: ev.backgroundColor }}
                         >
-                          <span className="block font-semibold tabular-nums">
+                          <span className="flex items-center gap-1 font-semibold tabular-nums">
                             {format(new Date(ev.start), "HH:mm")}
+                            {ev.extendedProps.priority === "EMERGENCY" ? (
+                              <span className="shrink-0 rounded bg-rose-600 px-1 text-[9px] font-bold uppercase leading-4 text-white">Emergency</span>
+                            ) : null}
                           </span>
                           <span className="block truncate">{ev.title}</span>
                         </button>

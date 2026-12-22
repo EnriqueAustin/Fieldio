@@ -180,3 +180,17 @@ describe('GET /finance/export/sage/expenses', () => {
         expect(rows(res.text)[0].at(-1)).toBe('Yes');
     });
 });
+
+describe('GET /finance/export/sage/customers', () => {
+    it('leaves archived customers out of the export', async () => {
+        fakePrisma.customer.seed([
+            { id: 'c_active', companyId: COMPANY, name: 'Acme', email: 'a@x.test', phone: null, status: 'ACTIVE', deletedAt: null, properties: [] },
+            { id: 'c_old', companyId: COMPANY, name: 'Gone Ltd', email: 'g@x.test', phone: null, status: 'ARCHIVED', deletedAt: null, properties: [] },
+        ]);
+        const res = await request(app).get('/finance/export/sage/customers').set('Authorization', office());
+
+        expect(res.status).toBe(200);
+        expect(res.text).toContain('Acme');
+        expect(res.text).not.toContain('Gone Ltd');
+    });
+});

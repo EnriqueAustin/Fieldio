@@ -1,4 +1,7 @@
 import { localYmd, zonedInstant } from '../portal/portal-reschedule';
+import { isSaPublicHoliday } from './sa-public-holidays';
+
+const SA_TIME_ZONE = 'Africa/Johannesburg';
 
 /** One day's opening hours as stored in company settings ("HH:MM"). */
 export interface DayHours {
@@ -55,6 +58,8 @@ export function computeBookingWindows(opts: {
 
     for (let i = 0; i <= horizonDays; i++) {
         const day = new Date(Date.UTC(today.y, today.m, today.d + i));
+        // Online booking is not an emergency service: public holidays are never offered.
+        if (timeZone === SA_TIME_ZONE && isSaPublicHoliday(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate())) continue;
         const hours = businessHours[DAY_KEYS[day.getUTCDay()]];
         if (!hours?.open) continue;
         const open = toMinutes(hours.start);

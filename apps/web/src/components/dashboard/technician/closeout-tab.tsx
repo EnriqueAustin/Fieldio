@@ -8,6 +8,8 @@ import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { LiveTimer } from "./live-timer";
 import { SignaturePad } from "./signature-pad";
+import { FieldPaymentStep } from "./field-payment-step";
+import { JobTimeBreakdown } from "./job-time-breakdown";
 import type { TechnicianJob } from "./types";
 
 interface CloseoutTabProps {
@@ -99,13 +101,15 @@ export function CloseoutTab({
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100">
                         <Clock className="h-5 w-5 text-slate-600" />
                     </span>
-                    {job.actualStart ? (
+                    {job.timeSplit && (job.timeSplit.travelSeconds > 0 || job.timeSplit.onSiteSeconds > 0 || job.timeSplit.running) ? (
+                        <JobTimeBreakdown split={job.timeSplit} />
+                    ) : job.actualStart ? (
                         <div className="min-w-0">
                             <div className="text-xl font-semibold tabular-nums text-slate-900">
                                 <LiveTimer start={job.actualStart} end={job.actualEnd} />
                             </div>
                             <div className="text-xs text-muted-foreground">
-                                {job.actualEnd ? "Total time on job" : "Clock running"} · started{" "}
+                                {job.actualEnd ? "Time since you set off" : "Clock running"} · started{" "}
                                 {format(new Date(job.actualStart), "HH:mm")}
                             </div>
                         </div>
@@ -126,10 +130,10 @@ export function CloseoutTab({
                             title="Checklist"
                             status={
                                 checklistRequired === 0
-                                    ? "No checklist on this job."
+                                    ? "No required checklist steps."
                                     : checklistDone
-                                    ? `All ${checklistRequired} steps done.`
-                                    : `${checklistCompleted} of ${checklistRequired} done. Finish the rest on the Work tab.`
+                                    ? `All ${checklistRequired} required steps done.`
+                                    : `${checklistCompleted} of ${checklistRequired} required steps done. Finish the rest on the Work tab.`
                             }
                         />
 
@@ -217,7 +221,6 @@ export function CloseoutTab({
                         {/* Money step: invoice + pay link in one tap. No amounts shown to the tech. */}
                         <Step
                             n={4}
-                            last
                             done={Boolean(invoicedAt)}
                             title="Invoice and payment link"
                             status={
@@ -240,6 +243,22 @@ export function CloseoutTab({
                                     ? "Re-send payment link"
                                     : "Send invoice & pay link"}
                             </Button>
+                        </Step>
+
+                        <Step
+                            n={5}
+                            last
+                            done={Boolean(job.invoicePaid)}
+                            title="Paid on site"
+                            status={
+                                job.invoicePaid
+                                    ? "Payment recorded. The invoice is paid."
+                                    : canInvoice
+                                    ? "Took cash, an EFT or a card machine payment? Record it so the office doesn't chase the customer."
+                                    : "Available once the checklist and sign-off are done."
+                            }
+                        >
+                            {!job.invoicePaid && <FieldPaymentStep jobId={job.id} enabled={canInvoice} />}
                         </Step>
                     </ol>
                 </CardContent>

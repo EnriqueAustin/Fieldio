@@ -74,6 +74,7 @@ import { notificationTemplatesRouter } from './routes/notificationTemplates';
 import { publicTrackerRouter } from './routes/scheduling';
 import { searchRouter } from './routes/search';
 import { pushRouter } from './routes/push';
+import { notificationFeedRouter } from './routes/notificationFeed';
 const app = express();
 const httpServer = createServer(app);
 
@@ -210,6 +211,7 @@ app.use('/branches', branchesRouter);
 app.use('/notification-templates', notificationTemplatesRouter);
 app.use('/search', searchRouter);
 app.use('/push', pushRouter);
+app.use('/notifications', notificationFeedRouter);
 
 // Error handling
 app.use(errorHandler);

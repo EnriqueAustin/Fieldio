@@ -1,3 +1,6 @@
+// Kept local: scripts/test.ts loads this file under node without path resolution.
+const plainSpaces = (text: string) => text.replace(/[\u00a0\u202f]/g, ' ');
+
 export type CompanySettings = {
     regional: {
         homeMarket: 'ZA' | 'INTERNATIONAL';
@@ -459,8 +462,10 @@ export const formatCurrency = (
     amount: number,
     settings: Pick<CompanySettings, 'regional'>
 ) =>
-    new Intl.NumberFormat(settings.regional.locale, {
-        style: 'currency',
-        currency: settings.regional.currency,
-        maximumFractionDigits: 2,
-    }).format(amount);
+    plainSpaces(
+        new Intl.NumberFormat(settings.regional.locale, {
+            style: 'currency',
+            currency: settings.regional.currency,
+            maximumFractionDigits: 2,
+        }).format(amount)
+    );

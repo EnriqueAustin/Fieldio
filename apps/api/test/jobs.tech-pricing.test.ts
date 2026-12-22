@@ -35,6 +35,7 @@ const TECH_ID = 'tech_1';
 const PB_ID = '55555555-5555-4555-8555-555555555555';
 const tech = authHeader({ role: 'TECHNICIAN', userId: TECH_ID });
 const office = authHeader({ role: 'OFFICE', userId: 'office_1' });
+const dispatcher = authHeader({ role: 'DISPATCHER', userId: 'disp_1' });
 
 beforeEach(() => {
     fakePrisma.$reset();
@@ -101,6 +102,17 @@ describe('technician line-item pricing', () => {
 
         const after = await request(app).get('/jobs/job_1').set('Authorization', office);
         expect(after.body.data.job.lineItems[0].needsPricing).toBe(false);
+    });
+
+    it('keeps the cost off the line a dispatcher adds, but not off the office response', async () => {
+        const byDispatcher = await addLine(dispatcher, { name: 'x', quantity: 1, priceBookItemId: PB_ID });
+        expect(byDispatcher.status).toBe(201);
+        expect(byDispatcher.body.data.item.unitPrice).toBe(450);
+        expect(byDispatcher.body.data.item).not.toHaveProperty('unitCost');
+        expect(Number(fakePrisma.jobLineItem.rows[0].unitCost)).toBe(210);
+
+        const byOffice = await addLine(office, { name: 'x', quantity: 1, priceBookItemId: PB_ID });
+        expect(byOffice.body.data.item.unitCost).toBe(210);
     });
 
     it('refuses line pricing by a technician and on another company job', async () => {

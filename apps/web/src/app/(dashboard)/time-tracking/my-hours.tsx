@@ -4,7 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Clock, Car, Wrench, Loader2, Briefcase, Info } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { cn } from '@/lib/utils';
+import { cn, formatTime } from '@/lib/utils';
 import api from '@/lib/api';
 
 type JobBreakdown = { jobId: string | null; title: string; travel: number; onSite: number };
@@ -160,7 +160,7 @@ function ActiveClock({ active }: { active: NonNullable<Summary['active']> }) {
                     {formatHours(elapsed)}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                    Since {new Date(active.startTime).toLocaleTimeString('en-ZA', { hour: '2-digit', minute: '2-digit' })}
+                    Since {formatTime(active.startTime)}
                 </p>
             </CardContent>
         </Card>

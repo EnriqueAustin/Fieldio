@@ -9,6 +9,7 @@ analyticsRouter.use(requireUser);
 analyticsRouter.use(restrictTo('ADMIN', 'OFFICE', 'ACCOUNTANT'));
 
 analyticsRouter.get('/dashboard', catchAsync(analyticsController.getDashboard));
+analyticsRouter.get('/period-summary', catchAsync(analyticsController.getPeriodSummary));
 analyticsRouter.get('/job-costing', catchAsync(analyticsController.getJobCosting));
 analyticsRouter.get('/timesheet', catchAsync(analyticsController.getTimesheet));
 analyticsRouter.get('/tech-earnings', catchAsync(analyticsController.getTechEarnings));

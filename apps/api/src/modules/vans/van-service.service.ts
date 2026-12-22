@@ -4,6 +4,7 @@ import { notificationService } from '../../services/notifications/notification.s
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
+import { formatDateInTimeZone } from '../../utils/timezone';
 
 const logSchema = z.object({
     type: z.enum(['ODOMETER', 'SERVICE', 'FUEL', 'REPAIR']).default('SERVICE'),
@@ -90,8 +91,8 @@ export const vanServiceService = {
             if (van.nextServiceAt && van.nextServiceAt <= soon) {
                 const overdue = van.nextServiceAt < now;
                 reasons.push(overdue
-                    ? `service was due ${van.nextServiceAt.toLocaleDateString()}`
-                    : `service due by ${van.nextServiceAt.toLocaleDateString()}`);
+                    ? `service was due ${formatDateInTimeZone(van.nextServiceAt)}`
+                    : `service due by ${formatDateInTimeZone(van.nextServiceAt)}`);
             }
             // Odometer-based
             if (van.nextServiceKm != null && van.odometerKm != null) {

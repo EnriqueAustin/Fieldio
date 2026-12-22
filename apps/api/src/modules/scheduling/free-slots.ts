@@ -113,7 +113,14 @@ const parseDay = (date: string) => {
 export async function findFreeSlots(
   companyId: string,
   durationMin: number,
-  opts: { date?: string; techId?: string; now?: Date } = {},
+  opts: {
+    date?: string;
+    techId?: string;
+    now?: Date;
+    perDay?: number;
+    limit?: number;
+    minNoticeMin?: number;
+  } = {},
 ) {
   const now = opts.now ?? new Date();
   const day = opts.date ? parseDay(opts.date) : undefined;
@@ -215,6 +222,9 @@ export async function findFreeSlots(
     busyByTech,
     horizonDays,
     ...(day ? { startDay: day, perDay: 48, limit: 48 } : {}),
+    ...(opts.perDay !== undefined ? { perDay: opts.perDay } : {}),
+    ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+    ...(opts.minNoticeMin !== undefined ? { minNoticeMin: opts.minNoticeMin } : {}),
   });
   const nameOf = new Map(
     techs.map((t) => [

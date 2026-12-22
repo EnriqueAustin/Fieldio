@@ -28,6 +28,7 @@ export type BoardEvent = {
         address?: string;
         techName?: string | null;
         vanName?: string | null;
+        priority?: string | null;
     };
 };
 
@@ -36,7 +37,9 @@ export const JOB_DRAG_MIME = "application/x-fieldio-job";
 const BOARD_DRAG_MIME = "application/x-fieldio-board-event";
 
 const LABEL_WIDTH = 160;
-const HOUR_WIDTH = 96;
+const MAX_HOUR_WIDTH = 140;
+// Narrower than this and hour labels collide; below it the board scrolls instead of shrinking.
+const MIN_HOUR_WIDTH = 44;
 const ROW_HEIGHT = 48;
 const LANE_PADDING = 6;
 const SNAP_MINUTES = 15;
@@ -126,6 +129,15 @@ export function DispatchBoard({
     const [ghost, setGhost] = useState<Ghost | null>(null);
     const dragRef = useRef<DragState | null>(null);
     const laneRefs = useRef(new Map<string, HTMLDivElement>());
+    const scrollRef = useRef<HTMLDivElement | null>(null);
+    const [availableWidth, setAvailableWidth] = useState(0);
+    useEffect(() => {
+        const node = scrollRef.current;
+        if (!node || typeof ResizeObserver === "undefined") return;
+        const observer = new ResizeObserver(([entry]) => setAvailableWidth(entry.contentRect.width));
+        observer.observe(node);
+        return () => observer.disconnect();
+    }, []);
 
     const midnight = useMemo(() => new Date(date.getFullYear(), date.getMonth(), date.getDate()), [date]);
 
@@ -140,7 +152,12 @@ export function DispatchBoard({
     // Business hours ±1h (07:00–18:00 shaded when closed), widened to fit the day of jobs.
     const range = useMemo(() => boardTimeWindow(hours, parsed, date), [hours, parsed, date]);
     const totalMin = range.endMin - range.startMin;
-    const trackWidth = (totalMin / 60) * HOUR_WIDTH;
+    // The hours fit the space the panel gives the board, so opening the map doesn't cut the day to 3 hours.
+    const hourWidth = Math.min(
+        MAX_HOUR_WIDTH,
+        Math.max(MIN_HOUR_WIDTH, (availableWidth - LABEL_WIDTH) / (totalMin / 60))
+    );
+    const trackWidth = (totalMin / 60) * hourWidth;
     const pct = (min: number) => ((min - range.startMin) / totalMin) * 100;
     const atMinutes = (min: number) => new Date(midnight.getTime() + min * 60000);
 
@@ -315,6 +332,7 @@ export function DispatchBoard({
 
     return (
         <div
+            ref={scrollRef}
             className="h-full overflow-auto rounded-2xl border border-border bg-background"
             aria-busy={pending}
             aria-label={`Dispatch board for ${format(date, "EEEE d MMMM yyyy")}`}
@@ -485,6 +503,9 @@ export function DispatchBoard({
                                                     aria-hidden
                                                 />
                                                 <span className="truncate tabular-nums opacity-90">{timeLabel}</span>
+                                                {event.extendedProps.priority === "EMERGENCY" ? (
+                                                    <span className="shrink-0 rounded bg-rose-600 px-1 text-[9px] font-bold uppercase leading-4 text-white">Emergency</span>
+                                                ) : null}
                                             </span>
                                             <span className="truncate font-semibold">{event.title}</span>
                                             {customer ? <span className="truncate opacity-90">{customer}</span> : null}

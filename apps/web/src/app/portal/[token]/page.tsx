@@ -3,8 +3,11 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import { FileText, Briefcase, Clock, CheckCircle2, XCircle, AlertCircle, CreditCard, CalendarClock, Wallet } from "lucide-react";
-import { API_BASE, rand, telHref } from "./portal-shared";
+import { FileText, Briefcase, Clock, CheckCircle2, XCircle, AlertCircle, CreditCard, CalendarClock, Wallet, Phone, Mail, ChevronRight } from "lucide-react";
+import { API_BASE, apiErrorMessage, formatDate, quoteRef, rand, telHref } from "./portal-shared";
+import { JobDetailSheet } from "./job-detail-sheet";
+import { QuoteLines } from "./quote-lines";
+import type { QuoteLine } from "./quote-lines";
 import { FinancingSheet, FinancingStatusNote, lowestMonthly } from "./financing-sheet";
 import type { FinancingApplicationSummary, FinancingOffer } from "./financing-sheet";
 import { RescheduleSheet, formatWindow } from "./reschedule-sheet";
@@ -17,6 +20,24 @@ const DECLINE_REASONS = [
     { value: "TIMING", label: "Bad timing" },
     { value: "OTHER", label: "Other reason" },
 ];
+
+const SIGNATURE_EXPORT_WIDTH = 400;
+const SIGNATURE_MAX_CHARS = 200_000;
+
+/** Downscaled export so the upload stays small on mobile data; JPEG only if the PNG is still large. */
+function exportSignature(canvas: HTMLCanvasElement): string {
+    const scale = Math.min(1, SIGNATURE_EXPORT_WIDTH / canvas.width);
+    const small = document.createElement("canvas");
+    small.width = Math.round(canvas.width * scale);
+    small.height = Math.round(canvas.height * scale);
+    const ctx = small.getContext("2d");
+    if (!ctx) return canvas.toDataURL("image/jpeg", 0.7);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, small.width, small.height);
+    ctx.drawImage(canvas, 0, 0, small.width, small.height);
+    const png = small.toDataURL("image/png");
+    return png.length <= SIGNATURE_MAX_CHARS ? png : small.toDataURL("image/jpeg", 0.7);
+}
 
 /** Lightweight finger/mouse signature pad for the public portal (no app deps). */
 function PortalSignaturePad({ onChange }: { onChange: (value: string | null) => void }) {
@@ -66,7 +87,7 @@ function PortalSignaturePad({ onChange }: { onChange: (value: string | null) => 
     const end = () => {
         if (!drawing.current) return;
         drawing.current = false;
-        onChange(hasStroke.current ? canvasRef.current!.toDataURL("image/png") : null);
+        onChange(hasStroke.current ? exportSignature(canvasRef.current!) : null);
     };
     const clear = () => {
         const canvas = canvasRef.current;
@@ -99,18 +120,20 @@ function PortalSignaturePad({ onChange }: { onChange: (value: string | null) => 
 }
 
 interface PortalData {
-    company?: { name: string | null; phone: string | null };
+    company?: { name: string | null; phone: string | null; email: string | null; logoDataUrl: string | null };
     customer: { id: string; name: string; email: string | null; phone: string | null };
     jobs: Array<{
         id: string; title: string; status: string; priority: string;
         scheduledStart: string | null; scheduledEnd?: string | null; canReschedule?: boolean; actualEnd: string | null; createdAt: string;
         property: { addressLine1: string; city: string };
-        tech: { firstName: string | null; lastName: string | null } | null;
+        tech: { firstName: string | null } | null;
     }>;
     estimates: Array<{
-        id: string; status: string;
+        id: string; number?: number | null; status: string;
         subtotal: string | null; tax: string | null; taxRate: string | null; taxLabel: string | null;
         total: string; validUntil: string | null; createdAt: string;
+        items: QuoteLine[];
+        options: Array<{ id: string; name: string; description: string | null; total: string; accepted: boolean; items: QuoteLine[] }>;
         financingOffers?: FinancingOffer[];
         financingApplication?: FinancingApplicationSummary | null;
     }>;
@@ -146,7 +169,8 @@ export default function CustomerPortalPage() {
     const params = useParams();
     const token = params.token as string;
     const [data, setData] = useState<PortalData | null>(null);
-    const [error, setError] = useState<string | null>(null);
+    const [error, setError] = useState<{ message: string; company: { name: string | null; phone: string | null; email: string | null } | null } | null>(null);
+    const [jobDetailId, setJobDetailId] = useState<string | null>(null);
     const [tab, setTab] = useState<"jobs" | "invoices" | "estimates">("jobs");
 
     // Quote approval flow state
@@ -166,9 +190,18 @@ export default function CustomerPortalPage() {
 
     const load = useCallback(() => {
         fetch(`${API_BASE}/public/portal/${token}`)
-            .then(r => { if (!r.ok) throw new Error("Invalid or expired link"); return r.json(); })
-            .then(r => setData(r.data))
-            .catch(e => setError(e.message));
+            .then(async r => {
+                const body = await r.json().catch(() => null);
+                if (!r.ok) {
+                    setError({
+                        message: r.status === 410 ? "This link has expired." : "This link isn't valid.",
+                        company: body?.company ?? null,
+                    });
+                    return;
+                }
+                setData(body.data);
+            })
+            .catch(() => setError({ message: "We couldn't load your portal. Check your connection and try again.", company: null }));
     }, [token]);
 
     useEffect(() => { load(); }, [load]);
@@ -190,7 +223,7 @@ export default function CustomerPortalPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ signerName: signerName.trim(), signatureUrl: signatureDataUrl }),
             });
-            if (!r.ok) throw new Error((await r.json().catch(() => null))?.message || "Could not approve quote");
+            if (!r.ok) throw new Error(apiErrorMessage(await r.json().catch(() => null), "Could not approve quote"));
             closeApproval();
             load();
         } catch (e: any) {
@@ -217,7 +250,7 @@ export default function CustomerPortalPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ reason: declineReason || undefined, note: declineNote.trim() || undefined }),
             });
-            if (!r.ok) throw new Error((await r.json().catch(() => null))?.message || "Could not decline quote");
+            if (!r.ok) throw new Error(apiErrorMessage(await r.json().catch(() => null), "Could not decline quote"));
             closeDecline();
             load();
         } catch (e: any) {
@@ -228,10 +261,28 @@ export default function CustomerPortalPage() {
     };
 
     if (error) return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-50">
-            <div className="text-center p-8"><XCircle className="h-12 w-12 mx-auto text-rose-400 mb-4" />
+        <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+            <div className="w-full max-w-sm text-center py-8">
+                <XCircle className="h-12 w-12 mx-auto text-rose-400 mb-4" />
                 <h1 className="text-xl font-semibold mb-2">Portal unavailable</h1>
-                <p className="text-muted-foreground">{error}</p>
+                <p className="text-muted-foreground">{error.message}</p>
+                <p className="mt-2 text-sm text-slate-700">
+                    {error.company?.name ? `Please contact ${error.company.name} and ask for a new link.` : "Please contact the company that sent you this link and ask for a new one."}
+                </p>
+                {(error.company?.phone || error.company?.email) && (
+                    <div className="mt-5 space-y-2">
+                        {error.company.phone && (
+                            <a href={telHref(error.company.phone)} className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-medium text-white hover:bg-slate-800">
+                                <Phone className="h-4 w-4" /> Call {error.company.phone}
+                            </a>
+                        )}
+                        {error.company.email && (
+                            <a href={`mailto:${error.company.email}?subject=${encodeURIComponent("Please send me a new portal link")}`} className="flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-white px-4 py-3 text-sm font-medium text-slate-900 hover:bg-slate-50">
+                                <Mail className="h-4 w-4" /> Email {error.company.email}
+                            </a>
+                        )}
+                    </div>
+                )}
             </div>
         </div>
     );
@@ -244,6 +295,10 @@ export default function CustomerPortalPage() {
 
     const companyName = data.company?.name ?? null;
     const companyPhone = data.company?.phone ?? null;
+    const companyLogo = data.company?.logoDataUrl ?? null;
+    const outstanding = data.invoices.filter(i => i.status !== "PAID").reduce((sum, i) => sum + Number(i.balance), 0);
+    const approvingEstimate = approvingId ? data.estimates.find(e => e.id === approvingId) : undefined;
+    const jobDetail = jobDetailId ? data.jobs.find(j => j.id === jobDetailId) : undefined;
     const financingEstimate = financingId ? data.estimates.find(e => e.id === financingId) : undefined;
     const rescheduleJob = rescheduleId ? data.jobs.find(j => j.id === rescheduleId) : undefined;
 
@@ -252,7 +307,13 @@ export default function CustomerPortalPage() {
             <header className="bg-white border-b border-border">
                 <div className="max-w-4xl mx-auto px-4 py-6">
                     <div className="flex items-center justify-between gap-3">
-                        <p className="text-xs text-muted-foreground uppercase tracking-wider">{companyName ? `${companyName} · Customer Portal` : "Customer Portal"}</p>
+                        <div className="flex min-w-0 items-center gap-3">
+                            {companyLogo && (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={companyLogo} alt={companyName ? `${companyName} logo` : "Company logo"} className="h-10 max-w-[120px] object-contain" />
+                            )}
+                            <p className="min-w-0 text-xs text-muted-foreground uppercase tracking-wider">{companyName ? `${companyName} · Customer Portal` : "Customer Portal"}</p>
+                        </div>
                         {companyPhone && (
                             <a href={telHref(companyPhone)} className="text-xs font-medium text-emerald-700 hover:underline">{companyPhone}</a>
                         )}
@@ -278,7 +339,7 @@ export default function CustomerPortalPage() {
                     <div className="bg-white rounded-xl border border-border p-5">
                         <div className="flex items-center gap-3"><CreditCard className="h-5 w-5 text-amber-600" /><div>
                             <p className="text-2xl font-semibold">
-                                R {data.invoices.filter(i => i.status !== "PAID").reduce((s, i) => s + Number(i.balance), 0).toFixed(2)}
+                                {rand(outstanding)}
                             </p>
                             <p className="text-xs text-muted-foreground">Outstanding</p>
                         </div></div>
@@ -298,11 +359,11 @@ export default function CustomerPortalPage() {
                     <div className="space-y-3">
                         {data.jobs.map(j => (
                             <div key={j.id} className="bg-white rounded-xl border border-border p-5">
-                                <div className="flex justify-between items-start">
-                                    <div>
-                                        <p className="font-medium">{j.title}</p>
+                                <div className="flex justify-between items-start gap-3">
+                                    <div className="min-w-0">
+                                        <p className="font-medium break-words">{j.title}</p>
                                         <p className="text-sm text-muted-foreground mt-0.5">{j.property.addressLine1}, {j.property.city}</p>
-                                        {j.tech && <p className="text-xs text-muted-foreground mt-1">Tech: {[j.tech.firstName, j.tech.lastName].filter(Boolean).join(" ")}</p>}
+                                        {j.tech?.firstName && <p className="text-xs text-muted-foreground mt-1">Technician: {j.tech.firstName}</p>}
                                     </div>
                                     <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${statusColors[j.status] || ""}`}>
                                         {statusIcon[j.status]}{j.status.replace("_", " ")}
@@ -314,14 +375,22 @@ export default function CustomerPortalPage() {
                                         {formatWindow(j.scheduledStart, j.scheduledEnd ?? null)}
                                     </p>
                                 )}
-                                {j.canReschedule && (
+                                <div className="mt-3 flex flex-col gap-2 sm:flex-row">
                                     <button
-                                        onClick={() => setRescheduleId(j.id)}
-                                        className="mt-3 w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg border border-border px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                                        onClick={() => setJobDetailId(j.id)}
+                                        className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg border border-border px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
                                     >
-                                        <CalendarClock className="h-4 w-4" /> Reschedule
+                                        View details <ChevronRight className="h-4 w-4" />
                                     </button>
-                                )}
+                                    {j.canReschedule && (
+                                        <button
+                                            onClick={() => setRescheduleId(j.id)}
+                                            className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg border border-border px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                                        >
+                                            <CalendarClock className="h-4 w-4" /> Reschedule
+                                        </button>
+                                    )}
+                                </div>
                             </div>
                         ))}
                         {data.jobs.length === 0 && <p className="text-center py-12 text-sm text-muted-foreground">No jobs found</p>}
@@ -330,21 +399,27 @@ export default function CustomerPortalPage() {
 
                 {tab === "invoices" && (
                     <div className="space-y-3">
-                        {data.invoices.map(inv => (
-                            <div key={inv.id} className="bg-white rounded-xl border border-border p-5 flex justify-between items-center">
-                                <div>
-                                    <p className="font-medium">{inv.invoiceNumber || inv.id.slice(0, 8)}</p>
-                                    <p className="text-sm text-muted-foreground">Total: R {Number(inv.total).toFixed(2)}</p>
-                                    {inv.dueDate && <p className="text-xs text-muted-foreground">Due: {new Date(inv.dueDate).toLocaleDateString()}</p>}
+                        {data.invoices.map(inv => {
+                            const overdue = inv.status !== "PAID" && !!inv.dueDate && new Date(inv.dueDate).getTime() < Date.now();
+                            return (
+                                <div key={inv.id} className="bg-white rounded-xl border border-border p-5 flex flex-wrap justify-between items-start gap-x-4 gap-y-3">
+                                    <div className="min-w-0">
+                                        <p className="font-medium">{inv.invoiceNumber || inv.id.slice(0, 8)}</p>
+                                        <p className="text-sm text-muted-foreground">Total: {rand(Number(inv.total))}</p>
+                                        {inv.status !== "PAID" && <p className="text-sm font-medium text-slate-900">Balance due: {rand(Number(inv.balance))}</p>}
+                                        {inv.dueDate && <p className={`text-xs ${overdue ? "font-medium text-rose-700" : "text-muted-foreground"}`}>{overdue ? "Overdue since" : "Due"}: {formatDate(inv.dueDate)}</p>}
+                                    </div>
+                                    <div className="text-right">
+                                        <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium ${statusColors[overdue ? "OVERDUE" : inv.status] || ""}`}>{overdue ? "OVERDUE" : inv.status}</span>
+                                        {inv.publicToken && (
+                                            <a href={`/pay/${inv.publicToken}`} className="mt-2 flex min-h-11 items-center justify-end text-sm font-medium text-blue-600 hover:underline">
+                                                {inv.status === "PAID" ? "View invoice" : "Pay now"}
+                                            </a>
+                                        )}
+                                    </div>
                                 </div>
-                                <div className="text-right">
-                                    <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium ${statusColors[inv.status] || ""}`}>{inv.status}</span>
-                                    {inv.status !== "PAID" && inv.publicToken && (
-                                        <a href={`/pay/${inv.publicToken}`} className="block mt-2 text-xs font-medium text-blue-600 hover:underline">Pay now</a>
-                                    )}
-                                </div>
-                            </div>
-                        ))}
+                            );
+                        })}
                         {data.invoices.length === 0 && <p className="text-center py-12 text-sm text-muted-foreground">No invoices found</p>}
                     </div>
                 )}
@@ -354,38 +429,71 @@ export default function CustomerPortalPage() {
                         {data.estimates.map(est => (
                             <div key={est.id} className="bg-white rounded-xl border border-border p-5">
                                 <div className="flex justify-between items-start gap-3">
-                                    <div>
-                                        <p className="font-medium">Estimate #{est.id.slice(0, 8)}</p>
-                                        {est.subtotal == null ? (
-                                            <>
-                                                <p className="text-sm text-muted-foreground">Total: R {Number(est.total).toFixed(2)}</p>
-                                                <p className="text-[11px] text-muted-foreground">VAT not itemised</p>
-                                            </>
-                                        ) : (
-                                            <div className="mt-1 space-y-0.5 text-sm">
-                                                <div className="flex items-center gap-4 text-muted-foreground">
-                                                    <span>Subtotal (excl. VAT)</span>
-                                                    <span className="tabular-nums">R {Number(est.subtotal).toFixed(2)}</span>
-                                                </div>
-                                                {Number(est.taxRate ?? 0) > 0 && (
-                                                    <div className="flex items-center gap-4 text-muted-foreground">
-                                                        <span>{est.taxLabel ?? "VAT"} @ {Number(est.taxRate)}%</span>
-                                                        <span className="tabular-nums">R {Number(est.tax ?? 0).toFixed(2)}</span>
-                                                    </div>
-                                                )}
-                                                <div className="flex items-center gap-4 font-medium text-slate-900">
-                                                    <span>Total{Number(est.taxRate ?? 0) > 0 ? " (incl. VAT)" : ""}</span>
-                                                    <span className="tabular-nums">R {Number(est.total).toFixed(2)}</span>
-                                                </div>
+                                    <div className="min-w-0">
+                                        <p className="font-medium">Quote {quoteRef(est)}</p>
+                                        <p className="text-xs text-muted-foreground">Sent {formatDate(est.createdAt)}</p>
+                                    </div>
+                                    <span className={`inline-flex shrink-0 px-2.5 py-1 rounded-full text-xs font-medium ${statusColors[est.status] || ""}`}>{est.status}</span>
+                                </div>
+
+                                {est.items.length > 0 && (
+                                    <div className="mt-3 border-t border-border pt-1">
+                                        <QuoteLines items={est.items} />
+                                    </div>
+                                )}
+
+                                {est.subtotal == null ? (
+                                    <div className="mt-2 border-t border-border pt-3 text-sm">
+                                        <div className="flex items-center justify-between gap-4 font-medium text-slate-900">
+                                            <span>Total</span>
+                                            <span className="tabular-nums">{rand(Number(est.total))}</span>
+                                        </div>
+                                        <p className="text-[11px] text-muted-foreground">VAT not itemised</p>
+                                    </div>
+                                ) : (
+                                    <div className="mt-2 space-y-0.5 border-t border-border pt-3 text-sm">
+                                        <div className="flex items-center justify-between gap-4 text-muted-foreground">
+                                            <span>Subtotal (excl. VAT)</span>
+                                            <span className="tabular-nums">{rand(Number(est.subtotal))}</span>
+                                        </div>
+                                        {Number(est.taxRate ?? 0) > 0 && (
+                                            <div className="flex items-center justify-between gap-4 text-muted-foreground">
+                                                <span>{est.taxLabel ?? "VAT"} @ {Number(est.taxRate)}%</span>
+                                                <span className="tabular-nums">{rand(Number(est.tax ?? 0))}</span>
                                             </div>
                                         )}
-                                        {est.status === "SENT" && !!est.financingOffers?.length && (
-                                            <p className="text-sm font-medium text-emerald-700">or from {rand(lowestMonthly(est.financingOffers))}/month</p>
-                                        )}
-                                        {est.validUntil && <p className="text-xs text-muted-foreground">Valid until: {new Date(est.validUntil).toLocaleDateString()}</p>}
+                                        <div className="flex items-center justify-between gap-4 text-base font-semibold text-slate-900">
+                                            <span>Total{Number(est.taxRate ?? 0) > 0 ? " (incl. VAT)" : ""}</span>
+                                            <span className="tabular-nums">{rand(Number(est.total))}</span>
+                                        </div>
                                     </div>
-                                    <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium ${statusColors[est.status] || ""}`}>{est.status}</span>
-                                </div>
+                                )}
+
+                                {est.options.length > 0 && (
+                                    <div className="mt-4">
+                                        <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Options we priced</p>
+                                        <ul className="mt-2 space-y-2">
+                                            {est.options.map(o => (
+                                                <li key={o.id} className={`rounded-lg border px-3 py-2.5 ${o.accepted ? "border-emerald-300 bg-emerald-50/50" : "border-border"}`}>
+                                                    <div className="flex items-start justify-between gap-3">
+                                                        <div className="min-w-0">
+                                                            <p className="text-sm font-medium break-words">{o.name}{o.accepted && <span className="ml-2 text-xs font-normal text-emerald-700">Included in this quote</span>}</p>
+                                                            {o.description && <p className="text-xs text-muted-foreground break-words">{o.description}</p>}
+                                                        </div>
+                                                        <span className="shrink-0 text-sm font-medium tabular-nums">{rand(Number(o.total))}</span>
+                                                    </div>
+                                                    {o.items.length > 0 && <QuoteLines items={o.items} />}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                        {est.status === "SENT" && <p className="mt-2 text-xs text-muted-foreground">To choose a different option, contact us before approving.</p>}
+                                    </div>
+                                )}
+
+                                {est.status === "SENT" && !!est.financingOffers?.length && (
+                                    <p className="mt-3 text-sm font-medium text-emerald-700">or from {rand(lowestMonthly(est.financingOffers))}/month</p>
+                                )}
+                                {est.validUntil && <p className="mt-2 text-xs text-muted-foreground">Valid until: {formatDate(est.validUntil)}</p>}
                                 {est.status === "SENT" && (
                                     <div className="flex gap-2 mt-4 pt-4 border-t border-border">
                                         <button
@@ -436,6 +544,10 @@ export default function CustomerPortalPage() {
                 />
             )}
 
+            {jobDetail && (
+                <JobDetailSheet token={token} job={{ id: jobDetail.id, title: jobDetail.title }} onClose={() => setJobDetailId(null)} />
+            )}
+
             {rescheduleJob && (
                 <RescheduleSheet
                     token={token}
@@ -448,14 +560,18 @@ export default function CustomerPortalPage() {
 
             {approvingId && (
                 <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-4" onClick={closeApproval}>
-                    <div className="w-full max-w-lg rounded-2xl bg-white p-6 space-y-4" onClick={e => e.stopPropagation()}>
+                    <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-6 space-y-4" onClick={e => e.stopPropagation()}>
                         <div>
                             <h2 className="text-lg font-semibold">Approve quote</h2>
+                            {approvingEstimate && (
+                                <p className="text-sm font-medium mt-1">Quote {quoteRef(approvingEstimate)} · {rand(Number(approvingEstimate.total))}</p>
+                            )}
                             <p className="text-sm text-muted-foreground mt-1">Sign below to accept this quote. This is your authorisation to proceed with the work.</p>
                         </div>
                         <div className="space-y-2">
-                            <label className="text-sm font-medium">Your name</label>
+                            <label htmlFor="signer-name" className="text-sm font-medium">Your name</label>
                             <input
+                                id="signer-name"
                                 value={signerName}
                                 onChange={e => setSignerName(e.target.value)}
                                 placeholder="Full name"
@@ -527,7 +643,11 @@ export default function CustomerPortalPage() {
                     </div>
                 </div>
             )}
-            <LegalLinks className="py-6" />
+            <p className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-slate-500">
+                {companyName ?? "This company"} uses your details to run your jobs, quotes and invoices. To stop SMS or WhatsApp messages, reply STOP to any message.
+                See our <a href="/privacy" className="underline underline-offset-2">privacy notice</a>.
+            </p>
+            <LegalLinks className="pb-6 pt-2" />
         </div>
     );
 }
