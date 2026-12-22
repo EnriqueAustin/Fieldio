@@ -427,6 +427,8 @@ function isInvalidPause(current: string, next: string): boolean {
     return next === 'PAUSED' && (current === 'REQUESTED' || current === 'ASSIGNED' || current === 'EN_ROUTE');
 }
 
+const TRUSTED_TAP_AGE_MS = 24 * 60 * 60 * 1000;
+
 /**
  * The timestamp a status change should stamp. An offline tap replays later, so
  * the phone sends the real tap time as `clientAt`; we trust it only when it is a
@@ -441,7 +443,7 @@ function resolveEffectiveTime(
     if (!clientAt) return now;
     const d = new Date(clientAt);
     if (Number.isNaN(d.getTime())) return now;
-    const earliest = now.getTime() - 24 * 60 * 60 * 1000;
+    const earliest = now.getTime() - TRUSTED_TAP_AGE_MS;
     const latest = now.getTime() + 2 * 60 * 1000;
     if (d.getTime() < earliest || d.getTime() > latest) return now;
     const prior = job.actualStart ?? job.createdAt ?? null;
@@ -1555,7 +1557,11 @@ export const jobsService = {
         const effective = resolveEffectiveTime(clientAt, job, now);
         // A replayed action whose real tap was long ago must not fire time-sensitive
         // "on my way"/"arrived" customer messages when it finally lands.
-        const isStale = now.getTime() - effective.getTime() > 15 * 60 * 1000;
+        const tappedAt = clientAt ? Date.parse(clientAt) : NaN;
+        const tapAge = now.getTime() - Math.min(effective.getTime(), Number.isNaN(tappedAt) ? Infinity : tappedAt);
+        const isStale = tapAge > 15 * 60 * 1000;
+        // Too old to trust its time, so it was stamped "now": starting a clock would bill hours nobody is working.
+        const startsNoClock = tapAge > TRUSTED_TAP_AGE_MS && (status === 'EN_ROUTE' || status === 'ON_SITE');
         // The customer hears "arrived" once per visit day. Coming back on site
         // after a pause (directly, or via EN_ROUTE for parts) the same company
         // day is not a new arrival; returning the next day is.
@@ -1618,7 +1624,7 @@ export const jobsService = {
         // solo techId, the crew mate who taps gets the hours; otherwise the
         // assigned tech. An office correction (no tech actor) still bills techId.
         const clockUserId = (actorRole === 'TECHNICIAN' && userId) ? userId : updatedJob.techId;
-        if (clockUserId) {
+        if (clockUserId && !startsNoClock) {
             // The clock simply mirrors the status: travelling while EN_ROUTE,
             // on site while ON_SITE, off otherwise (PAUSED stops it; resuming
             // opens a fresh entry from the resume time).
@@ -1656,7 +1662,7 @@ export const jobsService = {
         // Van/crew job: the rest of the crew is clocked with the person who tapped,
         // and told about it, so a two-person job bills and reports both.
         if (updatedJob.techId || updatedJob.vanId) {
-            const crewMates = await clockCrewMates(companyId, updatedJob, clockUserId ?? null, status, effective);
+            const crewMates = startsNoClock ? [] : await clockCrewMates(companyId, updatedJob, clockUserId ?? null, status, effective);
             if (actorRole === 'TECHNICIAN' && userId && job.status !== status && !isStale) {
                 void notifyCrewMates(companyId, updatedJob, crewMates, userId, status);
             }

@@ -45,6 +45,17 @@ describe('stored notification feed', () => {
         expect(res.body.data.notifications.map((n: { id: string }) => n.id)).toEqual(['n1', 'n2']);
     });
 
+    it('shows quote amounts in the office view but not in the field view', async () => {
+        const text = (amount: string) => `Mrs Naidoo approved quote Q-12${amount}, signed by Mrs Naidoo.`;
+        fakePrisma.$reset();
+        fakePrisma.notification.seed([row('n1', { message: text(' (R 4\u00a0500,00)') })]);
+        const messageFor = async (role: 'OFFICE' | 'TECHNICIAN') =>
+            (await request(app).get('/notifications').set('Authorization', authHeader({ role, userId: 'office_1', companyId: COMPANY })))
+                .body.data.notifications[0].message;
+        expect(await messageFor('OFFICE')).toContain('500,00');
+        expect(await messageFor('TECHNICIAN')).toBe(text(''));
+    });
+
     it('requires a signed-in user', async () => {
         const res = await request(app).get('/notifications');
         expect(res.status).toBe(401);

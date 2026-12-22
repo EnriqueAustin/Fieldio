@@ -41,9 +41,12 @@ const ipOptions = {
 
 const emailOf = (req: Request) => (typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '');
 
-/** The login being tried. Phone numbers are normalised so respelling one doesn't earn more guesses. */
+/**
+ * The login being tried. Phone numbers are normalised so respelling one doesn't earn more guesses,
+ * and come first so a made-up email sent along with a PIN guess doesn't either.
+ */
 const accountOf = (req: Request) =>
-    emailOf(req) || (typeof req.body?.phone === 'string' ? (toLoginPhone(req.body.phone) ?? '') : '');
+    (typeof req.body?.phone === 'string' && toLoginPhone(req.body.phone)) || emailOf(req);
 
 /**
  * Brute-force protection for the credential endpoints, per account and address:

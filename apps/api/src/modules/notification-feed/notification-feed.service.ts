@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { prisma } from '@fieldio/database';
+import { hideAmounts } from '../../utils/hide-amounts';
 
 const listQuerySchema = z.object({
     limit: z.coerce.number().int().min(1).max(100).default(30),
@@ -12,7 +13,7 @@ export const markReadSchema = z.union([
 
 export const notificationFeedService = {
     /** The caller's own stored notifications: unread first, then the latest read ones. */
-    list: async (companyId: string, userId: string, rawQuery: unknown) => {
+    list: async (companyId: string, userId: string, rawQuery: unknown, fieldView = false) => {
         const { limit } = listQuerySchema.parse(rawQuery);
         const [unread, unreadCount] = await Promise.all([
             prisma.notification.findMany({
@@ -29,7 +30,11 @@ export const notificationFeedService = {
                 take: Math.min(10, limit - unread.length),
             })
             : [];
-        return { notifications: [...unread, ...recentRead], unreadCount };
+        const notifications = [...unread, ...recentRead];
+        return {
+            notifications: fieldView ? notifications.map((n) => ({ ...n, message: hideAmounts(n.message) })) : notifications,
+            unreadCount,
+        };
     },
 
     /** Marks the caller's notifications read; ids that are not theirs are ignored. */

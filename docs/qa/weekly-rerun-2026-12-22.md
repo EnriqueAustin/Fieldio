@@ -17,6 +17,8 @@ The one failure: the office job page scrolled sideways on a phone. It is fixed. 
 
 - **Wrong password or PIN:** the sign-in page reloaded instead of saying what was wrong.
 - **Refused field work:** a change the server refused dropped out of the technician's outbox after about five minutes. It now stays for a week, or until they discard it.
+- **Discarded field work** could still be sent if the phone was between retries. Discarding now really stops it.
+- **A form whose photo is gone** blocked everything queued behind it. It now fails with a clear message and the rest carries on.
 - **Ended recurring plans** were never switched off. They made no jobs, but stayed listed as active.
 
 ## Result with the must-haves
@@ -25,7 +27,7 @@ The one failure: the office job page scrolled sideways on a phone. It is fixed. 
 | --- | --- |
 | A firm's week through the API | 93 of 93 |
 | The same week in a browser | 68 of 68 |
-| Sign-in, view switch, plans and starter packs in a browser (`qa-access-ui.mjs`) | 35 of 35 |
+| Sign-in, view switch, plans and starter packs in a browser (`qa-access-ui.mjs`) | 39 of 39 |
 
 ## Run it again
 

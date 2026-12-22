@@ -117,6 +117,9 @@ describe('PIN link', () => {
         const first = tokenIn((await addTech()).body.data.pinLink.link);
         const second = tokenIn((await post(`/users/${tech().id}/pin-link`)).body.data.pinLink.link);
         expect((await setPin(first)).status).toBe(400);
+        tech().twoFactorEnabledAt = new Date();
+        expect((await setPin(second)).status).toBe(400);
+        tech().twoFactorEnabledAt = null;
         tech().status = 'INACTIVE';
         expect((await setPin(second)).status).toBe(400);
         tech().status = 'INVITED';

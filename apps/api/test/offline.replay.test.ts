@@ -181,11 +181,18 @@ describe('stale replays skip time-sensitive customer messages', () => {
     it('does not send JOB_EN_ROUTE for a stale (>15 min) replay but does for a fresh tap', async () => {
         fakePrisma.job.seed([
             { id: 'job_stale', companyId: COMPANY, customerId: 'cust_1', techId: TECH_ID, title: 'Stale', status: 'ASSIGNED', checklist: [], customer: { id: 'cust_1', name: 'Acme' } },
+            { id: 'job_days', companyId: COMPANY, customerId: 'cust_1', techId: TECH_ID, title: 'Days', status: 'ASSIGNED', checklist: [], customer: { id: 'cust_1', name: 'Acme' } },
             { id: 'job_fresh', companyId: COMPANY, customerId: 'cust_1', techId: TECH_ID, title: 'Fresh', status: 'ASSIGNED', checklist: [], customer: { id: 'cust_1', name: 'Acme' } },
         ]);
 
         await patchStatus('job_stale', { status: 'EN_ROUTE', clientAt: isoAgo(30 * 60 * 1000) });
         expect(notifyCustomer).not.toHaveBeenCalled();
+
+        // Held for days by a read-only account: no message and no clock started now.
+        const clocks = fakePrisma.timeEntry.rows.length;
+        expect((await patchStatus('job_days', { status: 'EN_ROUTE', clientAt: isoAgo(3 * 24 * 60 * 60 * 1000) })).status).toBe(200);
+        expect(notifyCustomer).not.toHaveBeenCalled();
+        expect(fakePrisma.timeEntry.rows).toHaveLength(clocks);
 
         await patchStatus('job_fresh', { status: 'EN_ROUTE' });
         expect(notifyCustomer).toHaveBeenCalledWith('cust_1', COMPANY, 'JOB_EN_ROUTE', expect.anything());

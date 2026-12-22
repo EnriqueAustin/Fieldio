@@ -3,7 +3,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { OFFLINE_KEYS } from "../../../lib/offline-mutations";
-import { toast } from "../../ui/use-toast";
+import { refusedToast } from "./field-send";
 
 /** Customer signature capture + offline-queued save. */
 export function useSignature() {
@@ -12,13 +12,7 @@ export function useSignature() {
 
     const signatureMutation = useMutation<unknown, any, { jobId: string; signerName: string; signatureDataUrl: string }>({
         mutationKey: OFFLINE_KEYS.signature,
-        onError: () => {
-            toast({
-                title: "Signature not captured",
-                description: "Please try signing again.",
-                variant: "destructive",
-            });
-        },
+        onError: refusedToast("Signature not captured", "Please try signing again."),
     });
 
     const saveSignature = (jobId: string) => {

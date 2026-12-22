@@ -98,10 +98,10 @@ export function unsyncedFieldActions(client: QueryClient): number {
         .filter((m) => isReplayableMutation(m)).length;
 }
 
-/** Field actions saved on this device for a user whose field cache isn't loaded (an owner in the office view). */
-export async function savedFieldActions(userId: string): Promise<number> {
+/** Field actions saved on this device for someone in the office view. Null when they have no field data here. */
+export async function savedFieldActions(userId: string): Promise<number | null> {
     const raw = await idbPersisterStorage.getItem(userCacheKey(PERSIST_KEY, userId));
-    if (!raw) return 0;
+    if (!raw) return null;
     try {
         return JSON.parse(raw).clientState?.mutations?.length ?? 0;
     } catch {

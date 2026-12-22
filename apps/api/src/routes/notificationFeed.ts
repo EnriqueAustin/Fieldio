@@ -10,8 +10,8 @@ export const notificationFeedRouter = Router();
 notificationFeedRouter.use(requireUser);
 
 notificationFeedRouter.get('/', catchAsync(async (req: Request, res: Response) => {
-    const { companyId, userId } = req.user!;
-    const data = await notificationFeedService.list(companyId, userId, req.query);
+    const { companyId, userId, role } = req.user!;
+    const data = await notificationFeedService.list(companyId, userId, req.query, role === 'TECHNICIAN');
     res.status(StatusCodes.OK).json({ status: 'success', data });
 }));
 

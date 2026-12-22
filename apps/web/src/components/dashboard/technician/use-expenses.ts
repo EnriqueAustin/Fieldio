@@ -5,6 +5,7 @@ import { useState } from "react";
 import { OFFLINE_KEYS } from "../../../lib/offline-mutations";
 import { putReceiptBlob } from "../../../lib/offline-db";
 import { toast } from "../../ui/use-toast";
+import { refusedToast } from "./field-send";
 
 /** Job-expense drafting + offline-queued submit (mirrors the photo pattern). */
 export function useExpenses() {
@@ -13,9 +14,7 @@ export function useExpenses() {
 
     const expenseMutation = useMutation<unknown, any, { jobId: string; description: string; amount: number; category: string; receiptBlobId?: string }>({
         mutationKey: OFFLINE_KEYS.expense,
-        onError: () => {
-            toast({ title: "Could not add expense", variant: "destructive" });
-        },
+        onError: refusedToast("Could not add expense", "Please try again."),
     });
 
     /** Persist the receipt bytes to IndexedDB (if any), then queue the expense so

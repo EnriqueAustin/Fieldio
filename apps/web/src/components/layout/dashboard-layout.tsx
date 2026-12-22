@@ -164,10 +164,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         // Technicians keep work on the phone. Never throw away unsynced actions or
         // photos without asking, and wipe the cached customer data when they go.
         const isTech = user?.role === "TECHNICIAN";
-        // An owner in the office view may still have field work and customer data on this phone.
-        const hasFieldData = isTech || !!user?.canSwitchView;
+        // Office staff who did field work here may still have it on this phone, even if "Also does jobs" is off by now.
+        const saved = user && !isTech ? await savedFieldActions(user.id).catch(() => null) : null;
+        const hasFieldData = isTech || saved !== null;
         if (user && hasFieldData) {
-            const pending = (isTech ? unsyncedFieldActions(queryClient) : await savedFieldActions(user.id)) + (await countPendingPhotos().catch(() => 0));
+            const pending = (isTech ? unsyncedFieldActions(queryClient) : (saved ?? 0)) + (await countPendingPhotos().catch(() => 0));
             if (pending > 0 && navigator.onLine === false) {
                 // A confirm dialog is easy to dismiss by accident and there is no way to sync from here.
                 toast({

@@ -144,6 +144,7 @@ export const pinService = {
             !stored.usedAt &&
             stored.expiresAt > new Date() &&
             stored.user.role === 'TECHNICIAN' &&
+            !stored.user.twoFactorEnabledAt &&
             stored.user.status !== 'INACTIVE';
         if (!valid) throw new AppError(INVALID_LINK_MESSAGE, StatusCodes.BAD_REQUEST);
 
@@ -154,7 +155,7 @@ export const pinService = {
                 data: { usedAt: new Date() },
             });
             const saved = await tx.user.updateMany({
-                where: { id: stored.userId, role: 'TECHNICIAN', status: { in: ['INVITED', 'ACTIVE'] } },
+                where: { id: stored.userId, role: 'TECHNICIAN', twoFactorEnabledAt: null, status: { in: ['INVITED', 'ACTIVE'] } },
                 data: { pinHash, pinFailedCount: 0, pinLockedUntil: null, status: 'ACTIVE' },
             });
             if (claimed.count !== 1 || saved.count !== 1) {

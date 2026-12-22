@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { onlineManager, useQueryClient, type Mutation } from "@tanstack/react-query";
 import { AlertTriangle, Clock, Loader2, RefreshCw, Trash2, X } from "lucide-react";
-import { isFieldMutation, mutationLabel } from "../../lib/offline-mutations";
-import { isAccountPausedError, isRetryableError } from "../../lib/network-error";
+import { discardFieldMutation, isFieldMutation, isWaitingForAccount, mutationLabel } from "../../lib/offline-mutations";
+import { isRetryableError } from "../../lib/network-error";
 
 interface OutboxSheetProps {
     open: boolean;
@@ -51,6 +51,7 @@ export function OutboxSheet({ open, onClose }: OutboxSheetProps) {
                 return `Job ${jobId.slice(0, 6)}`;
             };
 
+            const accountWait = isWaitingForAccount(queryClient);
             const next: Row[] = cache
                 .getAll()
                 .filter(isFieldMutation)
@@ -59,8 +60,8 @@ export function OutboxSheet({ open, onClose }: OutboxSheetProps) {
                     const label = mutationLabel(m);
                     const retryable = isRetryableError(m.state.failureReason);
                     let kind: Row["kind"];
-                    if (m.state.status === "error" && isAccountPausedError(m.state.failureReason)) kind = "held";
-                    else if (m.state.status === "error") kind = retryable ? "retrying" : "failed";
+                    if (m.state.status === "error") kind = retryable ? "retrying" : "failed";
+                    else if (accountWait && onlineManager.isOnline()) kind = "held";
                     else if (m.state.isPaused) kind = "paused";
                     else kind = "syncing";
                     const serverMessage =
@@ -105,7 +106,7 @@ export function OutboxSheet({ open, onClose }: OutboxSheetProps) {
     };
 
     const discard = (row: Row) => {
-        queryClient.getMutationCache().remove(row.mutation);
+        discardFieldMutation(queryClient, row.mutation);
         setConfirmDiscard(null);
         // Reconcile the optimistic UI against the server once reachable.
         void queryClient.invalidateQueries({ queryKey: ["technician-assigned-jobs"] });
@@ -189,7 +190,7 @@ export function OutboxSheet({ open, onClose }: OutboxSheetProps) {
                             ) : (
                                 (row.kind === "failed" || row.kind === "held" || row.kind === "retrying" || row.kind === "paused" || row.stuck) && (
                                     <div className="mt-3 flex items-center justify-end gap-2">
-                                        {onlineManager.isOnline() && (
+                                        {onlineManager.isOnline() && row.kind !== "held" && (
                                             <button
                                                 type="button"
                                                 onClick={() => retry(row)}

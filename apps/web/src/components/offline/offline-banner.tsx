@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
 import { Clock, WifiOff, RefreshCw, CheckCircle2, AlertTriangle, ChevronRight } from "lucide-react";
-import { isFieldMutation } from "../../lib/offline-mutations";
-import { isAccountPausedError, isRetryableError } from "../../lib/network-error";
+import { isFieldMutation, isWaitingForAccount } from "../../lib/offline-mutations";
+import { isRetryableError } from "../../lib/network-error";
 import { OutboxSheet } from "./outbox-sheet";
 
 /**
@@ -45,18 +45,18 @@ export function OfflineBanner() {
             // "failed" = errored with a definitive (non-retryable) 4xx — it will
             // never sync on its own and needs the tech to review/discard. Paused,
             // in-flight, and retryable-errored all still count as "will sync".
-            const refused = field.filter(
+            const failures = field.filter(
                 (m) => m.state.status === "error" && !isRetryableError(m.state.failureReason)
             );
-            const failures = refused.filter((m) => !isAccountPausedError(m.state.failureReason));
             const failed = failures.length;
-            const held = refused.length - failed;
-            const queued = field.filter(
+            const waiting = field.filter(
                 (m) =>
                     m.state.isPaused ||
                     m.state.status === "pending" ||
                     (m.state.status === "error" && isRetryableError(m.state.failureReason))
             ).length;
+            const held = isWaitingForAccount(queryClient) ? waiting : 0;
+            const queued = waiting - held;
             setCounts({ queued, held, failed });
             const reason = (failures[0]?.state.error as { response?: { data?: { message?: unknown } } } | null)?.response?.data?.message;
             setFailedReason(failed === 1 && typeof reason === "string" ? reason : null);
@@ -91,8 +91,8 @@ export function OfflineBanner() {
     } else if (!online) {
         icon = <WifiOff className="h-4 w-4" />;
         message =
-            queued > 0
-                ? `You're offline — ${queued} change${queued !== 1 ? "s" : ""} will sync when you reconnect`
+            queued + held > 0
+                ? `You're offline — ${queued + held} change${queued + held !== 1 ? "s" : ""} will sync when you reconnect`
                 : "You're offline — your work is saved on this device";
     } else if (queued > 0) {
         tone = "bg-blue-50 text-blue-800 border-blue-200";

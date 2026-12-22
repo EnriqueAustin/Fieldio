@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
@@ -122,13 +123,12 @@ export const userService = {
 
         await assertLoginFree(input);
         await assertOwned(companyId, { branchId: input.branchId });
-        await plansService.assertSeatFree(companyId);
 
         const invite = !input.password;
         // An invited user gets an unguessable placeholder hash until they accept.
         const hashedPassword = await bcrypt.hash(input.password ?? crypto.randomBytes(32).toString('hex'), 12);
 
-        const user = await prisma.user.create({
+        const user = await plansService.takeSeat(companyId, (tx) => tx.user.create({
             data: {
                 email: input.email ?? null,
                 phone: input.phone ?? null,
@@ -143,7 +143,7 @@ export const userService = {
                 status: invite ? 'INVITED' : 'ACTIVE',
             },
             select: userSummarySelect,
-        });
+        }));
 
         const view = toStaffView(user);
         if (!invite) return { user: view, inviteSent: false };
@@ -193,11 +193,10 @@ export const userService = {
             phone: phone !== user.phone ? phone : undefined,
         });
         await assertOwned(companyId, { branchId: input.branchId });
-        if (input.status === 'ACTIVE' && user.status === 'INACTIVE') await plansService.assertSeatFree(companyId);
 
         const { canIssueCoC, ...rest } = input;
         const data: Record<string, unknown> = { ...rest };
-        if (isTech && user.worksInField) data.worksInField = false;
+        if (isTech && (user.worksInField || input.worksInField)) data.worksInField = false;
         // A PIN is only good enough for a technician's own jobs, so it goes when the role or the number does.
         const dropPin = Boolean(user.pinHash) && (!isTech || !phone);
         if (dropPin) data.pinHash = null;
@@ -208,11 +207,10 @@ export const userService = {
             data.permissions = { ...current, canIssueCoC };
         }
 
-        const updated = await prisma.user.update({
-            where: { id: userId },
-            data,
-            select: userSummarySelect,
-        });
+        const save = (db: Prisma.TransactionClient) =>
+            db.user.update({ where: { id: userId }, data, select: userSummarySelect });
+        const reactivating = input.status === 'ACTIVE' && user.status === 'INACTIVE';
+        const updated = reactivating ? await plansService.takeSeat(companyId, save) : await save(prisma);
         if (data.status === 'INACTIVE') {
             await authService.revokeUserAccess(userId);
             // A deactivated user's phones must stop getting job alerts.

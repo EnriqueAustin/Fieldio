@@ -3,6 +3,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { OFFLINE_KEYS } from "../../../lib/offline-mutations";
 import { toast } from "../../ui/use-toast";
+import { keptToast, useOnKept, refusedToast } from "./field-send";
 
 type FieldInvoiceResult = {
   data?: {
@@ -55,31 +56,12 @@ export function useFieldInvoice() {
           : "The customer got a link to pay online.",
       });
     },
-    onError: (error: any) => {
-      toast({
-        title: "Could not send invoice",
-        description:
-          error?.response?.data?.message ??
-          "Please try again when you have signal.",
-        variant: "destructive",
-      });
-    },
+    onError: refusedToast("Could not send invoice", "Please try again when you have signal."),
   });
 
-  /** Send the invoice + pay link. Offline, the mutation queues and we tell the
-   *  tech it will send on reconnect (mirrors sendQuote). */
-  const sendInvoice = (jobId: string) => {
-    const offline =
-      typeof navigator !== "undefined" && navigator.onLine === false;
-    invoiceMutation.mutate({ jobId });
-    if (offline) {
-      toast({
-        title: "Invoice queued",
-        description:
-          "No signal — the pay link will send automatically when you’re back online.",
-      });
-    }
-  };
+  useOnKept(invoiceMutation, () => keptToast("Invoice"));
+
+  const sendInvoice = (jobId: string) => invoiceMutation.mutate({ jobId });
 
   return { invoiceMutation, sendInvoice };
 }

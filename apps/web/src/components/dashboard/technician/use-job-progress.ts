@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useRef } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { OFFLINE_KEYS, type PauseInput } from "../../../lib/offline-mutations";
-import { toast } from "../../ui/use-toast";
+import { refusedToast } from "./field-send";
 import type { TechnicianJob } from "./types";
 
 // Status buttons are never disabled while an earlier change is still syncing
@@ -18,13 +18,7 @@ const DOUBLE_TAP_MS = 1000;
 export function useJobProgress() {
     const rawStatusMutation = useMutation<unknown, any, { jobId: string; status: TechnicianJob["status"]; pause?: PauseInput }>({
         mutationKey: OFFLINE_KEYS.status,
-        onError: (error: any) => {
-            toast({
-                title: "Could not update job",
-                description: error?.response?.data?.message ?? "Please try again.",
-                variant: "destructive",
-            });
-        },
+        onError: refusedToast("Could not update job", "Please try again."),
     });
 
     const lastTap = useRef<{ jobId: string; at: number } | null>(null);
@@ -45,13 +39,7 @@ export function useJobProgress() {
 
     const checklistMutation = useMutation<unknown, any, { jobId: string; checkId: string; isCompleted: boolean }>({
         mutationKey: OFFLINE_KEYS.checklist,
-        onError: () => {
-            toast({
-                title: "Checklist update failed",
-                description: "Please try that again.",
-                variant: "destructive",
-            });
-        },
+        onError: refusedToast("Checklist update failed", "Please try that again."),
     });
 
     return { statusMutation, checklistMutation };

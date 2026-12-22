@@ -127,6 +127,7 @@ try {
         (await api('POST', '/jobs', { title, customerId: customer.id, propertyId: property.id, techId, scheduledStart: start, scheduledEnd: end, allowOverlap: true })).job;
     const techJob = await book('Leaking tap', tech.id);
     const ownerJob = await book('Burst pipe', owner.id);
+    await api('POST', '/digital-forms/templates', { name: 'Geyser photo record', schema: { fields: [{ key: 'photo', label: 'Photo of the geyser', type: 'photo', required: true }] } });
     await api('POST', `/jobs/${ownerJob.id}/line-items`, { name: 'Copper pipe', type: 'MATERIAL', quantity: 2, unitPrice: 987.65 });
 
     await field.goto(WEB);
@@ -193,17 +194,32 @@ try {
     await field.goto(`${WEB}/?job=${techJob.id}`);
     const route = field.getByRole('button', { name: /start route|on my way/i }).first();
     await route.waitFor();
+    await field.screenshot({ path: `${shots}/access-read-only-form-photo.png` });
     check('set-plan makes the account read-only', /read-only/.test(setPlan('--unpaid')));
     await route.click();
     await field.getByText(/saved on this phone, waiting/).waitFor();
     await field.getByText(/company's account is read-only/).waitFor();
+    const arrive = field.getByRole('button', { name: /arrive|on site/i }).first();
+    await arrive.waitFor();
+    await field.waitForTimeout(1100);
+    await arrive.click();
+    await field.getByText(/2 changes saved on this phone, waiting/).waitFor();
+    check('The next step can be recorded while read-only', true);
+    const form = field.getByRole('button', { name: /Geyser photo record/ });
+    await form.click();
+    await field.locator('input[type=file]').first().setInputFiles(`${shots}/access-read-only-form-photo.png`);
+    await field.getByRole('img').last().waitFor();
+    await field.getByRole('button', { name: /^submit/i }).click();
+    await field.getByText(/3 changes saved on this phone, waiting/).waitFor();
+    check('A form with a photo closes and is kept, not reported as failed', (await form.isDisabled()) && !/not submitted/i.test(await text(field)));
     await shot(field, 'read-only-phone');
     await field.waitForTimeout(1500);
     await field.reload();
-    await field.getByText(/saved on this phone, waiting/).waitFor();
+    await field.getByText(/3 changes saved on this phone, waiting/).waitFor();
     check('Held work survives a reload', true);
     const statusOf = async () => (await api('GET', `/jobs/${techJob.id}`)).job.status;
-    check('Nothing was changed while read-only', (await statusOf()) !== 'EN_ROUTE');
+    const before = await statusOf();
+    check('Nothing was changed while read-only', before === 'ASSIGNED', before);
 
     await office.goto(WEB);
     await office.getByText(/this account is read-only/).waitFor();
@@ -220,11 +236,21 @@ try {
     setPlan('--paid');
     await field.reload();
     await field.waitForFunction(() => !/waiting for the account/.test(document.body.innerText));
-    for (let i = 0; i < 20 && (await statusOf()) !== 'EN_ROUTE'; i++) await field.waitForTimeout(500);
-    check('Held work sends itself once paid', (await statusOf()) === 'EN_ROUTE', await statusOf());
+    for (let i = 0; i < 20 && (await statusOf()) !== 'ON_SITE'; i++) await field.waitForTimeout(500);
+    check('Held work sends itself in order once paid', (await statusOf()) === 'ON_SITE', await statusOf());
+    const records = async () => (await api('GET', `/digital-forms/jobs/${techJob.id}/forms`)).submissions;
+    for (let i = 0; i < 20 && !(await records()).length; i++) await field.waitForTimeout(500);
+    const sentForms = await records();
+    check('The form arrives once, with its photo', sentForms.length === 1 && /photoId|dataUrl/.test(JSON.stringify(sentForms[0].answers ?? sentForms[0])), JSON.stringify(sentForms));
     await office.goto(WEB);
     await settle(office);
     check('Banner is gone once paid', !/read-only/.test(await text(office)));
+
+    setPlan('--paid', '--users', '3');
+    const extras = await Promise.allSettled(
+        [1, 2, 3].map((n) => api('POST', '/users', { firstName: `Extra ${n}`, email: `extra${n}.${email}`, password, role: 'TECHNICIAN' })),
+    );
+    check('Adding people at the same moment cannot beat the limit', extras.filter((r) => r.status === 'fulfilled').length === 1, JSON.stringify(extras.map((r) => r.reason?.message ?? 'added')));
 } catch (e) {
     check('Run finished', false, e.message);
     for (const [i, c] of browser.contexts().entries()) await c.pages()[0]?.screenshot({ path: `${shots}/access-error-${i}.png` });

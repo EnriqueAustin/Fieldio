@@ -54,15 +54,19 @@ async function main() {
         { companyName, email, password, firstName, lastName },
         newTrial(plan, trialDays),
     );
-    if (trade) await starterPackService.apply(company.id, trade);
 
     console.log('\nCompany created');
     console.log(`  Company:  ${company.name}  (${company.id})`);
     console.log(`  Login:    ${user.email}`);
     console.log(`  Password: ${password}   <- shown once; ask them to change it`);
     console.log(`  Plan:     ${PLANS[plan].name}, up to ${PLANS[plan].userLimit} ${PLANS[plan].userLimit === 1 ? 'person' : 'people'}, ${trialDays}-day trial`);
-    if (trade) console.log(`  Starter pack: ${trade} (guide prices: ask them to set their own before quoting)`);
     console.log(`  Booking page: ${process.env.WEB_URL ?? 'https://app.your-domain'}/book/${company.id}\n`);
+
+    // After the password is on screen: it can't be shown again if this fails.
+    if (trade) {
+        await starterPackService.apply(company.id, trade);
+        console.log(`Starter pack added: ${trade} (guide prices: ask them to set their own before quoting)\n`);
+    }
 }
 
 main()

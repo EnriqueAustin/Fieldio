@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepUnsentJobs, keepUnsentWeekStatus } from "../../../lib/offline-mutations";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
@@ -170,13 +171,14 @@ export default function MySchedulePage() {
     });
 
     // React Query so the week persists to IndexedDB and renders offline.
+    const queryClient = useQueryClient();
     const eventsQuery = useQuery({
         queryKey: ["my-week", range.start, range.end],
         queryFn: async () => {
             const response = await api.get("/schedule/my-week", {
                 params: { start: range.start, end: range.end },
             });
-            return response.data.data.events as WeekEvent[];
+            return keepUnsentWeekStatus(queryClient, response.data.data.events as WeekEvent[]);
         },
     });
     // A cancelled job is no longer work, so it doesn't belong on the week.
@@ -189,7 +191,7 @@ export default function MySchedulePage() {
         queryKey: ["my-open-jobs"],
         queryFn: async () => {
             const response = await api.get("/jobs/assigned/me");
-            return response.data.data.jobs as AssignedJob[];
+            return keepUnsentJobs(queryClient, ["my-open-jobs"], response.data.data.jobs as AssignedJob[]);
         },
     });
     const openJobs = assignedQuery.data ?? [];

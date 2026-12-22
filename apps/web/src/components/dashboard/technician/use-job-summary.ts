@@ -3,6 +3,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { OFFLINE_KEYS } from "../../../lib/offline-mutations";
 import { toast } from "../../ui/use-toast";
+import { refusedToast } from "./field-send";
 
 /** Customer job summary. The PDF is built server-side and delivered by email +
  *  WhatsApp, so no pricing is ever exposed to the tech. Queued via the offline
@@ -14,13 +15,7 @@ export function useJobSummary() {
         onSuccess: () => {
             toast({ title: "Job summary sent", description: "The customer gets it by email and WhatsApp." });
         },
-        onError: (error: any) => {
-            toast({
-                title: "Could not send summary",
-                description: error?.response?.data?.message ?? "Please try again when you have signal.",
-                variant: "destructive",
-            });
-        },
+        onError: refusedToast("Could not send summary", "Please try again when you have signal."),
     });
 
     return summaryMutation;

@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "../../ui/card";
 import { Button } from "../../ui/button";
 import { Textarea } from "../../ui/textarea";
 import { toast } from "../../ui/use-toast";
+import { refusedToast } from "./field-send";
 import { OFFLINE_KEYS, type NoteKind } from "../../../lib/offline-mutations";
 import type { TechnicianJob } from "./types";
 
@@ -19,9 +20,7 @@ export function AskOfficeQuoteCard({ job }: { job: TechnicianJob }) {
 
     const requestMutation = useMutation<unknown, any, { jobId: string; message: string; kind: NoteKind }>({
         mutationKey: OFFLINE_KEYS.note,
-        onError: () => {
-            toast({ title: "Request not sent", description: "Please try again.", variant: "destructive" });
-        },
+        onError: refusedToast("Request not sent", "Please try again."),
     });
 
     const send = () => {

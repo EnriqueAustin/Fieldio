@@ -1,10 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Lock } from "lucide-react";
-import { isAccountPausedError } from "../../lib/network-error";
-import { isFieldMutation } from "../../lib/offline-mutations";
 import { useCompanyPlan } from "../../lib/use-company-plan";
 import { cn, formatDate } from "../../lib/utils";
 import { useAuthStore } from "../../store/auth";
@@ -12,23 +8,9 @@ import { useAuthStore } from "../../store/auth";
 const DAY_MS = 86_400_000;
 const WARN_DAYS = 5;
 
-/** Sends field work the server refused while the account was read-only, oldest first. */
-function useResendHeldWork(readOnly: boolean | undefined, checkedAt: number) {
-    const queryClient = useQueryClient();
-    useEffect(() => {
-        if (readOnly !== false) return;
-        for (const mutation of queryClient.getMutationCache().getAll()) {
-            if (!isFieldMutation(mutation) || mutation.state.status !== "error") continue;
-            if (!isAccountPausedError(mutation.state.failureReason)) continue;
-            void mutation.execute(mutation.state.variables).catch(() => undefined);
-        }
-    }, [queryClient, readOnly, checkedAt]);
-}
-
 export function PlanBanner() {
     const isTech = useAuthStore((s) => s.user?.role === "TECHNICIAN");
-    const { data: plan, dataUpdatedAt } = useCompanyPlan();
-    useResendHeldWork(plan?.readOnly, dataUpdatedAt);
+    const { data: plan } = useCompanyPlan();
 
     if (!plan) return null;
     const endsAt = plan.trialEndsAt ? new Date(plan.trialEndsAt) : null;
