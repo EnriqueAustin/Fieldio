@@ -83,7 +83,8 @@ api.interceptors.response.use(
             error.response?.status === 401 &&
             originalRequest &&
             !originalRequest._retry &&
-            !String(originalRequest?.url || '').includes('/auth/refresh')
+            // A 401 from sign-in means wrong details, not an expired session.
+            !/\/auth\/(refresh|login)/.test(String(originalRequest?.url || ''))
         ) {
             originalRequest._retry = true;
 

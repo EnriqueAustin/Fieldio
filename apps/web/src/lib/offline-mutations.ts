@@ -29,6 +29,9 @@ export interface PauseInput {
 }
 export type NoteKind = "internal_note" | "quote_request";
 
+/** How long refused field work stays in the outbox. react-query would drop it after 5 minutes. Matches the saved cache. */
+const OUTBOX_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+
 export const OFFLINE_KEYS = {
     status: ["job", "status"] as const,
     checklist: ["job", "checklist"] as const,
@@ -804,6 +807,10 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
             stampId(variables);
         },
     });
+
+    for (const key of Object.values(OFFLINE_KEYS)) {
+        qc.setMutationDefaults(key, { ...qc.getMutationDefaults(key), gcTime: OUTBOX_KEEP_MS });
+    }
 }
 
 /** True when this cache mutation is one of our replayable field actions. */

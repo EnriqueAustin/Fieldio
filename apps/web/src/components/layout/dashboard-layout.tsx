@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { cn, displayName, formatZAR } from "../../lib/utils";
+import { cn, displayName, formatZAR, initialOf } from "../../lib/utils";
 import { LogOut, Search, ChevronsUpDown, Zap, Briefcase, FileText, User as UserIcon, Loader2, Menu } from "lucide-react";
 import { useAuthStore } from "../../store/auth";
 import api from "../../lib/api";
@@ -17,10 +17,12 @@ import { filterNavGroups, getNavGroupsForRole } from "../../lib/nav-config";
 import { useCompanySettings } from "../dashboard/technician/use-company-settings";
 import { OfflineBanner } from "../offline/offline-banner";
 import { InstallPrompt } from "../offline/install-prompt";
+import { PlanBanner } from "../plan/plan-banner";
 import { NavProgress } from "./nav-progress";
+import { ViewSwitch } from "./view-switch";
 import { markNavPending, useNavPending } from "../../store/nav-pending";
 import { useQueryClient } from "@tanstack/react-query";
-import { PERSIST_KEY, unsyncedFieldActions } from "../../app/providers";
+import { PERSIST_KEY, savedFieldActions, unsyncedFieldActions } from "../../app/providers";
 import { clearDeviceDataForUser, countPendingPhotos } from "../../lib/offline-db";
 import { toast } from "../ui/use-toast";
 
@@ -162,8 +164,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         // Technicians keep work on the phone. Never throw away unsynced actions or
         // photos without asking, and wipe the cached customer data when they go.
         const isTech = user?.role === "TECHNICIAN";
-        if (isTech) {
-            const pending = unsyncedFieldActions(queryClient) + (await countPendingPhotos().catch(() => 0));
+        // An owner in the office view may still have field work and customer data on this phone.
+        const hasFieldData = isTech || !!user?.canSwitchView;
+        if (user && hasFieldData) {
+            const pending = (isTech ? unsyncedFieldActions(queryClient) : await savedFieldActions(user.id)) + (await countPendingPhotos().catch(() => 0));
             if (pending > 0 && navigator.onLine === false) {
                 // A confirm dialog is easy to dismiss by accident and there is no way to sync from here.
                 toast({
@@ -198,7 +202,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             // Sign out of the store first: from here the persister writes nowhere,
             // so clearing the client can't re-save the cache after we delete it.
             logout();
-            if (isTech && userId) {
+            if (hasFieldData && userId) {
                 queryClient.getMutationCache().clear();
                 queryClient.clear();
                 await clearDeviceDataForUser(PERSIST_KEY, userId).catch(() => undefined);
@@ -286,18 +290,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     <div className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-white/5 transition cursor-default">
                         <Avatar className="h-9 w-9 ring-2 ring-white/10">
                             <AvatarFallback className="bg-gradient-to-br from-blue-500 to-indigo-600 text-white text-sm font-medium">
-                                {user?.email?.[0]?.toUpperCase() ?? "U"}
+                                {initialOf(user)}
                             </AvatarFallback>
                         </Avatar>
                         <div className="flex-1 min-w-0">
                             <p className="text-sm font-medium text-white truncate">{user?.companyName}</p>
-                            <p className="text-xs text-slate-400 truncate">{user?.email}</p>
+                            <p className="text-xs text-slate-400 truncate">{user?.email ?? displayName(user)}</p>
                         </div>
                         <ChevronsUpDown className="h-4 w-4 text-slate-500" />
                     </div>
+                    <ViewSwitch className="mt-2 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" />
                     <button
                         onClick={handleLogout}
-                        className="mt-2 w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-white/5 hover:text-white transition"
+                        className="mt-1 w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-white/5 hover:text-white transition"
                     >
                         <LogOut className="h-4 w-4" />
                         Log out
@@ -336,11 +341,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                             <div className="hidden md:flex items-center gap-2 pl-3 ml-1 border-l border-border">
                                 <Avatar className="h-8 w-8">
                                     <AvatarFallback className="bg-slate-100 text-slate-700 text-xs font-medium">
-                                        {displayName(user, user?.email ?? "U")[0]?.toUpperCase() ?? "U"}
+                                        {initialOf(user)}
                                     </AvatarFallback>
                                 </Avatar>
                                 <div className="flex flex-col leading-tight">
-                                    <span className="text-xs font-medium">{displayName(user, user?.email ?? "")}</span>
+                                    <span className="text-xs font-medium">{displayName(user, "")}</span>
                                     <span className="text-[10px] text-muted-foreground capitalize">
                                         {user?.role?.toLowerCase()}
                                     </span>
@@ -350,6 +355,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                     </div>
                 </header>
 
+                <PlanBanner />
                 {user?.role === "TECHNICIAN" && <OfflineBanner />}
 
                 <main className="page-shell">{children}</main>

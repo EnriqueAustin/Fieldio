@@ -6,6 +6,7 @@ import { z } from "zod";
 import { useEffect, useState } from "react";
 import api from "../../../../lib/api";
 import { CompanyLogoCard } from "../../../../components/settings/company-logo-card";
+import { PlanCard } from "../../../../components/plan/plan-card";
 import { Button } from "../../../../components/ui/button";
 import { Input } from "../../../../components/ui/input";
 import { Label } from "../../../../components/ui/label";
@@ -209,6 +210,7 @@ export default function CompanySettingsPage() {
                     Configure branding, regional billing defaults, and South Africa / international payment behavior.
                 </p>
             </div>
+            <PlanCard />
             <CompanyLogoCard />
             <Card className="surface-card">
                 <CardHeader>

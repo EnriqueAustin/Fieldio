@@ -14,7 +14,7 @@ import { NOTIFY_CUSTOMER_LABEL, useNotifyCustomerPreference } from "./notify-pre
 
 interface Tech {
     id: string;
-    email: string;
+    email: string | null;
     firstName?: string | null;
     lastName?: string | null;
 }
@@ -38,7 +38,7 @@ interface ReassignDialogProps {
 }
 
 const techLabel = (t: Tech) =>
-    [t.firstName, t.lastName].filter(Boolean).join(" ") || t.email.split("@")[0];
+    [t.firstName, t.lastName].filter(Boolean).join(" ") || t.email?.split("@")[0] || "Unknown";
 
 // Convert any ISO/UTC string, FullCalendar offset string, or Date into the
 // LOCAL `yyyy-MM-ddTHH:mm` value a datetime-local input expects. Slicing the

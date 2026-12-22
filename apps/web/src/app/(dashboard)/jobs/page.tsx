@@ -20,7 +20,7 @@ import {
     Truck,
     X,
 } from "lucide-react";
-import { cn, displayName } from "../../../lib/utils";
+import { cn, displayName, isFieldStaff } from "../../../lib/utils";
 import { downloadCsv, csvSlug, type CsvColumn } from "../../../lib/csv";
 import { socket } from "../../../lib/socket";
 import { toast } from "../../../components/ui/use-toast";
@@ -30,7 +30,7 @@ import { jobRef } from "../../../lib/doc-numbers";
 
 interface Person {
     id: string;
-    email: string;
+    email: string | null;
     firstName?: string | null;
     lastName?: string | null;
 }
@@ -238,7 +238,7 @@ export default function JobsPage() {
     const { data: techs = [] } = useQuery<(Person & { role: string })[]>({
         queryKey: ["users", "technicians"],
         queryFn: () =>
-            api.get("/users").then((r) => (r.data.data.users as any[]).filter((u) => u.role === "TECHNICIAN")),
+            api.get("/users").then((r) => (r.data.data.users as any[]).filter(isFieldStaff)),
         retry: false,
     });
 

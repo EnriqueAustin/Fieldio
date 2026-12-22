@@ -21,7 +21,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../../../components/ui/dialog";
+import { StarterPackPicker } from "../../../components/settings/starter-pack-picker";
 import { useToast } from "../../../hooks/use-toast";
+import { useAuthStore } from "../../../store/auth";
 
 type LineItem = { name: string; quantity: number; unitPrice: number };
 type ChecklistItem = { label: string; required: boolean };
@@ -73,6 +75,7 @@ const draftFrom = (t: JobTemplate): Draft => ({
 export default function JobTemplatesPage() {
   const qc = useQueryClient();
   const { toast } = useToast();
+  const isAdmin = useAuthStore((s) => s.user?.role === "ADMIN");
   const {
     data: templates = [],
     isLoading,
@@ -155,6 +158,17 @@ export default function JobTemplatesPage() {
         <div role="alert" className="surface-card p-6 text-sm text-rose-700">
           Job types couldn&apos;t load. Refresh to try again.
         </div>
+      )}
+
+      {isAdmin && !isLoading && !isError && (
+        <details className="surface-card p-4" open={templates.length === 0}>
+          <summary className="cursor-pointer text-sm font-medium">
+            Add a ready-made pack for your trade
+          </summary>
+          <div className="mt-4">
+            <StarterPackPicker />
+          </div>
+        </details>
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">

@@ -3,11 +3,17 @@ import { persist } from 'zustand/middleware';
 
 export interface User {
     id: string;
-    email: string;
+    /** Null for a technician who signs in with a phone number. */
+    email: string | null;
+    phone?: string | null;
+    hasPin?: boolean;
     firstName?: string | null;
     lastName?: string | null;
     name?: string;
+    /** The view in use: an owner working in the field view is a TECHNICIAN here. */
     role: string;
+    homeRole?: string;
+    canSwitchView?: boolean;
     companyId: string;
     companyName: string;
 }

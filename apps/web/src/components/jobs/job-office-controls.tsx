@@ -20,10 +20,12 @@ import { toast } from "@/components/ui/use-toast";
 import { ReassignDialog } from "@/components/schedule/reassign-dialog";
 import { showScheduleWarnings } from "@/components/schedule/schedule-conflict";
 import { JobTypeSelect } from "@/components/jobs/job-type-select";
+import { isFieldStaff } from "@/lib/utils";
 
 interface Tech {
     id: string;
-    email: string;
+    worksInField?: boolean;
+    email: string | null;
     firstName?: string | null;
     lastName?: string | null;
     role: string;
@@ -95,7 +97,7 @@ export function JobOfficeControls({
         queryKey: ["users", "technicians"],
         queryFn: () =>
             api.get("/users").then((r) =>
-                (r.data.data.users as Tech[]).filter((u) => u.role === "TECHNICIAN")
+                (r.data.data.users as Tech[]).filter(isFieldStaff)
             ),
         enabled: reassignOpen,
     });

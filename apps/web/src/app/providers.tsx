@@ -1,6 +1,6 @@
 'use client';
 
-import { QueryClient, onlineManager, type Mutation } from '@tanstack/react-query';
+import { MutationCache, QueryClient, onlineManager, type Mutation } from '@tanstack/react-query';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
@@ -9,7 +9,8 @@ import { idbPersisterStorage } from '../lib/offline-db';
 import { registerOfflineMutationDefaults, OFFLINE_KEYS } from '../lib/offline-mutations';
 import { ensureFreshSession } from '../lib/api';
 import { useAuthStore } from '../store/auth';
-import { isRetryableError } from '../lib/network-error';
+import { isAccountPausedError, isRetryableError } from '../lib/network-error';
+import { COMPANY_PLAN_KEY } from '../lib/use-company-plan';
 
 const OFFLINE_KEY_HEADS = new Set(Object.values(OFFLINE_KEYS).map((k) => k.join('|')));
 
@@ -37,6 +38,10 @@ const noopStorage = {
  *  never restores (or replays) someone else's jobs and queued actions. */
 export const userCacheKey = (key: string, userId: string) => `${key}:${userId}`;
 
+// Set while the page reloads into the other view. What is in memory belongs to
+// the old view: office data (with prices) must never land in the field cache.
+let viewChanged = false;
+
 const reactivePersisterStorage = {
     getItem: async (key: string) => {
         const user = useAuthStore.getState().user;
@@ -52,6 +57,7 @@ const reactivePersisterStorage = {
     },
     setItem: (key: string, value: string) => {
         const user = useAuthStore.getState().user;
+        if (viewChanged) return noopStorage.setItem();
         if (!user || user.role !== 'TECHNICIAN') return noopStorage.setItem();
         return idbPersisterStorage.setItem(userCacheKey(key, user.id), value);
     },
@@ -92,9 +98,25 @@ export function unsyncedFieldActions(client: QueryClient): number {
         .filter((m) => isReplayableMutation(m)).length;
 }
 
+/** Field actions saved on this device for a user whose field cache isn't loaded (an owner in the office view). */
+export async function savedFieldActions(userId: string): Promise<number> {
+    const raw = await idbPersisterStorage.getItem(userCacheKey(PERSIST_KEY, userId));
+    if (!raw) return 0;
+    try {
+        return JSON.parse(raw).clientState?.mutations?.length ?? 0;
+    } catch {
+        return 0;
+    }
+}
+
 export function Providers({ children }: { children: React.ReactNode }) {
     const [queryClient] = useState(() => {
-        const client = new QueryClient({
+        const client: QueryClient = new QueryClient({
+            mutationCache: new MutationCache({
+                onError: (error) => {
+                    if (isAccountPausedError(error)) void client.invalidateQueries({ queryKey: COMPANY_PLAN_KEY });
+                },
+            }),
             defaultOptions: {
                 queries: {
                     staleTime: 60 * 1000,
@@ -158,6 +180,18 @@ export function Providers({ children }: { children: React.ReactNode }) {
             };
         });
     }, []);
+
+    // The same person changing role (view switch here or in another tab) needs a
+    // fresh app: the offline cache and every loaded screen belong to one role.
+    useEffect(
+        () =>
+            useAuthStore.subscribe(({ user }, { user: before }) => {
+                if (!user || !before || user.id !== before.id || user.role === before.role) return;
+                viewChanged = true;
+                window.location.assign('/');
+            }),
+        [],
+    );
 
     return (
         <PersistQueryClientProvider

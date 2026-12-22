@@ -10,7 +10,7 @@ import { Textarea } from "../ui/textarea";
 import api from "../../lib/api";
 import { useAuthStore } from "../../store/auth";
 import { STAGES, NOTE_TYPES, formatRand, type Lead, type LeadSource } from "./types";
-import { formatDateTime } from "../../lib/utils";
+import { displayName, formatDateTime } from "../../lib/utils";
 
 interface Note {
     id: string;
@@ -215,7 +215,7 @@ export function LeadDetailDrawer({ lead, onClose, onConvert }: Props) {
                                 <div className="mt-1 whitespace-pre-wrap">{n.body}</div>
                                 {n.user && (
                                     <div className="mt-1 text-[11px] text-slate-400">
-                                        {[n.user.firstName, n.user.lastName].filter(Boolean).join(" ") || n.user.email}
+                                        {displayName(n.user)}
                                     </div>
                                 )}
                             </div>

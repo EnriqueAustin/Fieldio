@@ -9,8 +9,9 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 // Still open while read-only: signing in and out, own notifications, and taking the books out.
 const ALWAYS_ALLOWED = ['/auth', '/push', '/notifications', '/finance/export'];
 
-export const READ_ONLY_MESSAGE =
+const READ_ONLY_MESSAGE =
     'This Fieldio account is read-only because the trial or subscription has ended. Nothing has been deleted. Contact Fieldio to switch it back on.';
+const READ_ONLY_FIELD_MESSAGE = "Your company's Fieldio account is read-only right now. Please tell your office.";
 
 /**
  * Refuses changes by a company whose trial lapsed unpaid. Reads always work.
@@ -27,7 +28,8 @@ export const blockWritesWhenReadOnly = async (req: Request, _res: Response, next
             select: { billingStatus: true, trialEndsAt: true },
         });
         if (company && isReadOnly(company)) {
-            return next(new AppError(READ_ONLY_MESSAGE, StatusCodes.PAYMENT_REQUIRED, true, 'READ_ONLY'));
+            const message = req.user.role === 'TECHNICIAN' ? READ_ONLY_FIELD_MESSAGE : READ_ONLY_MESSAGE;
+            return next(new AppError(message, StatusCodes.PAYMENT_REQUIRED, true, 'READ_ONLY'));
         }
         next();
     } catch (err) {

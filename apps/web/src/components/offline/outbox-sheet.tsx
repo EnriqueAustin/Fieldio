@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { onlineManager, useQueryClient, type Mutation } from "@tanstack/react-query";
 import { AlertTriangle, Clock, Loader2, RefreshCw, Trash2, X } from "lucide-react";
 import { isFieldMutation, mutationLabel } from "../../lib/offline-mutations";
-import { isRetryableError } from "../../lib/network-error";
+import { isAccountPausedError, isRetryableError } from "../../lib/network-error";
 
 interface OutboxSheetProps {
     open: boolean;
@@ -15,7 +15,7 @@ type Row = {
     id: number;
     action: string;
     jobLabel: string;
-    kind: "paused" | "syncing" | "retrying" | "failed";
+    kind: "paused" | "syncing" | "retrying" | "held" | "failed";
     message?: string;
     // A "syncing" row whose request has been in flight > STUCK_MS — offer Retry.
     stuck: boolean;
@@ -59,7 +59,8 @@ export function OutboxSheet({ open, onClose }: OutboxSheetProps) {
                     const label = mutationLabel(m);
                     const retryable = isRetryableError(m.state.failureReason);
                     let kind: Row["kind"];
-                    if (m.state.status === "error") kind = retryable ? "retrying" : "failed";
+                    if (m.state.status === "error" && isAccountPausedError(m.state.failureReason)) kind = "held";
+                    else if (m.state.status === "error") kind = retryable ? "retrying" : "failed";
                     else if (m.state.isPaused) kind = "paused";
                     else kind = "syncing";
                     const serverMessage =
@@ -186,7 +187,7 @@ export function OutboxSheet({ open, onClose }: OutboxSheetProps) {
                                     </button>
                                 </div>
                             ) : (
-                                (row.kind === "failed" || row.kind === "retrying" || row.kind === "paused" || row.stuck) && (
+                                (row.kind === "failed" || row.kind === "held" || row.kind === "retrying" || row.kind === "paused" || row.stuck) && (
                                     <div className="mt-3 flex items-center justify-end gap-2">
                                         {onlineManager.isOnline() && (
                                             <button
@@ -228,6 +229,8 @@ function statusText(row: Row): string {
     switch (row.kind) {
         case "failed":
             return row.message ?? "Failed to sync — the server rejected this change.";
+        case "held":
+            return "Saved on this phone. It sends when your company's account is active again.";
         case "retrying":
             return "Couldn’t reach the server — will keep trying.";
         case "syncing":

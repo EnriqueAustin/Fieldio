@@ -18,7 +18,7 @@ import {
     Table, TableBody, TableCell, TableHead,
     TableHeader, TableRow
 } from '@/components/ui/table';
-import { cn, displayName, formatTime, formatDateTime } from '@/lib/utils';
+import { cn, displayName, formatTime, formatDateTime, isFieldStaff } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth';
 import api from '@/lib/api';
 import { MyHours } from './my-hours';
@@ -147,7 +147,7 @@ function OfficeTimesheet() {
         queryKey: ['time-techs'],
         queryFn: () =>
             api.get('/users').then(r =>
-                (r.data?.data?.users ?? []).filter((u: any) => u.role === 'TECHNICIAN'),
+                (r.data?.data?.users ?? []).filter(isFieldStaff),
             ),
     });
     const { data: jobs } = useQuery<JobOption[]>({
