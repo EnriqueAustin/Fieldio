@@ -30,7 +30,7 @@ const gatherStatement = async (
     const { start, end } = await statementPeriod(companyId, periodStart, periodEnd);
     const inPeriod = { gte: start, lte: end };
 
-    // Opening balance = invoices totalled before the period, less payments before it.
+    // Opening balance = invoices totalled before the period, less payments and credits before it, plus refunds.
     const priorInvoices = await prisma.invoice.findMany({
         where: { companyId, deletedAt: null, status: RECEIVABLE, createdAt: { lt: start }, job: { customerId } },
         select: { total: true },
@@ -43,9 +43,14 @@ const gatherStatement = async (
         where: { companyId, customerId, status: CREDITED, createdAt: { lt: start } },
         select: { total: true },
     });
+    const priorRefunds = await prisma.refund.findMany({
+        where: { companyId, customerId, refundedAt: { lt: start } },
+        select: { amount: true },
+    });
     const openingBalance = priorInvoices.reduce((s, i) => s + Number(i.total), 0)
         - priorPayments.reduce((s, p) => s + Number(p.amount), 0)
-        - priorCredits.reduce((s, c) => s + Number(c.total), 0);
+        - priorCredits.reduce((s, c) => s + Number(c.total), 0)
+        + priorRefunds.reduce((s, r) => s + Number(r.amount), 0);
 
     const invoices = await prisma.invoice.findMany({
         where: { companyId, deletedAt: null, status: RECEIVABLE, createdAt: inPeriod, job: { customerId } },
@@ -64,8 +69,16 @@ const gatherStatement = async (
         select: { id: true, number: true, total: true, createdAt: true, status: true },
     });
 
+    const refunds = await prisma.refund.findMany({
+        where: { companyId, customerId, refundedAt: inPeriod },
+        orderBy: { refundedAt: 'asc' },
+        select: { id: true, amount: true, method: true, refundedAt: true, invoiceId: true },
+    });
+
     const invoicedTotal = invoices.reduce((s, i) => s + Number(i.total), 0);
-    const paymentsTotal = payments.reduce((s, p) => s + Number(p.amount), 0);
+    // Net of refunds, so opening + invoiced - payments - credits still equals closing.
+    const paymentsTotal = payments.reduce((s, p) => s + Number(p.amount), 0)
+        - refunds.reduce((s, r) => s + Number(r.amount), 0);
     const creditsTotal = credits.reduce((s, c) => s + Number(c.total), 0);
     const closingBalance = openingBalance + invoicedTotal - paymentsTotal - creditsTotal;
 
@@ -77,7 +90,7 @@ const gatherStatement = async (
         paymentsTotal,
         creditsTotal,
         closingBalance,
-        lines: { invoices, payments, credits },
+        lines: { invoices, payments, credits, refunds },
     };
 };
 

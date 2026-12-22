@@ -10,8 +10,8 @@ import {
     startOfWeek,
     endOfWeek,
     startOfDay,
-    isToday,
-    isTomorrow,
+    addDays,
+    isSameDay,
     isBefore,
 } from "date-fns";
 import {
@@ -20,6 +20,7 @@ import {
     Phone,
     Clock,
     Truck,
+    Users,
     CheckCircle2,
     Play,
     PauseCircle,
@@ -30,6 +31,9 @@ import {
     Layers,
 } from "lucide-react";
 import api from "../../../lib/api";
+import { SA_CALENDAR, companyTimeZone, fromCalendarDate, inCompanyZone, toCalendarTime } from "../../../lib/calendar-locale";
+import { crewLabel, type CrewMember } from "../../../lib/schedule-utils";
+import { useCompanySettings } from "../../../components/dashboard/technician/use-company-settings";
 import { useAuthStore } from "../../../store/auth";
 import { useJobProgress } from "../../../components/dashboard/technician/use-job-progress";
 import { useFieldLiveUpdates } from "../../../components/dashboard/technician/use-live-updates";
@@ -51,6 +55,9 @@ type WeekEvent = {
         customerPhone?: string | null;
         address: string;
         vanName?: string | null;
+        crew?: CrewMember[];
+        /** False for someone who only helped: the server won't open the job for them. */
+        canOpen?: boolean;
     };
 };
 
@@ -100,6 +107,8 @@ type AgendaJob = {
     customerPhone?: string | null;
     address: string;
     vanName?: string | null;
+    crew?: CrewMember[];
+    canOpen?: boolean;
 };
 
 const fromWeekEvent = (e: WeekEvent): AgendaJob => ({
@@ -113,6 +122,8 @@ const fromWeekEvent = (e: WeekEvent): AgendaJob => ({
     customerPhone: e.extendedProps.customerPhone,
     address: e.extendedProps.address,
     vanName: e.extendedProps.vanName,
+    crew: e.extendedProps.crew,
+    canOpen: e.extendedProps.canOpen,
 });
 
 const fromAssigned = (j: AssignedJob): AgendaJob => ({
@@ -134,15 +145,21 @@ const suburbOf = (address: string) => {
     return parts.length ? parts[parts.length - 1] : "";
 };
 
-const dayHeading = (d: Date) => {
-    if (isToday(d)) return "Today";
-    if (isTomorrow(d)) return "Tomorrow";
+const dayHeading = (d: Date, now: Date) => {
+    if (isSameDay(d, now)) return "Today";
+    if (isSameDay(d, addDays(now, 1))) return "Tomorrow";
     return format(d, "EEEE d MMM");
 };
 
 export default function MySchedulePage() {
     const router = useRouter();
     const userId = useAuthStore((s) => s.user?.id);
+    const { settings } = useCompanySettings();
+    const timeZone = companyTimeZone(settings?.regional?.timezone);
+    const inZone = useCallback((value: string | Date) => inCompanyZone(value, timeZone), [timeZone]);
+    const calendarNow = useCallback(() => toCalendarTime(new Date(), timeZone), [timeZone]);
+    const zonedNow = inZone(new Date());
+    const withNames = (crew?: CrewMember[]) => crewLabel(crew?.filter((c) => c.id !== userId), "full");
     const calendarRef = useRef<FullCalendar | null>(null);
     const [selectedEvent, setSelectedEvent] = useState<WeekEvent | null>(null);
     const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -164,7 +181,7 @@ export default function MySchedulePage() {
     });
     // A cancelled job is no longer work, so it doesn't belong on the week.
     const events = (eventsQuery.data ?? []).filter((e) => e.extendedProps.status !== "CANCELED");
-    const rangeLabel = `${format(new Date(range.start), "d MMM")} – ${format(new Date(new Date(range.end).getTime() - 1), "d MMM yyyy")}`;
+    const rangeLabel = `${format(inZone(range.start), "d MMM")} – ${format(inZone(new Date(new Date(range.end).getTime() - 1)), "d MMM yyyy")}`;
 
     // All open jobs (any date) — the source of the backlog / overdue counts so
     // "Jobs this week = 0" isn't misleading when older jobs are still open.
@@ -206,17 +223,32 @@ export default function MySchedulePage() {
     useFieldLiveUpdates(userId, isMyJob);
 
     const onDatesSet = (arg: { start: Date; end: Date }) => {
-        setRange({ start: arg.start.toISOString(), end: arg.end.toISOString() });
+        setRange({
+            start: fromCalendarDate(arg.start, timeZone).toISOString(),
+            end: fromCalendarDate(arg.end, timeZone).toISOString(),
+        });
         setSelectedDay(null);
     };
 
     const todayJobs = events.filter(
-        (e) => e.start && format(new Date(e.start), "yyyy-MM-dd") === format(new Date(), "yyyy-MM-dd")
+        (e) => e.start && isSameDay(inZone(e.start), zonedNow)
     );
     const upcomingJobs = events.filter((e) => e.start && new Date(e.start) > new Date());
 
+    const calendarEvents = useMemo(
+        () =>
+            (eventsQuery.data ?? [])
+                .filter((e) => e.extendedProps.status !== "CANCELED")
+                .map((e) => ({
+                    ...e,
+                    start: toCalendarTime(e.start, timeZone),
+                    end: toCalendarTime(e.end, timeZone),
+                })),
+        [eventsQuery.data, timeZone]
+    );
+
     // ---- Mobile agenda grouping ---------------------------------------------
-    const todayStart = startOfDay(new Date());
+    const todayStartMs = startOfDay(zonedNow).getTime();
 
     // Overdue = open jobs scheduled before today (or with no date at all).
     const overdue = useMemo(
@@ -227,23 +259,23 @@ export default function MySchedulePage() {
                     // Multi-day work under way is today's work, not overdue.
                     if (j.status === "ON_SITE" || j.status === "PAUSED") return false;
                     if (!j.scheduledStart) return true;
-                    return isBefore(new Date(j.scheduledStart), todayStart);
+                    return isBefore(inZone(j.scheduledStart), todayStartMs);
                 })
                 .map(fromAssigned)
                 .sort((a, b) => (a.start ?? "").localeCompare(b.start ?? "")),
-        [openJobs, todayStart]
+        [openJobs, todayStartMs, inZone]
     );
 
     // The week's scheduled jobs grouped by day, today first then ascending.
     const dayGroups = useMemo(() => {
         const groups = new Map<string, { date: Date; jobs: AgendaJob[] }>();
-        const rangeStart = new Date(range.start);
-        const rangeEnd = new Date(range.end);
-        const now = new Date();
+        const rangeStart = inZone(range.start);
+        const rangeEnd = inZone(range.end);
+        const now = inZone(new Date());
         const todayInRange = now >= rangeStart && now < rangeEnd;
         for (const e of events) {
             if (!e.start) continue;
-            const start = new Date(e.start);
+            const start = inZone(e.start);
             // A multi-day job that began before this week lands on the week's
             // first day; one under way (on site / paused) sits under Today.
             const inProgress = e.extendedProps.status === "ON_SITE" || e.extendedProps.status === "PAUSED";
@@ -265,22 +297,22 @@ export default function MySchedulePage() {
             }))
             .sort((a, b) => {
                 // Today always first, then chronological.
-                const at = isToday(a.date) ? -Infinity : a.date.getTime();
-                const bt = isToday(b.date) ? -Infinity : b.date.getTime();
+                const at = isSameDay(a.date, now) ? -Infinity : a.date.getTime();
+                const bt = isSameDay(b.date, now) ? -Infinity : b.date.getTime();
                 return at - bt;
             });
-    }, [events, range.start, range.end]);
+    }, [events, range.start, range.end, inZone]);
 
     const [selectedDay, setSelectedDay] = useState<string | null>(null);
     const [showOverdue, setShowOverdue] = useState(false);
     const weekDays = useMemo(() => {
-        const start = startOfWeek(new Date(range.start), { weekStartsOn: 1 });
+        const start = startOfWeek(inZone(range.start), { weekStartsOn: 1 });
         return Array.from({ length: 7 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
-    }, [range.start]);
+    }, [range.start, inZone]);
     // Today when it's in the shown week, else the week's first day.
     const activeDayKey =
         selectedDay ??
-        format(weekDays.find((d) => isToday(d)) ?? weekDays[0], "yyyy-MM-dd");
+        format(weekDays.find((d) => isSameDay(d, zonedNow)) ?? weekDays[0], "yyyy-MM-dd");
     const activeDay = weekDays.find((d) => format(d, "yyyy-MM-dd") === activeDayKey) ?? null;
     const activeJobs = dayGroups.find((g) => format(g.date, "yyyy-MM-dd") === activeDayKey)?.jobs ?? [];
 
@@ -365,14 +397,18 @@ export default function MySchedulePage() {
                     </a>
                 </Button>
             )}
-            {renderStatusActions(job.id, job.status, "min-h-[44px]")}
-            <Button
-                onClick={() => router.push(`/jobs/${job.id}`)}
-                variant="outline"
-                className="w-full min-h-[44px]"
-            >
-                Open full job
-            </Button>
+            {job.canOpen !== false && (
+                <>
+                    {renderStatusActions(job.id, job.status, "min-h-[44px]")}
+                    <Button
+                        onClick={() => router.push(`/jobs/${job.id}`)}
+                        variant="outline"
+                        className="w-full min-h-[44px]"
+                    >
+                        Open full job
+                    </Button>
+                </>
+            )}
         </div>
     );
 
@@ -410,7 +446,7 @@ export default function MySchedulePage() {
                             <span className="inline-flex items-center gap-1">
                                 <Clock className="h-3 w-3" />
                                 {job.start
-                                    ? format(new Date(job.start), isOverdue ? "EEE d MMM, HH:mm" : "HH:mm")
+                                    ? format(inZone(job.start), isOverdue ? "EEE d MMM, HH:mm" : "HH:mm")
                                     : "No time set"}
                             </span>
                             {suburb && (
@@ -433,10 +469,10 @@ export default function MySchedulePage() {
                             <div className="flex items-start gap-2">
                                 <Clock className="mt-0.5 h-4 w-4 text-muted-foreground" />
                                 <div>
-                                    {job.start && <p>{format(new Date(job.start), "EEEE d MMM, HH:mm")}</p>}
+                                    {job.start && <p>{format(inZone(job.start), "EEEE d MMM, HH:mm")}</p>}
                                     {job.end && (
                                         <p className="text-muted-foreground">
-                                            to {format(new Date(job.end), "HH:mm")}
+                                            to {format(inZone(job.end), "HH:mm")}
                                         </p>
                                     )}
                                     {!job.start && <p className="text-muted-foreground">No time scheduled</p>}
@@ -463,6 +499,12 @@ export default function MySchedulePage() {
                                 <div className="flex items-center gap-2">
                                     <Truck className="h-4 w-4 text-muted-foreground" />
                                     <span className="text-muted-foreground">{job.vanName}</span>
+                                </div>
+                            )}
+                            {withNames(job.crew) && (
+                                <div className="flex items-start gap-2">
+                                    <Users className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                                    <span className="text-muted-foreground">With {withNames(job.crew)}</span>
                                 </div>
                             )}
                         </div>
@@ -578,7 +620,7 @@ export default function MySchedulePage() {
                                 className={`flex min-h-[56px] flex-col items-center justify-center rounded-xl border text-xs transition ${
                                     active
                                         ? "border-slate-900 bg-slate-900 text-white"
-                                        : isToday(d)
+                                        : isSameDay(d, zonedNow)
                                         ? "border-blue-300 bg-blue-50"
                                         : "border-border bg-white"
                                 }`}
@@ -619,7 +661,7 @@ export default function MySchedulePage() {
 
                 <section className="space-y-2">
                     <h2 className="flex items-center justify-between text-sm font-semibold">
-                        <span>{activeDay ? dayHeading(activeDay) : ""}</span>
+                        <span>{activeDay ? dayHeading(activeDay, zonedNow) : ""}</span>
                         <span className="text-xs font-normal text-muted-foreground">
                             {activeJobs.length} job{activeJobs.length !== 1 ? "s" : ""}
                         </span>
@@ -651,16 +693,19 @@ export default function MySchedulePage() {
                     <CardContent className="p-2 md:p-3">
                         <div className="h-[620px]">
                             <FullCalendar
+                                key={timeZone}
                                 ref={calendarRef}
                                 plugins={[dayGridPlugin, timeGridPlugin]}
                                 initialView="timeGridWeek"
-                                firstDay={1}
+                                {...SA_CALENDAR}
+                                timeZone={timeZone}
+                                now={calendarNow}
                                 headerToolbar={{
                                     left: "prev,next today",
                                     center: "title",
                                     right: "timeGridWeek,timeGridDay",
                                 }}
-                                events={events}
+                                events={calendarEvents}
                                 datesSet={onDatesSet}
                                 eventClick={(info) => {
                                     const ev = events.find((e) => e.id === info.event.id);
@@ -704,11 +749,11 @@ export default function MySchedulePage() {
                                         <Clock className="mt-0.5 h-4 w-4 text-muted-foreground" />
                                         <div>
                                             {selectedEvent.start && (
-                                                <p>{format(new Date(selectedEvent.start), "EEEE d MMM, HH:mm")}</p>
+                                                <p>{format(inZone(selectedEvent.start), "EEEE d MMM, HH:mm")}</p>
                                             )}
                                             {selectedEvent.end && (
                                                 <p className="text-muted-foreground">
-                                                    to {format(new Date(selectedEvent.end), "HH:mm")}
+                                                    to {format(inZone(selectedEvent.end), "HH:mm")}
                                                 </p>
                                             )}
                                         </div>
@@ -717,6 +762,12 @@ export default function MySchedulePage() {
                                         <MapPin className="mt-0.5 h-4 w-4 text-muted-foreground" />
                                         <p>{selectedEvent.extendedProps.address}</p>
                                     </div>
+                                    {withNames(selectedEvent.extendedProps.crew) && (
+                                        <div className="flex items-start gap-2">
+                                            <Users className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                                            <p>With {withNames(selectedEvent.extendedProps.crew)}</p>
+                                        </div>
+                                    )}
                                     {selectedEvent.extendedProps.customerPhone && (
                                         <div className="flex items-center gap-2">
                                             <Phone className="h-4 w-4 text-muted-foreground" />
@@ -741,16 +792,18 @@ export default function MySchedulePage() {
                                     </a>
                                 </Button>
 
-                                <div className="space-y-2 border-t pt-3">
-                                    {renderStatusActions(selectedEvent.id, selectedEvent.extendedProps.status)}
-                                    <Button
-                                        onClick={() => router.push(`/jobs/${selectedEvent.id}`)}
-                                        variant="outline"
-                                        className="w-full"
-                                    >
-                                        Open full job
-                                    </Button>
-                                </div>
+                                {selectedEvent.extendedProps.canOpen !== false && (
+                                    <div className="space-y-2 border-t pt-3">
+                                        {renderStatusActions(selectedEvent.id, selectedEvent.extendedProps.status)}
+                                        <Button
+                                            onClick={() => router.push(`/jobs/${selectedEvent.id}`)}
+                                            variant="outline"
+                                            className="w-full"
+                                        >
+                                            Open full job
+                                        </Button>
+                                    </div>
+                                )}
                             </CardContent>
                         </Card>
                     ) : (

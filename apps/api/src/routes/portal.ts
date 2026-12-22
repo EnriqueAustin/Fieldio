@@ -12,6 +12,7 @@ publicPortalRouter.post('/:token/estimates/:estimateId/decline', catchAsync(port
 publicPortalRouter.post('/:token/estimates/:estimateId/financing', catchAsync(portalController.requestFinancing));
 publicPortalRouter.get('/:token/jobs/:jobId/reschedule', catchAsync(portalController.getRescheduleOptions));
 publicPortalRouter.post('/:token/jobs/:jobId/reschedule', catchAsync(portalController.rescheduleJob));
+publicPortalRouter.put('/:token/messaging', catchAsync(portalController.setMessaging));
 
 export const portalRouter = Router();
 

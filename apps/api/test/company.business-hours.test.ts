@@ -126,4 +126,21 @@ describe('company business hours settings', () => {
         expect(res.status).toBe(200);
         expect(res.body.data.company.settings.businessHours).toBeUndefined();
     });
+
+    it('stores closed dates sorted and without duplicates, and refuses an impossible date', async () => {
+        seedCompany({});
+        const patch = (closedDates: unknown) =>
+            request(app).patch('/company/me').set('Authorization', authHeader({ role: 'ADMIN' })).send({ settings: { closedDates } });
+
+        const saved = await patch([{ date: '2026-12-29' }, { date: '2026-12-16', reason: 'Closed' }, { date: '2026-12-29', reason: 'Shutdown' }]);
+        expect(saved.status).toBe(200);
+        expect(fakePrisma.company.rows[0].settings.closedDates).toEqual([
+            { date: '2026-12-16', reason: 'Closed' },
+            { date: '2026-12-29', reason: 'Shutdown' },
+        ]);
+
+        expect((await patch([{ date: '2026-02-30' }])).status).toBe(400);
+        expect((await patch([])).status).toBe(200);
+        expect(fakePrisma.company.rows[0].settings.closedDates).toEqual([]);
+    });
 });

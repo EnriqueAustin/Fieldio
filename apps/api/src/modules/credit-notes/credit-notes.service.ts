@@ -33,7 +33,7 @@ export const creditNotesService = {
                 ...(filter.invoiceId ? { invoiceId: filter.invoiceId } : {}),
                 ...(filter.customerId ? { customerId: filter.customerId } : {}),
             },
-            include: { customer: { select: { id: true, name: true } }, invoice: { select: { id: true, invoiceNumber: true } } },
+            include: { customer: { select: { id: true, name: true } }, invoice: { select: { id: true, invoiceNumber: true } }, refunds: { select: { id: true, amount: true, method: true, refundedAt: true } } },
             orderBy: { createdAt: 'desc' },
         }),
 
@@ -134,14 +134,15 @@ export const creditNotesService = {
             if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
             const newBalance = Math.max(0, Number(invoice.balance) - Number(cn.total));
             const fullyPaid = newBalance <= 0;
-            await tx.invoice.update({
-                where: { id: invoice.id },
+            const written = await tx.invoice.updateMany({
+                where: { id: invoice.id, balance: invoice.balance },
                 data: {
                     balance: newBalance,
                     status: fullyPaid ? 'PAID' : invoice.status,
                     paidAt: fullyPaid ? new Date() : invoice.paidAt,
                 },
             });
+            if (written.count === 0) throw new AppError('Invoice is being updated, please retry', StatusCodes.CONFLICT);
             return tx.creditNote.update({ where: { id }, data: { status: 'APPLIED', appliedAt: new Date() } });
         });
     },
@@ -171,6 +172,8 @@ export const creditNotesService = {
     },
 
     void: async (id: string, companyId: string) => {
+        const refund = await prisma.refund.findFirst({ where: { creditNoteId: id, companyId } });
+        if (refund) throw new AppError('This credit note was refunded, so it can\'t be voided', StatusCodes.CONFLICT);
         await prisma.creditNote.updateMany({ where: { id, companyId }, data: { status: 'VOID' } });
     },
 };

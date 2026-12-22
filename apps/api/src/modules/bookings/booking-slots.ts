@@ -1,4 +1,5 @@
 import { localYmd, zonedInstant } from '../portal/portal-reschedule';
+import { findClosedDate, type ClosedDate } from '../company/closed-dates';
 import { isSaPublicHoliday } from './sa-public-holidays';
 
 const SA_TIME_ZONE = 'Africa/Johannesburg';
@@ -40,6 +41,7 @@ export function computeBookingWindows(opts: {
     horizonDays?: number;
     minNoticeHours?: number;
     windowMinutes?: number;
+    closedDates?: ClosedDate[];
 }): BookingWindow[] {
     const {
         businessHours,
@@ -60,6 +62,7 @@ export function computeBookingWindows(opts: {
         const day = new Date(Date.UTC(today.y, today.m, today.d + i));
         // Online booking is not an emergency service: public holidays are never offered.
         if (timeZone === SA_TIME_ZONE && isSaPublicHoliday(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate())) continue;
+        if (findClosedDate(opts.closedDates, day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate())) continue;
         const hours = businessHours[DAY_KEYS[day.getUTCDay()]];
         if (!hours?.open) continue;
         const open = toMinutes(hours.start);

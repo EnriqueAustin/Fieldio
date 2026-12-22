@@ -13,6 +13,7 @@ import { PUBLIC_USER_SELECT } from '../../utils/publicSelects';
 import { logger } from '../../utils/logger';
 import { formatInTimeZone, getCompanyTimezone, startOfDayInTimeZone, zonedParts } from '../../utils/timezone';
 import { jobsService } from '../jobs/jobs.service';
+import { crewByJob } from '../jobs/crew-clock';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { latestFixForJob } from '../tracking/job-location';
 import { estimateEtaMinutes, haversineKm, type GeoPoint } from '../../utils/eta';
@@ -469,8 +470,11 @@ export const schedulingService = {
             }
         });
 
+        const visible = jobs.filter((job) => overlapsWindow(job, range));
+        const crew = await crewByJob(companyId, visible);
+
         // Transform to FullCalendar Events
-        return jobs.filter((job) => overlapsWindow(job, range)).map(job => {
+        return visible.map(job => {
             const tech = (job as any).tech;
             const techName = tech
                 ? [tech.firstName, tech.lastName].filter(Boolean).join(' ') ||
@@ -498,6 +502,7 @@ export const schedulingService = {
                     techName,
                     vanId: job.vanId,
                     vanName: (job as any).van?.name,
+                    crew: crew.get(job.id) ?? [],
                     status: job.status,
                     address: `${job.property.addressLine1}, ${job.property.city}`
                 },
@@ -562,12 +567,21 @@ export const schedulingService = {
 
     getMyWeek: async (companyId: string, userId: string, start: string, end: string) => {
         const range = { start: new Date(start), end: new Date(end) };
-        const vanMembership = await prisma.vanMember.findFirst({
-            where: { userId, van: { companyId, active: true } },
-            select: { vanId: true },
-        });
-        const isMine = (job: { techId: string | null; vanId: string | null }) =>
-            job.techId === userId || (!!vanMembership && job.vanId === vanMembership.vanId);
+        const [memberships, clocked] = await Promise.all([
+            prisma.vanMember.findMany({ where: { userId, van: { companyId, active: true } }, select: { vanId: true } }),
+            prisma.timeEntry.findMany({
+                where: { companyId, userId, jobId: { not: null }, job: overlapsWindowWhere(range) },
+                select: { jobId: true, endTime: true },
+            }),
+        ]);
+        const vanIds = memberships.map((m) => m.vanId);
+        const clockedIds = [...new Set(clocked.map((e) => e.jobId).filter((id): id is string => !!id))];
+        const openIds = new Set(clocked.filter((e) => !e.endTime).map((e) => e.jobId));
+        const onCrew = (job: { techId: string | null; vanId: string | null }) =>
+            job.techId === userId || (!!job.vanId && vanIds.includes(job.vanId));
+        // Someone who only helped keeps the job while clocked in and once it is done, not after it is reassigned.
+        const helped = (job: { id: string; status: string }) =>
+            openIds.has(job.id) || (clockedIds.includes(job.id) && job.status === 'COMPLETED');
 
         // Overlap, not "fits inside": a null-end job (counts as one hour) and a
         // multi-day job straddling the week edge used to vanish from the week.
@@ -580,7 +594,8 @@ export const schedulingService = {
                     {
                         OR: [
                             { techId: userId },
-                            ...(vanMembership ? [{ vanId: vanMembership.vanId }] : []),
+                            ...(vanIds.length ? [{ vanId: { in: vanIds } }] : []),
+                            ...(clockedIds.length ? [{ id: { in: clockedIds } }] : []),
                         ],
                     },
                 ],
@@ -593,7 +608,10 @@ export const schedulingService = {
             orderBy: { scheduledStart: 'asc' },
         });
 
-        return jobs.filter((job) => isMine(job) && overlapsWindow(job, range)).map(job => ({
+        const mine = jobs.filter((job) => (onCrew(job) || helped(job)) && overlapsWindow(job, range));
+        const crew = await crewByJob(companyId, mine);
+
+        return mine.map(job => ({
             id: job.id,
             title: `${job.title} - ${job.customer.name}`,
             start: job.scheduledStart,
@@ -602,9 +620,12 @@ export const schedulingService = {
                 status: job.status,
                 priority: job.priority,
                 customerName: job.customer.name,
-                customerPhone: job.customer.phone,
+                // A helper can't open the job, so they don't get the customer's number either.
+                customerPhone: onCrew(job) ? job.customer.phone : null,
                 address: `${job.property.addressLine1}, ${job.property.city}`,
                 vanName: job.van?.name,
+                crew: crew.get(job.id) ?? [],
+                canOpen: onCrew(job),
             },
             backgroundColor:
                 job.status === 'COMPLETED' ? '#10b981' :

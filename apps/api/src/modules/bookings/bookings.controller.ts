@@ -47,6 +47,7 @@ async function openWindows(company: { id: string; settings: unknown }, now = new
         busy,
         horizonDays,
         windowMinutes: WINDOW_MINUTES,
+        closedDates: settings.closedDates,
     });
     return { timeZone, windows };
 }

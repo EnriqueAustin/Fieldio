@@ -77,7 +77,7 @@ export async function listOpenQuoteRequests(companyId: string, jobId?: string): 
             customerName: job.customer?.name ?? '',
             message: String((r.metadata as { message?: string } | null)?.message ?? ''),
             requestedAt: r.createdAt,
-            requestedBy: [r.user.firstName, r.user.lastName].filter(Boolean).join(' ') || r.user.email,
+            requestedBy: [r.user?.firstName, r.user?.lastName].filter(Boolean).join(' ') || (r.user?.email ?? ''),
         });
     }
     return out;

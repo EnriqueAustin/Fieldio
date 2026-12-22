@@ -74,3 +74,10 @@ paymentsRouter.post(
     idempotency,
     catchAsync(paymentsController.reverse)
 );
+// Records money handed back to the customer; never calls a payment provider.
+paymentsRouter.post(
+    '/:paymentId/refund',
+    restrictTo('ADMIN', 'OFFICE', 'ACCOUNTANT'),
+    idempotency,
+    catchAsync(paymentsController.refund)
+);

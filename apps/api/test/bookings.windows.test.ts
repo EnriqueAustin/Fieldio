@@ -34,6 +34,15 @@ describe('computeBookingWindows', () => {
         expect(sat.map((w) => sast(w.start).slice(11))).toEqual(['08:00', '10:00']);
     });
 
+    it('offers nothing on a company closed date', () => {
+        const open = computeBookingWindows({
+            businessHours: hours, timeZone: TZ, now, techCount: 2, busy: [], horizonDays: 3,
+            closedDates: [{ date: '2026-11-27', reason: 'Stocktake' }],
+        });
+        expect(open.some((w) => sast(w.start).startsWith('2026-11-27'))).toBe(false);
+        expect(open).toHaveLength(windows.length - 4);
+    });
+
     it('closes a window once every technician is booked in it', () => {
         const busyStart = new Date('2026-11-27T06:00:00Z'); // Fri 08:00 SAST
         const busy = [

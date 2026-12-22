@@ -7,11 +7,11 @@ import { config } from '../../config/env';
 import { socketService } from '../../services/socket.service';
 import { logger } from '../../utils/logger';
 import { normalizeCompanySettings, type CompanySettings } from '../company/company-settings';
+import { resyncDraftInTx, snapshotLineIds } from '../invoices/invoices.service';
+import { BalanceConflictError, fromCents, invoiceMoney, settledState, toCents, isRetryableMoneyError } from './invoice-money';
+import { countUnpricedLines, unpricedMessage } from '../invoices/unpriced-lines';
 
 type PaymentMethodName = 'CARD' | 'ACH' | 'CASH' | 'CHECK' | 'EFT' | 'PAYFAST' | 'OTHER';
-
-const toCents = (value: unknown) => Math.round(Number(value ?? 0) * 100);
-const fromCents = (cents: number) => cents / 100;
 
 /** Thrown when a gateway notification refers to a payment that is already recorded. */
 export class DuplicatePaymentError extends Error {
@@ -19,9 +19,6 @@ export class DuplicatePaymentError extends Error {
         super('Payment already recorded');
     }
 }
-
-// Another writer changed the invoice balance between our read and our write.
-class BalanceConflictError extends Error {}
 
 const isUniqueViolation = (e: any) => e?.code === 'P2002';
 
@@ -177,6 +174,10 @@ const toPublicInvoice = (invoice: any) => {
                 date: p.createdAt ?? null,
                 status: p.status as string,
             })),
+        refunds: (Array.isArray(invoice.refunds) ? invoice.refunds : []).map((r: any) => ({
+            amount: Number(r.amount ?? 0),
+            date: r.refundedAt ?? null,
+        })),
     };
 };
 
@@ -236,6 +237,7 @@ export const paymentsService = {
                     },
                 },
                 payments: { orderBy: { createdAt: 'desc' } },
+                refunds: { orderBy: { refundedAt: 'desc' }, select: { amount: true, refundedAt: true } },
             },
         });
         if (!invoice || !isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
@@ -431,6 +433,8 @@ export const paymentsService = {
         rejectOverpayment?: boolean;
         /** Let an unsent DRAFT take the payment; it leaves the DRAFT state in the same transaction. */
         allowDraft?: boolean;
+        /** With allowDraft: rebuild the DRAFT from its job first, so items added since are paid too. */
+        resyncDraftBy?: string;
     }) => {
         const fixedCents = params.amount === 'BALANCE' ? null : toCents(params.amount);
         if (fixedCents !== null && !(fixedCents > 0)) {
@@ -442,8 +446,9 @@ export const paymentsService = {
         for (let attempt = 1; ; attempt++) {
             try {
                 result = await prisma.$transaction(async (tx) => {
-                    const invoice = await tx.invoice.findUnique({ where: { id: params.invoiceId } });
-                    if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+                    const found = await tx.invoice.findUnique({ where: { id: params.invoiceId } });
+                    if (!found) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+                    let invoice = found;
 
                     // A VOID invoice must never resurrect as PAID, and a DRAFT has
                     // not been issued yet — neither may take a payment. 409 so the
@@ -455,6 +460,16 @@ export const paymentsService = {
                                 : 'This invoice has not been sent yet and cannot take a payment',
                             StatusCodes.CONFLICT,
                         );
+                    }
+
+                    if (invoice.status === 'DRAFT' && params.resyncDraftBy) {
+                        const fresh = await resyncDraftInTx(tx, invoice, params.resyncDraftBy, { forPayment: true });
+                        if (!fresh) throw new BalanceConflictError();
+                        const unpriced = await countUnpricedLines(fresh.companyId, fresh.jobId, snapshotLineIds(fresh.items));
+                        if (unpriced > 0) {
+                            throw new AppError(`${unpricedMessage(unpriced)} before a payment can be recorded — ask the office`, StatusCodes.CONFLICT);
+                        }
+                        invoice = fresh;
                     }
 
                     // Checked against the balance read here, so two concurrent full
@@ -617,7 +632,7 @@ export const paymentsService = {
     /**
      * Reverse a recorded payment (mis-keyed / wrong invoice). The payment is
      * marked REFUNDED (the schema has no REVERSED value) and the invoice balance
-     * and status are recomputed from the remaining COMPLETED (SUCCEEDED) payments
+     * and status are recomputed from the remaining payments, refunds and applied credits
      * inside a transaction, using the same optimistic-concurrency guard as
      * _recordPayment. The reason + actor are kept in Payment.metadata and an
      * AuditLog row is written. Once reversed, no payment remains, so the invoice
@@ -648,24 +663,28 @@ export const paymentsService = {
                     const invoice = await tx.invoice.findUnique({ where: { id: payment.invoiceId } });
                     if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
 
-                    // Recompute the balance from every COMPLETED payment except this one.
-                    const remaining = await tx.payment.findMany({
-                        where: { invoiceId: invoice.id, status: 'SUCCEEDED', id: { not: payment.id } },
-                    });
-                    const paidCents = remaining.reduce((sum: number, p: any) => sum + toCents(p.amount), 0);
-                    const totalCents = toCents(invoice.total);
-                    const newBalanceCents = Math.max(0, totalCents - paidCents);
-                    const fullyPaid = paidCents > 0 && newBalanceCents === 0;
-                    // Nothing paid any more → back to SENT (payable / voidable again).
-                    const newStatus = fullyPaid ? 'PAID' : paidCents > 0 ? 'PARTIAL' : 'SENT';
+                    const refunded = await tx.refund.findFirst({ where: { paymentId: payment.id } });
+                    if (refunded) {
+                        throw new AppError('Part of this payment was refunded, so it can\'t be reversed', StatusCodes.CONFLICT);
+                    }
+
+                    // Everything still standing on the invoice once this payment is gone.
+                    const remaining = await invoiceMoney(tx, invoice, { excludePaymentId: payment.id });
+                    if (remaining.netPaidCents < 0) {
+                        throw new AppError(
+                            'Money from this invoice was already refunded, so this payment can\'t be reversed',
+                            StatusCodes.CONFLICT,
+                        );
+                    }
+                    const next = settledState(remaining, invoice.paidAt);
 
                     // Conditional on the balance we read — never clobber a concurrent write.
                     const written = await tx.invoice.updateMany({
                         where: { id: invoice.id, balance: invoice.balance },
                         data: {
-                            balance: fromCents(newBalanceCents),
-                            status: newStatus,
-                            paidAt: fullyPaid ? invoice.paidAt : null,
+                            balance: next.balance,
+                            status: next.status,
+                            paidAt: next.paidAt,
                         },
                     });
                     if (written.count === 0) throw new BalanceConflictError();
@@ -698,19 +717,20 @@ export const paymentsService = {
                                 amount: Number(payment.amount),
                                 method: payment.method,
                                 reason: params.reason,
-                                newStatus,
-                                newBalance: fromCents(newBalanceCents),
+                                newStatus: next.status,
+                                newBalance: next.balance,
                             },
                         },
                     });
 
                     const updated = await tx.invoice.findUnique({ where: { id: invoice.id } });
                     return { payment: reversedPayment, invoice: updated! };
-                });
+                    // A refund out of an overpayment leaves the balance as it was, so the balance check can't see it.
+                }, { isolationLevel: 'Serializable' });
                 break;
             } catch (e) {
-                if (e instanceof BalanceConflictError && attempt < MAX_ATTEMPTS) continue;
-                if (e instanceof BalanceConflictError) {
+                if (isRetryableMoneyError(e) && attempt < MAX_ATTEMPTS) continue;
+                if (isRetryableMoneyError(e)) {
                     throw new AppError('Invoice is being updated, please retry', StatusCodes.CONFLICT);
                 }
                 throw e;

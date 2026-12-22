@@ -29,6 +29,8 @@ import { useToast } from "../../../../hooks/use-toast";
 import { RecordPaymentDialog } from "../../../../components/invoices/record-payment-dialog";
 import { VoidInvoiceDialog } from "../../../../components/invoices/void-invoice-dialog";
 import { ReversePaymentDialog } from "../../../../components/invoices/reverse-payment-dialog";
+import { RefundDialog, type RefundTarget } from "../../../../components/invoices/refund-dialog";
+import { useCan } from "../../../../lib/permissions";
 import { CreditNoteList } from "../../../../components/credit-notes/credit-note-list";
 
 interface InvoiceItem {
@@ -51,6 +53,16 @@ interface InvoicePayment {
   overpayment?: number | null;
   reversal?: { reason?: string; reversedAt?: string } | null;
   metadata?: { reference?: string; note?: string; overpayment?: number } | null;
+}
+
+interface InvoiceRefund {
+  id: string;
+  paymentId: string | null;
+  amount: number;
+  method: string;
+  reference: string | null;
+  reason: string;
+  refundedAt: string;
 }
 
 interface Invoice {
@@ -77,6 +89,7 @@ interface Invoice {
   customerAddress?: string | null;
   publicToken?: string | null;
   payments?: InvoicePayment[] | null;
+  refunds?: InvoiceRefund[] | null;
   job?: { id: string; title: string } | null;
   customer?: { id: string; name: string } | null;
 }
@@ -123,6 +136,8 @@ export default function InvoiceDetailPage() {
   const [voiding, setVoiding] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [reversing, setReversing] = useState<InvoicePayment | null>(null);
+  const [refunding, setRefunding] = useState<RefundTarget | null>(null);
+  const canBill = useCan("manageBilling");
 
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ["invoice", id],
@@ -284,7 +299,8 @@ export default function InvoiceDetailPage() {
   );
   const total = Number(data.total);
   const balance = Number(data.balance);
-  const paid = Math.max(0, total - balance);
+  const refunds = Array.isArray(data.refunds) ? data.refunds : [];
+  const refundedTotal = refunds.reduce((sum, r) => sum + Number(r.amount), 0);
   const taxLabel = data.taxLabel || "VAT";
   const taxRate = data.taxRate != null ? Number(data.taxRate) : null;
   const heading = data.heading || "Invoice";
@@ -292,7 +308,6 @@ export default function InvoiceDetailPage() {
     data.customerName ?? data.customer?.name ?? data.job?.title ?? "Customer";
   const isVoid = data.status === "VOID";
   const hasPayments = payments.length > 0;
-  const canVoid = !isVoid && !hasPayments;
   const sendLabel = data.status === "DRAFT" ? "Send" : "Resend";
   const isPaid = data.status === "PAID";
   const creditApplied = creditNotes
@@ -301,14 +316,19 @@ export default function InvoiceDetailPage() {
   const paymentsReceived = payments
     .filter((p) => p.status === "SUCCEEDED")
     .reduce((sum, p) => sum + Number(p.amount), 0);
-  const creditOnAccount = Math.max(0, paymentsReceived + creditApplied - total);
+  const netPaid = paymentsReceived - refundedTotal;
+  const canVoid = !isVoid && netPaid <= 0;
+  const refundedOn = (paymentId: string) =>
+    refunds.filter((r) => r.paymentId === paymentId).reduce((sum, r) => sum + Number(r.amount), 0);
+  const surplus = Math.max(0, netPaid + creditApplied - total);
+  const creditOnAccount = Math.min(surplus, Math.max(0, netPaid));
   // Drafts with no payments can be rebuilt from the job's current line items.
   const canResync = data.status === "DRAFT" && !hasPayments && !!data.job?.id;
 
   const voidDisabledReason = isVoid
     ? "This invoice is already void."
-    : hasPayments
-      ? "Invoices with recorded payments can't be voided."
+    : netPaid > 0
+      ? "Refund or reverse the recorded payments first."
       : "";
 
   return (
@@ -448,7 +468,7 @@ export default function InvoiceDetailPage() {
         <div className="surface-card p-4">
           <div className="text-xs text-muted-foreground">Paid</div>
           <div className="text-xl font-semibold mt-0.5 text-emerald-600">
-            {formatCurrency(paid)}
+            {formatCurrency(Math.max(0, netPaid))}
           </div>
         </div>
         <div className="surface-card p-4">
@@ -580,10 +600,22 @@ export default function InvoiceDetailPage() {
               <span>Total (incl. {taxLabel})</span>
               <span>{formatCurrency(total)}</span>
             </div>
-            {paid > 0 && (
+            {creditApplied > 0 && (
+              <div className="flex justify-between text-emerald-600">
+                <span>Credited</span>
+                <span>−{formatCurrency(creditApplied)}</span>
+              </div>
+            )}
+            {paymentsReceived > 0 && (
               <div className="flex justify-between text-emerald-600">
                 <span>Paid</span>
-                <span>−{formatCurrency(paid)}</span>
+                <span>−{formatCurrency(paymentsReceived)}</span>
+              </div>
+            )}
+            {refundedTotal > 0 && (
+              <div className="flex justify-between text-amber-700">
+                <span>Refunded</span>
+                <span>{formatCurrency(refundedTotal)}</span>
               </div>
             )}
             <div className="flex justify-between pt-1.5 border-t border-border/60 font-semibold">
@@ -614,6 +646,7 @@ export default function InvoiceDetailPage() {
               const overpayment = Number(
                 p.overpayment ?? p.metadata?.overpayment ?? 0,
               );
+              const refundable = Math.min(Number(p.amount) - refundedOn(p.id), netPaid);
               const refOrNote = [
                 p.reference ?? p.metadata?.reference,
                 p.note ?? p.metadata?.note,
@@ -623,7 +656,7 @@ export default function InvoiceDetailPage() {
               return (
                 <div
                   key={p.id}
-                  className="flex items-center justify-between gap-4 px-5 py-3.5"
+                  className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-3.5"
                 >
                   <div className="min-w-0">
                     <div className="text-sm font-medium">
@@ -657,7 +690,24 @@ export default function InvoiceDetailPage() {
                         </div>
                       )}
                     </div>
-                    {p.status === "SUCCEEDED" && (
+                    {canBill && p.status === "SUCCEEDED" && refundable > 0 && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          setRefunding({
+                            kind: "payment",
+                            id: p.id,
+                            label: `the ${PAYMENT_METHOD_LABELS[p.method] ?? p.method} payment of ${formatCurrency(Number(p.amount))}`,
+                            available: refundable,
+                            surplus,
+                          })
+                        }
+                      >
+                        Refund
+                      </Button>
+                    )}
+                    {p.status === "SUCCEEDED" && refundedOn(p.id) === 0 && Number(p.amount) <= netPaid && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -672,6 +722,21 @@ export default function InvoiceDetailPage() {
                 </div>
               );
             })}
+            {refunds.map((r) => (
+              <div key={r.id} className="flex items-center justify-between gap-4 px-5 py-3.5">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium">
+                    Refund · {PAYMENT_METHOD_LABELS[r.method] ?? r.method}
+                  </div>
+                  <div className="break-words text-xs text-muted-foreground">
+                    {[formatDate(r.refundedAt), r.reference, r.reason].filter(Boolean).join(" · ")}
+                  </div>
+                </div>
+                <div className="shrink-0 text-sm font-semibold text-amber-700">
+                  −{formatCurrency(Number(r.amount))}
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -701,6 +766,7 @@ export default function InvoiceDetailPage() {
         open={!!reversing}
         onOpenChange={(v) => !v && setReversing(null)}
       />
+      <RefundDialog target={refunding} onClose={() => setRefunding(null)} />
     </div>
   );
 }

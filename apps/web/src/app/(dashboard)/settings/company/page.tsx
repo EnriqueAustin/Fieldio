@@ -179,8 +179,8 @@ export default function CompanySettingsPage() {
         try {
             setSuccess(null);
             setError(null);
-            // The logo saves on its own card; never send a stale copy from here.
-            const { branding: _branding, ...settings } = (data.settings ?? {}) as Record<string, unknown>;
+            // The logo and closed dates save on their own cards; never send a stale copy from here.
+            const { branding: _branding, closedDates: _closedDates, ...settings } = (data.settings ?? {}) as Record<string, unknown>;
             await api.patch("/company/me", { ...data, settings });
             setSuccess("Company settings updated successfully.");
         } catch (err: any) {

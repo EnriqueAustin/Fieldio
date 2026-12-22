@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { format, isSameDay } from "date-fns";
 import { cn } from "../../lib/utils";
-import { boardTimeWindow, layoutLane, type Availability } from "../../lib/schedule-utils";
+import { boardTimeWindow, crewLabel, layoutLane, type Availability, type CrewMember } from "../../lib/schedule-utils";
 
 export type BoardLane = {
     id: string;
@@ -29,6 +29,7 @@ export type BoardEvent = {
         techName?: string | null;
         vanName?: string | null;
         priority?: string | null;
+        crew?: CrewMember[];
     };
 };
 
@@ -465,6 +466,7 @@ export function DispatchBoard({
                                     const locked = event.editable === false;
                                     const timeLabel = `${format(event.start, "HH:mm")}–${format(event.end, "HH:mm")}`;
                                     const customer = event.extendedProps.customerName;
+                                    const crew = event.extendedProps.crew;
                                     return (
                                         <button
                                             key={event.id}
@@ -476,8 +478,8 @@ export function DispatchBoard({
                                                 e.stopPropagation();
                                                 onEventClick(event.id);
                                             }}
-                                            aria-label={`${event.title}, ${timeLabel}`}
-                                            title={[event.title, timeLabel, customer, event.extendedProps.address]
+                                            aria-label={[event.title, timeLabel, crewLabel(crew, "full")].filter(Boolean).join(", ")}
+                                            title={[event.title, timeLabel, crewLabel(crew, "full"), customer, event.extendedProps.address]
                                                 .filter(Boolean)
                                                 .join("\n")}
                                             className={cn(
@@ -508,7 +510,9 @@ export function DispatchBoard({
                                                 ) : null}
                                             </span>
                                             <span className="truncate font-semibold">{event.title}</span>
-                                            {customer ? <span className="truncate opacity-90">{customer}</span> : null}
+                                            {crew?.length || customer ? (
+                                                <span className="truncate opacity-90">{crewLabel(crew) || customer}</span>
+                                            ) : null}
                                         </button>
                                     );
                                 })}

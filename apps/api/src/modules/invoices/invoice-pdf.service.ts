@@ -130,6 +130,10 @@ const buildInvoicePdf = (invoice: any, settings: any, supplierAddress: string | 
                 .filter((p: any) => p.status === 'SUCCEEDED')
                 .reduce((s: number, p: any) => s + Number(p.amount ?? 0), 0)
         );
+        const refunded = round2(
+            (Array.isArray(invoice.refunds) ? invoice.refunds : [])
+                .reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0)
+        );
         const taxRate = Number(invoice.taxRate ?? settings.billing?.taxRate ?? 0);
         const taxLabel = invoice.taxLabel || settings.billing?.taxLabel || 'VAT';
 
@@ -144,6 +148,7 @@ const buildInvoicePdf = (invoice: any, settings: any, supplierAddress: string | 
         totalsRow(`${taxLabel} (${taxRate}%)`, money(tax));
         totalsRow('Total', money(total), true);
         totalsRow('Amount paid', money(paid));
+        if (refunded > 0) totalsRow('Refunded', money(refunded));
         totalsRow('Balance due', money(isVoid ? 0 : balance), true);
 
         // --- EFT banking details ---
@@ -184,6 +189,7 @@ const INVOICE_INCLUDE = {
     job: { select: { title: true, customer: { select: { name: true } } } },
     branch: { select: { address: true, city: true } },
     payments: { orderBy: { createdAt: 'desc' as const } },
+    refunds: { select: { amount: true } },
 };
 
 export const invoicePdfService = {

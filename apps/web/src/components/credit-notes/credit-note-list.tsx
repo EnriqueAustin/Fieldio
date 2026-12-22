@@ -8,6 +8,8 @@ import { downloadFile } from "../../lib/download";
 import { Button } from "../ui/button";
 import { useToast } from "../../hooks/use-toast";
 import { formatZAR, formatDate } from "../../lib/utils";
+import { useCan } from "../../lib/permissions";
+import { RefundDialog, type RefundTarget } from "../invoices/refund-dialog";
 
 interface CreditNoteRow {
   id: string;
@@ -17,6 +19,7 @@ interface CreditNoteRow {
   createdAt: string;
   issuedAt: string | null;
   invoice?: { id: string; invoiceNumber: string | null } | null;
+  refunds?: Array<{ id: string; amount: number | string }>;
 }
 
 const STATUS_STYLE: Record<string, string> = {
@@ -40,7 +43,17 @@ interface Props {
 export function CreditNoteList({ invoiceId, customerId, creditOnAccount = 0 }: Props) {
   const { toast } = useToast();
   const qc = useQueryClient();
+  const canBill = useCan("manageBilling");
   const [pdfBusy, setPdfBusy] = useState<string | null>(null);
+  const [refunding, setRefunding] = useState<RefundTarget | null>(null);
+
+  const refundedOn = (n: CreditNoteRow) => (n.refunds ?? []).reduce((sum, r) => sum + Number(r.amount), 0);
+  // On an invoice, only the credit it didn't use up can be paid out.
+  const refundableOn = (n: CreditNoteRow) => {
+    const left = Number(n.total) - refundedOn(n);
+    if (invoiceId) return n.status === "APPLIED" ? Math.min(left, creditOnAccount) : 0;
+    return n.status === "ISSUED" && !n.invoice ? left : 0;
+  };
 
   const { data: notes = [], isLoading } = useQuery({
     queryKey: ["credit-notes", { invoiceId, customerId }],
@@ -96,9 +109,10 @@ export function CreditNoteList({ invoiceId, customerId, creditOnAccount = 0 }: P
               <div className="text-xs text-muted-foreground">
                 {shortDate(n.issuedAt ?? n.createdAt)}
                 {!invoiceId && n.invoice?.invoiceNumber ? ` · against ${n.invoice.invoiceNumber}` : ""}
+                {refundedOn(n) > 0 ? ` · ${money(refundedOn(n))} refunded` : ""}
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold text-sm mr-2">−{money(Number(n.total))}</span>
               <Button
                 variant="outline"
@@ -110,6 +124,22 @@ export function CreditNoteList({ invoiceId, customerId, creditOnAccount = 0 }: P
                 {pdfBusy === n.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
                 PDF
               </Button>
+              {canBill && refundableOn(n) > 0 && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    setRefunding({
+                      kind: "credit-note",
+                      id: n.id,
+                      label: `credit note ${n.number ?? ""}`.trim(),
+                      available: refundableOn(n),
+                    })
+                  }
+                >
+                  Refund
+                </Button>
+              )}
               {(n.status === "ISSUED" || n.status === "APPLIED") && (
                 <Button
                   variant="outline"
@@ -136,6 +166,7 @@ export function CreditNoteList({ invoiceId, customerId, creditOnAccount = 0 }: P
           paid. It shows as a negative balance on their statement; refund it or take it off their next invoice.
         </div>
       )}
+      <RefundDialog target={refunding} onClose={() => setRefunding(null)} />
     </div>
   );
 }

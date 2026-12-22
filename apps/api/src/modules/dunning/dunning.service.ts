@@ -158,7 +158,7 @@ export const dunningService = {
             include: {
                 job: {
                     include: {
-                        customer: { select: { name: true, email: true, phone: true, messagingOptOutAt: true } },
+                        customer: { select: { name: true, email: true, phone: true, messagingOptOutAt: true, emailOptOutAt: true } },
                     },
                 },
                 company: { select: { id: true, name: true } },
@@ -205,9 +205,9 @@ export const dunningService = {
                 };
                 const body = interpolate(next.body, vars);
                 const subject = interpolate(next.subject || `Invoice {{number}} reminder from {{company.name}}`, vars);
-                const customer = inv.job.customer as Recipient & { messagingOptOutAt?: Date | null };
+                const customer = inv.job.customer as Recipient & { messagingOptOutAt?: Date | null; emailOptOutAt?: Date | null };
                 const recipient: Recipient = {
-                    email: customer.email,
+                    email: customer.emailOptOutAt ? null : customer.email,
                     phone: customer.messagingOptOutAt ? null : customer.phone,
                 };
 

@@ -65,6 +65,7 @@ export type CompanySettings = {
         showOnEstimates: boolean;
     };
     businessHours: BusinessHours;
+    closedDates: ClosedDate[];
     notifications: NotificationSettings;
     portal: {
         selfReschedule: {
@@ -86,6 +87,9 @@ export type DayHours = {
 export type DayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 
 export type BusinessHours = Record<DayKey, DayHours>;
+
+/** A one-off day the company does not work ("YYYY-MM-DD"). */
+export type ClosedDate = { date: string; reason?: string | null };
 
 export const defaultBusinessHours: BusinessHours = {
     mon: { open: true, start: '08:00', end: '17:00' },
@@ -333,6 +337,7 @@ export const defaultCompanySettings: CompanySettings = {
         enabled: false,
     },
     businessHours: defaultBusinessHours,
+    closedDates: [],
     notifications: defaultNotificationSettings,
     financing: {
         enabled: false,
@@ -431,6 +436,7 @@ export const normalizeCompanySettings = (input: unknown): CompanySettings => {
             };
             return acc;
         }, {} as BusinessHours),
+        closedDates: Array.isArray(merged.closedDates) ? merged.closedDates : [],
         notifications: {
             enabled: merged.notifications?.enabled ?? true,
             templates: NOTIFICATION_EVENT_KEYS.reduce((acc, key) => {

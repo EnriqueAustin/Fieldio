@@ -39,6 +39,7 @@ async function main() {
   await prisma.kpiSnapshot.deleteMany();
   await prisma.documentFile.deleteMany();
   await prisma.customerStatement.deleteMany();
+  await prisma.refund.deleteMany();
   await prisma.creditNote.deleteMany();
   await prisma.dunningEvent.deleteMany();
   await prisma.dunningRule.deleteMany();

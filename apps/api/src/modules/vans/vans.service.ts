@@ -452,7 +452,7 @@ export const vansService = {
             .slice(0, limit);
 
         const jobIds = [...new Set(forVan.map((l) => (l.metadata as any)?.jobId).filter(Boolean))];
-        const userIds = [...new Set(forVan.map((l) => l.userId).filter(Boolean))];
+        const userIds = [...new Set(forVan.map((l) => l.userId).filter((v): v is string => !!v))];
 
         const [jobs, users] = await Promise.all([
             jobIds.length

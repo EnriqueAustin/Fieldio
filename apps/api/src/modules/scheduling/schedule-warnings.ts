@@ -1,5 +1,6 @@
 import { prisma } from "@fieldio/database";
 import { saPublicHolidayName } from "../../lib/sa-holidays";
+import { findClosedDate, type ClosedDate } from "../company/closed-dates";
 import { normalizeCompanySettings } from "../company/company-settings";
 import {
   formatInTimeZone,
@@ -9,6 +10,7 @@ import {
 
 export type ScheduleWarningCode =
   | "PUBLIC_HOLIDAY"
+  | "CLOSED_DATE"
   | "CLOSED_DAY"
   | "OUTSIDE_HOURS";
 
@@ -40,14 +42,18 @@ const toMinutes = (hhmm: string) => {
 };
 
 /**
- * Soft checks for a visit window: public holiday, a day the company is closed,
+ * Soft checks for a visit window: public holiday, a closed date, a weekday the company is closed,
  * or a time outside that day's opening hours. Warnings never block a booking
  * (emergencies run out of hours); the caller shows them to the dispatcher.
  */
 export function evaluateScheduleWarnings(
   start: Date,
   end: Date | null,
-  settings: { businessHours: BusinessHours; timeZone: string },
+  settings: {
+    businessHours: BusinessHours;
+    timeZone: string;
+    closedDates?: ClosedDate[];
+  },
 ): ScheduleWarning[] {
   const { businessHours, timeZone } = settings;
   const s = zonedParts(start, timeZone);
@@ -64,6 +70,15 @@ export function evaluateScheduleWarnings(
       code: "PUBLIC_HOLIDAY",
       message: `${dayLabel} is a public holiday (${holiday}).`,
     });
+  }
+
+  const closedDate = findClosedDate(settings.closedDates, s.year, s.month, s.day);
+  if (closedDate) {
+    warnings.push({
+      code: "CLOSED_DATE",
+      message: `${dayLabel} is marked as a closed day${closedDate.reason ? ` (${closedDate.reason})` : ""}.`,
+    });
+    return warnings;
   }
 
   const hours = businessHours[DAY_KEYS[s.weekday]];
@@ -112,6 +127,7 @@ export async function getScheduleWarnings(
   const settings = normalizeCompanySettings(company?.settings);
   return evaluateScheduleWarnings(start, end, {
     businessHours: settings.businessHours as BusinessHours,
+    closedDates: settings.closedDates,
     timeZone: timezoneFromSettings(company?.settings ?? {}),
   });
 }

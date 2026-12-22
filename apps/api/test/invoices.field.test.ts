@@ -131,7 +131,7 @@ describe('POST /finance/jobs/:jobId/field-invoice', () => {
             .set('Authorization', authHeader({ role: 'TECHNICIAN', userId: TECH }))
             .send({});
         expect(res.body.data.sent).toBe(false);
-        expect(res.body.data.notSentReason).toMatch(/replied STOP/);
+        expect(res.body.data.notSentReason).toMatch(/opted out/);
     });
 
     it('returns NO amounts to a TECHNICIAN', async () => {

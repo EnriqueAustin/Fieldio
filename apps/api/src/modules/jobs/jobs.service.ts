@@ -474,7 +474,7 @@ async function getJobNotes(companyId: string, jobIds: string[]) {
         createdAt: note.createdAt,
         author: {
             ...note.user,
-            name: [note.user.firstName, note.user.lastName].filter(Boolean).join(' ') || note.user.email,
+            name: [note.user?.firstName, note.user?.lastName].filter(Boolean).join(' ') || (note.user?.email ?? ''),
         },
         };
     });
@@ -1809,7 +1809,7 @@ export const jobsService = {
             createdAt: note.createdAt,
             author: {
                 ...note.user,
-                name: [note.user.firstName, note.user.lastName].filter(Boolean).join(' ') || note.user.email,
+                name: [note.user?.firstName, note.user?.lastName].filter(Boolean).join(' ') || (note.user?.email ?? ''),
             },
         };
 

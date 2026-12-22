@@ -10,8 +10,8 @@ import {
 } from "date-fns";
 import { Plus } from "lucide-react";
 import { cn } from "../../lib/utils";
-import type { BusinessHours } from "../../lib/company-settings";
-import { defaultDropStart, hoursForDate } from "../../lib/schedule-utils";
+import type { BusinessHours, ClosedDate } from "../../lib/company-settings";
+import { closedDateOn, crewLabel, defaultDropStart, hoursForDate } from "../../lib/schedule-utils";
 import {
   JOB_DRAG_MIME,
   type BoardEvent,
@@ -42,6 +42,7 @@ interface Props {
   lanes: BoardLane[];
   leave: LeaveBlock[];
   businessHours?: BusinessHours;
+  closedDates?: ClosedDate[];
   highlightLaneId?: string | null;
   onEventClick: (eventId: string) => void;
   onMove: (move: Move) => void;
@@ -77,6 +78,7 @@ export function WeekBoard({
   lanes,
   leave,
   businessHours,
+  closedDates,
   highlightLaneId,
   onEventClick,
   onMove,
@@ -168,7 +170,7 @@ export function WeekBoard({
               Team
             </th>
             {days.map((d) => {
-              const closed = !hoursForDate(businessHours, d);
+              const closed = !hoursForDate(businessHours, d, closedDates);
               return (
                 <th
                   key={d.toISOString()}
@@ -183,7 +185,12 @@ export function WeekBoard({
                     {format(d, "EEE d")}
                   </span>
                   {closed && (
-                    <span className="ml-1 font-normal opacity-70">closed</span>
+                    <span
+                      className="ml-1 font-normal opacity-70"
+                      title={closedDateOn(closedDates, d)?.reason ?? undefined}
+                    >
+                      closed
+                    </span>
                   )}
                 </th>
               );
@@ -216,7 +223,7 @@ export function WeekBoard({
                 const list = cells.get(key) ?? [];
                 const away =
                   lane.kind === "tech" ? leaveOn(lane.id, day) : undefined;
-                const closed = !hoursForDate(businessHours, day);
+                const closed = !hoursForDate(businessHours, day, closedDates);
                 const booked = list.reduce(
                   (sum, e) =>
                     sum +
@@ -260,6 +267,7 @@ export function WeekBoard({
                             e.dataTransfer.effectAllowed = "move";
                           }}
                           onClick={() => onEventClick(ev.id)}
+                          title={[ev.title, crewLabel(ev.extendedProps.crew, "full")].filter(Boolean).join("\n")}
                           className="block w-full cursor-grab rounded border-l-[3px] bg-card px-1.5 py-1 text-left text-[11px] leading-tight shadow-sm ring-1 ring-border transition hover:ring-slate-400 active:cursor-grabbing"
                           style={{ borderLeftColor: ev.backgroundColor }}
                         >
@@ -270,6 +278,11 @@ export function WeekBoard({
                             ) : null}
                           </span>
                           <span className="block truncate">{ev.title}</span>
+                          {ev.extendedProps.crew?.length ? (
+                            <span className="block truncate text-muted-foreground">
+                              {crewLabel(ev.extendedProps.crew)}
+                            </span>
+                          ) : null}
                         </button>
                       ))}
                     </div>

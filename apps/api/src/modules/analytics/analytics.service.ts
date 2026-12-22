@@ -294,9 +294,13 @@ export const analyticsService = {
         const from = range?.from ?? startOfWeekInTimeZone(now, tz);
         const to = range?.to ?? now;
 
-        const [payments, invoiced, openInvoices, costed] = await Promise.all([
+        const [payments, refunds, invoiced, openInvoices, costed] = await Promise.all([
             prisma.payment.findMany({
                 where: { companyId, status: 'SUCCEEDED', createdAt: { gte: from, lte: to } },
+                select: { amount: true },
+            }),
+            prisma.refund.findMany({
+                where: { companyId, refundedAt: { gte: from, lte: to } },
                 select: { amount: true },
             }),
             prisma.invoice.findMany({
@@ -338,7 +342,7 @@ export const analyticsService = {
 
         return {
             range: { from, to },
-            cashCollected: round2(sum(payments.map((p) => p.amount))),
+            cashCollected: round2(sum(payments.map((p) => p.amount)) - sum(refunds.map((r) => r.amount))),
             invoiced: {
                 count: invoiced.length,
                 exVat: round2(sum(invoiced.map((i) => i.subtotal))),

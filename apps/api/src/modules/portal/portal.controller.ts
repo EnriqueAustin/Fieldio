@@ -106,6 +106,12 @@ export const portalController = {
     res.status(StatusCodes.OK).json({ status: "success", data: { job } });
   },
 
+  setMessaging: async (req: Request, res: Response) => {
+    const { optOut } = z.object({ optOut: z.boolean() }).strict().parse(req.body);
+    const messaging = await portalService.setMessagingOptOut(req.params.token, optOut);
+    res.status(StatusCodes.OK).json({ status: "success", data: { messaging } });
+  },
+
   // --- Authenticated (office staff generates portal link) ---
   generateLink: async (req: Request, res: Response) => {
     const result = await portalService.generatePortalLink(

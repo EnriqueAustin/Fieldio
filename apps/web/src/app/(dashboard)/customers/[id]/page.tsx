@@ -89,6 +89,7 @@ interface Customer {
     email: string | null;
     phone: string | null;
     messagingOptOutAt?: string | null;
+    emailOptOutAt?: string | null;
     status: string;
     notes: string | null;
     vatNumber: string | null;
@@ -147,6 +148,7 @@ const TIMELINE_META: Record<string, { label: string; icon: any; tone: string }> 
     INVOICE_CREATED: { label: "Invoice raised", icon: Receipt, tone: "bg-slate-100 text-slate-600" },
     INVOICE_PAID: { label: "Invoice paid", icon: Wallet, tone: "bg-emerald-50 text-emerald-600" },
     PAYMENT_RECEIVED: { label: "Payment received", icon: Wallet, tone: "bg-emerald-50 text-emerald-600" },
+    REFUND_RECORDED: { label: "Refund", icon: Wallet, tone: "bg-amber-50 text-amber-700" },
     FORM_SUBMITTED: { label: "Form submitted", icon: ClipboardList, tone: "bg-slate-100 text-slate-600" },
 };
 
@@ -164,6 +166,7 @@ function timelineDescription(entry: TimelineEntry): string {
         case "INVOICE_PAID":
             return `${d.invoiceNumber ? `${d.invoiceNumber} · ` : ""}${formatZAR(d.total)}`;
         case "PAYMENT_RECEIVED":
+        case "REFUND_RECORDED":
             return `${formatZAR(d.amount)}${d.method ? ` · ${d.method}` : ""}`;
         case "FORM_SUBMITTED":
             return d.formName ?? "Form";
@@ -352,7 +355,10 @@ export default function CustomerDetailPage() {
                                     {customer.phone}
                                 </a>
                             )}
-                            <MessagingOptOutBadge optedOutAt={customer.messagingOptOutAt} />
+                            <MessagingOptOutBadge
+                                optedOutAt={customer.messagingOptOutAt}
+                                emailOptedOutAt={customer.emailOptOutAt}
+                            />
                         </div>
                     </div>
                 </div>

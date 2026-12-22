@@ -3,10 +3,10 @@ import { StatusCodes } from 'http-status-codes';
 import { AppError } from '../../middleware/error';
 import { invoiceService } from '../invoices/invoices.service';
 import { paymentsService } from './payments.service';
+import { toCents } from './invoice-money';
 
 export type FieldPaymentMethod = 'CASH' | 'EFT' | 'CARD_MACHINE';
 
-const toCents = (value: unknown) => Math.round(Number(value ?? 0) * 100);
 
 /**
  * Money taken on site (cash, an EFT shown on the customer's phone, or the card
@@ -46,19 +46,29 @@ export async function recordFieldPayment(params: {
         throw new AppError('Amount must be more than zero', StatusCodes.BAD_REQUEST);
     }
 
-    let invoice = await prisma.invoice.findFirst({ where: { jobId, companyId, deletedAt: null } });
-    if (!invoice) invoice = await invoiceService.createFromJob(jobId, companyId);
+    const findInvoice = () => prisma.invoice.findFirst({ where: { jobId, companyId, deletedAt: null } });
+    let invoice = await findInvoice();
+    if (!invoice) {
+        try {
+            invoice = await invoiceService.createFromJob(jobId, companyId);
+        } catch (e) {
+            // A simultaneous tap may have created it first; the payment itself still only lands once.
+            invoice = await findInvoice();
+            if (!invoice) throw e;
+        }
+    }
     if (invoice.status === 'VOID') {
         throw new AppError('This job\'s invoice is void and cannot take a payment', StatusCodes.CONFLICT);
     }
 
-    // The balance check, the DRAFT issue and the payment row share one transaction,
+    // The DRAFT refresh, the balance check, the DRAFT issue and the payment row share one transaction,
     // so a refused amount leaves a DRAFT editable and concurrent taps can't both pay.
     const result = await paymentsService._recordPayment({
         invoiceId: invoice.id,
         amount: params.amount === undefined ? 'BALANCE' : toCents(params.amount) / 100,
         rejectOverpayment: true,
         allowDraft: true,
+        resyncDraftBy: actor.userId,
         paymentIntentId: null,
         method: params.method === 'CARD_MACHINE' ? 'OTHER' : params.method,
         metadata: {

@@ -32,6 +32,7 @@ export interface StatementDetail {
         invoices: Array<{ invoiceNumber: string | null; total: unknown; balance: unknown; dueDate: Date | null; createdAt: Date }>;
         payments: Array<{ amount: unknown; method: string; createdAt: Date }>;
         credits: Array<{ number: string | null; total: unknown; createdAt: Date }>;
+        refunds: Array<{ amount: unknown; method: string; refundedAt: Date }>;
     };
 }
 
@@ -100,6 +101,14 @@ const buildStatementPdf = (
                 overdueDays: 0,
                 debit: 0,
                 credit: Number(p.amount),
+            })),
+            ...data.lines.refunds.map((r) => ({
+                at: r.refundedAt,
+                label: `Refund (${String(r.method).toLowerCase()})`,
+                due: null as Date | null,
+                overdueDays: 0,
+                debit: Number(r.amount),
+                credit: 0,
             })),
             ...data.lines.credits.map((c) => ({
                 at: c.createdAt,

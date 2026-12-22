@@ -57,6 +57,7 @@ type PublicInvoice = {
         } | null;
     };
     payments: Array<{ amount: number; method: string; date: string | null; status: string }>;
+    refunds?: Array<{ amount: number; date: string | null }>;
 };
 
 export default function PayPage() {
@@ -229,6 +230,14 @@ export default function PayPage() {
                                     Paid{p.date ? ` ${formatDate(p.date)}` : ''}
                                 </span>
                                 <span>−{money(p.amount)}</span>
+                            </div>
+                        ))}
+                        {(invoice.refunds ?? []).map((r, idx) => (
+                            <div key={`refund-${idx}`} className="flex items-baseline justify-between text-sm text-slate-600">
+                                <span>
+                                    Refunded{r.date ? ` ${formatDate(r.date)}` : ''}
+                                </span>
+                                <span>{money(r.amount)}</span>
                             </div>
                         ))}
                         <div className="flex items-baseline justify-between">

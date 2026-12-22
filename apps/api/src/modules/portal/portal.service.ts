@@ -6,6 +6,7 @@ import { config } from '../../config/env';
 import { notificationService } from '../../services/notifications/notification.service';
 import { jobPushLink } from '../../utils/push-link';
 import { socketService } from '../../services/socket.service';
+import type { ClosedDate } from '../company/closed-dates';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { computeMonthlyPayment } from '../financing/financing.service';
 import { isQuoteExpired } from '../estimates/quote-expiry';
@@ -55,6 +56,7 @@ interface RescheduleContext {
     };
     rules: RescheduleRules;
     timeZone: string;
+    closedDates: ClosedDate[];
     contactPhone: string | null;
     prior: number;
 }
@@ -140,6 +142,11 @@ function formatWhen(date: Date | null, timeZone: string) {
     }).format(date);
 }
 
+const toPortalMessaging = (c: { messagingOptOutAt: Date | null; emailOptOutAt: Date | null }) => ({
+    smsStopped: !!c.messagingOptOutAt,
+    emailStopped: !!c.emailOptOutAt,
+});
+
 export const portalService = {
     generatePortalLink: async (customerId: string, companyId: string) => {
         const customer = await prisma.customer.findFirst({
@@ -164,12 +171,39 @@ export const portalService = {
         // A deleted customer's link must look exactly like a bad one (POPIA).
         const customer = await prisma.customer.findFirst({
             where: { id: record.customerId, companyId: record.companyId, deletedAt: null },
-            select: { id: true, name: true, email: true, phone: true },
+            select: { id: true, name: true, email: true, phone: true, messagingOptOutAt: true, emailOptOutAt: true },
         });
         if (!customer) throw new AppError('Invalid portal link', StatusCodes.NOT_FOUND);
         if (record.expiresAt < new Date()) throw new AppError('Portal link expired', StatusCodes.GONE);
 
         return { customerId: record.customerId, companyId: record.companyId, customer };
+    },
+
+    /** Stops (or resumes) SMS, WhatsApp and email updates for the link's own customer. Repeating it changes nothing. */
+    setMessagingOptOut: async (token: string, optOut: boolean) => {
+        const { customerId, companyId, customer } = await portalService.validateToken(token);
+        const now = new Date();
+        const data = optOut
+            ? { messagingOptOutAt: customer.messagingOptOutAt ?? now, emailOptOutAt: customer.emailOptOutAt ?? now }
+            : { messagingOptOutAt: null, emailOptOutAt: null };
+        const before = toPortalMessaging(customer);
+        const after = toPortalMessaging(data);
+        if (before.smsStopped === after.smsStopped && before.emailStopped === after.emailStopped) return after;
+
+        await prisma.$transaction(async (tx) => {
+            await tx.customer.updateMany({ where: { id: customerId, companyId }, data });
+            await tx.auditLog.create({
+                data: {
+                    companyId,
+                    userId: null,
+                    action: optOut ? 'CUSTOMER_MESSAGING_OPT_OUT' : 'CUSTOMER_MESSAGING_OPT_IN',
+                    entityId: customerId,
+                    entityType: 'CUSTOMER',
+                    metadata: { source: 'customer_portal', before, after },
+                },
+            });
+        });
+        return after;
     },
 
     /** Public contact details for an expired link, so the customer knows who to ask for a new one. */
@@ -259,6 +293,7 @@ export const portalService = {
                 email: customer.email,
                 phone: customer.phone,
             },
+            messaging: toPortalMessaging(customer),
             // The per-job reschedule limit is checked when slots are requested;
             // this flag only decides whether to offer the button at all.
             jobs: jobs.map((j) => ({ ...j, canReschedule: checkEligibility(j, rules, 0, now) === null })),
@@ -384,13 +419,14 @@ export const portalService = {
             job,
             rules: settings.portal.selfReschedule,
             timeZone: settings.regional.timezone,
+            closedDates: settings.closedDates,
             contactPhone: settings.contact.phone ?? null,
             prior,
         };
     },
 
     openSlotsFor: async (ctx: RescheduleContext, now: Date): Promise<Slot[]> => {
-        const { job, rules, timeZone, companyId } = ctx;
+        const { job, rules, timeZone, companyId, closedDates } = ctx;
         let busy: Slot[] = [];
         if (job.techId) {
             const horizonEnd = new Date(now.getTime() + (rules.horizonDays + 1) * 86400_000);
@@ -413,7 +449,7 @@ export const portalService = {
                 }))
                 .filter((b) => b.end.getTime() > now.getTime());
         }
-        return computeSlots({ job, rules, timeZone, busy, now });
+        return computeSlots({ job, rules, timeZone, busy, now, closedDates });
     },
 
     getRescheduleOptions: async (token: string, jobId: string) => {

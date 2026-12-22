@@ -2,7 +2,9 @@ import { Router, Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { creditNotesService } from '../modules/credit-notes/credit-notes.service';
 import { creditNotePdfService } from '../modules/credit-notes/credit-note-pdf.service';
+import { paymentsController } from '../modules/payments/payments.controller';
 import { requireUser, restrictTo } from '../middleware/auth';
+import { idempotency } from '../middleware/idempotency';
 import { catchAsync } from '../utils/catchAsync';
 
 export const creditNotesRouter = Router();
@@ -49,6 +51,8 @@ creditNotesRouter.post('/:id/apply', restrictTo('ADMIN', 'OFFICE', 'ACCOUNTANT')
     const note = await creditNotesService.apply(req.params.id, req.user!.companyId);
     res.status(StatusCodes.OK).json({ status: 'success', data: { note } });
 }));
+
+creditNotesRouter.post('/:id/refund', restrictTo('ADMIN', 'OFFICE', 'ACCOUNTANT'), idempotency, catchAsync(paymentsController.refundCreditNote));
 
 creditNotesRouter.post('/:id/void', restrictTo('ADMIN', 'OFFICE'), catchAsync(async (req: Request, res: Response) => {
     await creditNotesService.void(req.params.id, req.user!.companyId);

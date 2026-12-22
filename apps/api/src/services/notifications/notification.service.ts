@@ -296,17 +296,23 @@ export const notificationService = {
             prisma.company.findFirst({ where: { id: companyId } }),
         ]);
         if (!customerRow || !company) return result('not_found');
-        // A customer who replied STOP gets email only; dropping the phone makes every branch below skip SMS/WhatsApp.
-        const customer = customerRow.messagingOptOutAt ? { ...customerRow, phone: null } : customerRow;
-        if (customerRow.messagingOptOutAt && customerRow.phone) {
-            logger.info({ companyId, type }, 'Customer opted out of SMS/WhatsApp; phone channels skipped');
+        // A STOP reply mutes the phone, the portal control mutes email too. Dropping the contact makes every branch below skip it.
+        const phoneMuted = !!customerRow.messagingOptOutAt && !!customerRow.phone;
+        const emailMuted = !!customerRow.emailOptOutAt && !!customerRow.email;
+        const customer = {
+            ...customerRow,
+            phone: phoneMuted ? null : customerRow.phone,
+            email: emailMuted ? null : customerRow.email,
+        };
+        if (phoneMuted || emailMuted) {
+            logger.info({ companyId, type, phoneMuted, emailMuted }, 'Customer opted out of messages; channels skipped');
         }
 
         // With a usable contact on file, nothing delivered means the provider refused or errored.
         const undeliveredReason = (): CustomerDelivery['skipped'] =>
             customer.email || (customer.phone && canReceiveSms(customer.phone))
                 ? 'failed'
-                : customerRow.messagingOptOutAt && customerRow.phone
+                : phoneMuted || emailMuted
                   ? 'opted_out'
                   : 'no_contact';
 

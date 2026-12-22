@@ -11,6 +11,7 @@ import type { QuoteLine } from "./quote-lines";
 import { FinancingSheet, FinancingStatusNote, lowestMonthly } from "./financing-sheet";
 import type { FinancingApplicationSummary, FinancingOffer } from "./financing-sheet";
 import { RescheduleSheet, formatWindow } from "./reschedule-sheet";
+import { MessagingPreferences, type PortalMessaging } from "./messaging-preferences";
 import { LegalLinks } from '@/components/public/legal-links';
 
 const DECLINE_REASONS = [
@@ -122,6 +123,7 @@ function PortalSignaturePad({ onChange }: { onChange: (value: string | null) => 
 interface PortalData {
     company?: { name: string | null; phone: string | null; email: string | null; logoDataUrl: string | null };
     customer: { id: string; name: string; email: string | null; phone: string | null };
+    messaging: PortalMessaging;
     jobs: Array<{
         id: string; title: string; status: string; priority: string;
         scheduledStart: string | null; scheduledEnd?: string | null; canReschedule?: boolean; actualEnd: string | null; createdAt: string;
@@ -643,10 +645,7 @@ export default function CustomerPortalPage() {
                     </div>
                 </div>
             )}
-            <p className="mx-auto max-w-md px-4 pt-6 text-center text-xs text-slate-500">
-                {companyName ?? "This company"} uses your details to run your jobs, quotes and invoices. To stop SMS or WhatsApp messages, reply STOP to any message.
-                See our <a href="/privacy" className="underline underline-offset-2">privacy notice</a>.
-            </p>
+            <MessagingPreferences token={token} companyName={companyName} initial={data.messaging} />
             <LegalLinks className="pb-6 pt-2" />
         </div>
     );

@@ -274,7 +274,8 @@ sageExportRouter.post('/sage/invoices/mark-exported', catchAsync(async (req: Req
 
 /**
  * Customer receipts for Sage: successful payments positive; a reversed payment
- * also gets a negative row dated when it was reversed.
+ * also gets a negative row dated when it was reversed, and each refund a negative
+ * row dated when the money was handed back.
  */
 sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Response) => {
     const companyId = req.user!.companyId;
@@ -293,6 +294,17 @@ sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Resp
         where: { companyId, status: 'REFUNDED', ...(range ? { updatedAt: range } : {}) },
         select: paymentSelect,
         orderBy: { updatedAt: 'asc' },
+    });
+
+    const refunds = await prisma.refund.findMany({
+        where: { companyId, ...(range ? { refundedAt: range } : {}) },
+        select: {
+            amount: true, method: true, reference: true, refundedAt: true,
+            customer: { select: { name: true } },
+            invoice: { select: { invoiceNumber: true, customerName: true } },
+            creditNote: { select: { number: true } },
+        },
+        orderBy: { refundedAt: 'asc' },
     });
 
     const reversedAt = (p: (typeof receipts)[number]) => {
@@ -322,6 +334,15 @@ sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Resp
         ...reversed
             .filter((p) => !range || ((!range.gte || reversedAt(p) >= range.gte) && (!range.lte || reversedAt(p) <= range.lte)))
             .map((p) => row(p, 'REVERSAL', reversedAt(p), -1)),
+        ...refunds.map((r) => [
+            'REFUND',
+            csvDate(r.refundedAt),
+            csvText(r.invoice?.customerName ?? r.customer?.name ?? ''),
+            csvText(r.invoice?.invoiceNumber),
+            csvText(r.reference ?? r.creditNote?.number ?? r.invoice?.invoiceNumber ?? ''),
+            r.method,
+            money(-Number(r.amount)),
+        ].join(',')),
     ];
 
     const csv = ['Type,Date,CustomerName,InvoiceNumber,Reference,Method,Amount', ...rows].join('\n');

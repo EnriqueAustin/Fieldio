@@ -263,7 +263,7 @@ export const jobSummaryService = {
             },
         });
 
-        if (opts.email && job.customer.email) {
+        if (opts.email && job.customer.email && !job.customer.emailOptOutAt) {
             try {
                 const body = customerLink
                     ? `Hi ${job.customer.name},\n\nThanks for choosing ${company.name}. Your service summary is ready:\n${customerLink}\n\nIf anything looks off, please reply to this email.`

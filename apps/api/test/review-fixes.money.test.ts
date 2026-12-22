@@ -26,7 +26,7 @@ import { errorHandler } from "../src/middleware/error";
 import { jobRouter } from "../src/routes/jobs";
 import { paymentsRouter } from "../src/routes/payments";
 import { analyticsRouter } from "../src/routes/analytics";
-import { buildInvoiceMoney } from "../src/modules/invoices/invoices.service";
+import { buildInvoiceMoney, resyncDraftInTx } from "../src/modules/invoices/invoices.service";
 
 const app: Express = (() => {
   const a = express();
@@ -71,6 +71,11 @@ const seedVanJob = (over: Record<string, unknown> = {}) => {
       status: "ON_SITE",
       title: "Burst pipe",
       customerId: "cust_1",
+      customer: { id: "cust_1", name: "Thandi Nkosi" },
+      property: null,
+      invoice: null,
+      lineItems: [{ id: "li_1", name: "Repair", quantity: 1, unitPrice: 1000, total: 1000 }],
+      company: { id: COMPANY, name: "Mthembu Plumbing", settings: { billing: { taxNumber: "4123456789", taxRate: 15, taxLabel: "VAT" } } },
       ...over,
     },
   ]);
@@ -279,6 +284,83 @@ describe("field payment checks the balance inside the payment transaction", () =
     });
     expect(Number(invoice.balance)).toBe(0);
     expect(invoice.status).toBe("PAID");
+  });
+
+  const addJobLine = () =>
+    fakePrisma.job.rows[0].lineItems.push({ id: "li_2", name: "Geyser valve", quantity: 1, unitPrice: 500, total: 500 });
+
+  it("pays the job's current total when items were added after the draft", async () => {
+    seedVanJob();
+    seedInvoice({ status: "DRAFT" });
+    addJobLine();
+    const res = await pay(BONGANI, { method: "CASH" });
+    expect(res.status).toBe(201);
+    expect(res.body.data).toEqual({ recorded: true, settled: true });
+    expect(fakePrisma.payment.rows).toHaveLength(1);
+    expect(Number(fakePrisma.payment.rows[0].amount)).toBe(1725);
+    const invoice = fakePrisma.invoice.rows[0];
+    expect(invoice).toMatchObject({ status: "PAID", total: 1725, balance: 0, invoiceNumber: "INV-1" });
+    expect(invoice.items).toHaveLength(2);
+    expect(
+      fakePrisma.auditLog.rows.find((r: any) => r.action === "INVOICE_RESYNCED_FROM_JOB"),
+    ).toMatchObject({ userId: BONGANI, metadata: { previousTotal: 1150, newTotal: 1725 } });
+  });
+
+  it("two simultaneous taps on a stale draft pay the new total once", async () => {
+    seedVanJob();
+    seedInvoice({ status: "DRAFT" });
+    addJobLine();
+    const results = await Promise.all([pay(BONGANI, { method: "CASH" }), pay(LERATO, { method: "CASH" })]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(fakePrisma.payment.rows.map((p: any) => Number(p.amount))).toEqual([1725]);
+    expect(fakePrisma.invoice.rows[0]).toMatchObject({ status: "PAID", balance: 0 });
+  });
+
+  it("never rebuilds a draft that was paid after it was read", async () => {
+    seedVanJob();
+    seedInvoice({ status: "DRAFT" });
+    const stale = { ...fakePrisma.invoice.rows[0] };
+    addJobLine();
+    expect((await pay(BONGANI, { method: "CASH" })).status).toBe(201);
+    expect(await resyncDraftInTx(fakePrisma as any, stale as any, LERATO).catch((e) => e.statusCode)).toBe(409);
+    fakePrisma.payment.rows = [];
+    expect(await resyncDraftInTx(fakePrisma as any, stale as any, LERATO)).toBeNull();
+    expect(fakePrisma.invoice.rows[0]).toMatchObject({ status: "PAID", balance: 0 });
+  });
+
+  it("creates one invoice and one payment when two taps race with no invoice yet", async () => {
+    seedVanJob();
+    fakePrisma.company.seed([{ id: COMPANY, invoiceSequence: 0 }]);
+    const results = await Promise.all([pay(BONGANI, { method: "CASH" }), pay(LERATO, { method: "CASH" })]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(fakePrisma.invoice.rows).toHaveLength(1);
+    expect(fakePrisma.payment.rows.map((p: any) => Number(p.amount))).toEqual([1150]);
+    expect(fakePrisma.invoice.rows[0]).toMatchObject({ status: "PAID", balance: 0 });
+  });
+
+  it("refuses payment while a new line still needs an office price", async () => {
+    seedVanJob();
+    seedInvoice({ status: "DRAFT" });
+    fakePrisma.job.rows[0].lineItems.push({ id: "li_np", name: "Odd part", quantity: 1, unitPrice: 0, total: 0 });
+    fakePrisma.auditLog.seed([
+      { id: "a1", companyId: COMPANY, entityType: "JOB", entityId: JOB, action: "LINE_ITEM_NEEDS_PRICING", metadata: { lineItemId: "li_np" } },
+    ]);
+    const res = await pay(BONGANI, { method: "CASH" });
+    expect(res.status).toBe(409);
+    expect(res.body.message).toMatch(/1 line still needs a price/);
+    expect(fakePrisma.payment.rows).toHaveLength(0);
+  });
+
+  it("takes the credited balance when the job has not changed, and refuses when it has", async () => {
+    seedVanJob();
+    seedInvoice({ status: "DRAFT", balance: 950 });
+    fakePrisma.creditNote.seed([{ id: "cn_1", companyId: COMPANY, invoiceId: "inv_1", status: "APPLIED", total: 200 }]);
+    addJobLine();
+    expect((await pay(BONGANI, { method: "CASH" })).status).toBe(409);
+    expect(fakePrisma.payment.rows).toHaveLength(0);
+    fakePrisma.job.rows[0].lineItems.pop();
+    expect((await pay(BONGANI, { method: "CASH" })).status).toBe(201);
+    expect(Number(fakePrisma.payment.rows[0].amount)).toBe(950);
   });
 });
 

@@ -173,6 +173,13 @@ describe('computeSlots', () => {
         expect(slots[0].start.toISOString()).toBe('2026-11-03T10:00:00.000Z');
     });
 
+    it('never offers a company closed date', () => {
+        const slots = computeSlots({
+            job, rules: rules({ horizonDays: 7 }), timeZone: TZ, busy: [], now, closedDates: [{ date: '2026-11-03' }],
+        });
+        expect(slots[0].start.toISOString()).toBe('2026-11-04T06:00:00.000Z');
+    });
+
     it('eligibility: disabled, wrong status, too close, and limit reached', () => {
         expect(checkEligibility(job, rules({ enabled: false }), 0, now)).toBe('DISABLED');
         expect(checkEligibility({ ...job, status: 'EN_ROUTE' }, rules(), 0, now)).toBe('STATUS');

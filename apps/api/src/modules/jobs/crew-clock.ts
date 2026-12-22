@@ -19,6 +19,64 @@ export async function crewUserIds(companyId: string, job: Pick<CrewJob, 'techId'
     return [...new Set([job.techId, ...members.map((m) => m.userId)].filter((v): v is string => !!v))];
 }
 
+export interface CrewMember {
+    id: string;
+    name: string;
+    firstName: string;
+}
+
+/**
+ * Who works each job: the assigned tech first, then their van's crew, then anyone else who clocked
+ * time on it. Names only, because dispatchers and technicians both see the result.
+ */
+export async function crewByJob(
+    companyId: string,
+    jobs: { id: string; techId: string | null; vanId: string | null }[],
+): Promise<Map<string, CrewMember[]>> {
+    if (jobs.length === 0) return new Map();
+    const vanIds = [...new Set(jobs.map((j) => j.vanId).filter((v): v is string => !!v))];
+    const [members, entries] = await Promise.all([
+        vanIds.length
+            ? prisma.vanMember.findMany({ where: { vanId: { in: vanIds }, van: { companyId } }, select: { vanId: true, userId: true } })
+            : [],
+        prisma.timeEntry.findMany({
+            where: { companyId, jobId: { in: jobs.map((j) => j.id) } },
+            select: { jobId: true, userId: true },
+            distinct: ['jobId', 'userId'],
+        }),
+    ]);
+
+    const idsByJob = new Map(
+        jobs.map((job) => [
+            job.id,
+            [
+                ...new Set([
+                    ...(job.techId ? [job.techId] : []),
+                    ...members.filter((m) => job.vanId && m.vanId === job.vanId).map((m) => m.userId),
+                    ...entries.filter((e) => e.jobId === job.id).map((e) => e.userId),
+                ]),
+            ],
+        ]),
+    );
+    const users = await prisma.user.findMany({
+        where: { companyId, id: { in: [...new Set([...idsByJob.values()].flat())] } },
+        select: { id: true, firstName: true, lastName: true, email: true },
+    });
+    const byId = new Map(
+        users.map((u): [string, CrewMember] => {
+            const fallback = u.email.split('@')[0];
+            return [u.id, {
+                id: u.id,
+                name: [u.firstName, u.lastName].filter(Boolean).join(' ') || fallback,
+                firstName: u.firstName || fallback,
+            }];
+        }),
+    );
+    return new Map(
+        [...idsByJob].map(([jobId, ids]) => [jobId, ids.map((id) => byId.get(id)).filter((c): c is CrewMember => !!c)]),
+    );
+}
+
 /**
  * Mirrors a status change onto the rest of the crew's clocks so a two-person job
  * bills both people, not just the one who tapped. A crew member who is clocked in

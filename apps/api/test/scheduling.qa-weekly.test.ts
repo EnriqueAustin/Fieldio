@@ -64,6 +64,16 @@ describe('schedule warnings on PATCH /schedule/jobs/:id', () => {
         expect(res.body.data.warnings.map((w: { code: string }) => w.code)).toEqual(['PUBLIC_HOLIDAY']);
     });
 
+    it('warns once about a company closed date and still saves', async () => {
+        seed();
+        fakePrisma.company.rows[0].settings = { ...settings, closedDates: [{ date: '2026-12-29', reason: 'Builders holiday' }] };
+        const res = await patch({ scheduledStart: '2026-12-29T02:00:00.000Z', scheduledEnd: '2026-12-29T03:00:00.000Z' });
+        expect(res.status).toBe(200);
+        expect(res.body.data.warnings).toEqual([
+            { code: 'CLOSED_DATE', message: expect.stringContaining('marked as a closed day (Builders holiday)') },
+        ]);
+    });
+
     it('warns about an out-of-hours slot', async () => {
         seed();
         const res = await patch({ scheduledStart: '2026-12-24T02:00:00.000Z', scheduledEnd: '2026-12-24T03:00:00.000Z' });

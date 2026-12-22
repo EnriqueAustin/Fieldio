@@ -2,11 +2,12 @@
 
 import type { ReactNode } from "react";
 import { format, isSameDay } from "date-fns";
-import { Clock, ExternalLink, MapPin, Phone, Sparkles, Truck, User, CalendarRange } from "lucide-react";
+import { Clock, ExternalLink, MapPin, Phone, Sparkles, Truck, User, Users, CalendarRange } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { StatusPill } from "../ui/status-pill";
+import { crewLabel, type CrewMember } from "../../lib/schedule-utils";
 
 /** Everything the quick view shows, taken from a schedule event's extendedProps. */
 export type QuickViewJob = {
@@ -21,6 +22,7 @@ export type QuickViewJob = {
     address?: string | null;
     techName?: string | null;
     vanName?: string | null;
+    crew?: CrewMember[];
 };
 
 const CLOSED_STATUSES = new Set(["COMPLETED", "CANCELED"]);
@@ -94,6 +96,11 @@ export function JobQuickView({
                             <Row icon={job.vanName && !job.techName ? Truck : User} label="Assigned to">
                                 {assignee || <span className="text-muted-foreground">Unassigned</span>}
                             </Row>
+                            {job.crew && job.crew.length > 0 && (
+                                <Row icon={Users} label="Crew">
+                                    {crewLabel(job.crew, "full")}
+                                </Row>
+                            )}
                             <Row icon={Clock} label="Time window">
                                 {timeWindow(job.start, job.end)}
                             </Row>

@@ -59,7 +59,7 @@ export const customerNoteService = {
     },
 
     getTimeline: async (customerId: string, companyId: string) => {
-        const [notes, jobs, estimates, invoices, payments, formSubmissions] = await Promise.all([
+        const [notes, jobs, estimates, invoices, payments, refunds, formSubmissions] = await Promise.all([
             prisma.customerNote.findMany({
                 where: { customerId, companyId },
                 orderBy: { createdAt: 'desc' },
@@ -90,6 +90,11 @@ export const customerNoteService = {
                 orderBy: { createdAt: 'desc' },
                 select: { id: true, amount: true, method: true, status: true, createdAt: true },
             }),
+            prisma.refund.findMany({
+                where: { companyId, customerId },
+                orderBy: { refundedAt: 'desc' },
+                select: { id: true, amount: true, method: true, refundedAt: true },
+            }),
             prisma.digitalFormSubmission.findMany({
                 where: { customerId, companyId },
                 orderBy: { createdAt: 'desc' },
@@ -118,6 +123,9 @@ export const customerNoteService = {
         }
         for (const p of payments) {
             timeline.push({ type: 'PAYMENT_RECEIVED', date: p.createdAt, data: { id: p.id, amount: p.amount, method: p.method, status: p.status } });
+        }
+        for (const r of refunds) {
+            timeline.push({ type: 'REFUND_RECORDED', date: r.refundedAt, data: { id: r.id, amount: r.amount, method: r.method } });
         }
         for (const f of formSubmissions) {
             timeline.push({ type: 'FORM_SUBMITTED', date: f.createdAt, data: { id: f.id, formName: f.template.name } });

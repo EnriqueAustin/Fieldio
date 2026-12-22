@@ -1,7 +1,7 @@
 // Pure scheduling helpers shared by the schedule page, the dispatch board and
 // scripts/test-schedule.ts. No React, no browser APIs, and only type imports so
 // the node strip-types test runner can load this file directly.
-import type { BusinessHours, DayHours } from "./company-settings";
+import type { BusinessHours, ClosedDate, DayHours } from "./company-settings";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -47,12 +47,19 @@ const openWindow = (day: DayHours | undefined): { start: number; end: number } |
     return { start, end };
 };
 
+/** The company closed date that falls on this calendar day, if any. */
+export const closedDateOn = (closedDates: ClosedDate[] | undefined, date: Date): ClosedDate | null => {
+    const key = toLocalInput(date.toISOString()).slice(0, 10);
+    return closedDates?.find((c) => c.date === key) ?? null;
+};
+
 /** Business hours for that calendar day, or null when the business is closed (or hours unknown). */
 export const hoursForDate = (
     bh: BusinessHours | undefined,
-    date: Date
+    date: Date,
+    closedDates?: ClosedDate[]
 ): { start: string; end: string } | null => {
-    if (!bh) return null;
+    if (!bh || closedDateOn(closedDates, date)) return null;
     const day = bh[DAY_KEYS[date.getDay()]];
     if (!openWindow(day)) return null;
     return { start: day.start, end: day.end };
@@ -94,10 +101,13 @@ export const fcBusinessHours = (
     return Array.from(groups.values());
 };
 
+/** Opening time in minutes after midnight for a weekday (0 = Sunday), or 08:00 when closed. */
+export const openingMinutes = (bh: BusinessHours | undefined, weekday: number): number =>
+    openWindow(bh?.[DAY_KEYS[weekday]])?.start ?? 8 * 60;
+
 /** Start for a drop onto a whole day (month view): that day at opening time, or 08:00. */
 export const defaultDropStart = (date: Date, bh: BusinessHours | undefined): Date => {
-    const hours = hoursForDate(bh, date);
-    const minutes = (hours && parseHm(hours.start)) ?? 8 * 60;
+    const minutes = openingMinutes(bh, date.getDay());
     const result = new Date(date.getFullYear(), date.getMonth(), date.getDate());
     result.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
     return result;
@@ -235,3 +245,9 @@ export const boardTimeWindow = (
 
     return { startMin, endMin, open: isOpen ? open : null, close: isOpen ? close : null };
 };
+
+export type CrewMember = { id: string; name: string; firstName: string };
+
+/** Everyone on a job in one line: first names for cards, full names where there is room. */
+export const crewLabel = (crew: CrewMember[] | undefined, style: "first" | "full" = "first"): string =>
+    (crew ?? []).map((c) => (style === "first" ? c.firstName : c.name)).join(", ");

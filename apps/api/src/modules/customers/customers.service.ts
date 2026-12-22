@@ -497,6 +497,7 @@ export const customerService = {
             id: true, invoiceNumber: true, status: true, items: true, subtotal: true, tax: true, total: true,
             balance: true, dueDate: true, paidAt: true, createdAt: true,
             payments: { select: { id: true, amount: true, method: true, status: true, createdAt: true } },
+            refunds: { select: { id: true, amount: true, method: true, refundedAt: true } },
           },
         }),
         prisma.smsThread.findMany({
