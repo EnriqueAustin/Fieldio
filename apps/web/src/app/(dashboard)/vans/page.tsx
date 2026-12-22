@@ -29,14 +29,14 @@ import {
     PackageMinus,
 } from "lucide-react";
 import { toast } from "../../../components/ui/use-toast";
-import { formatDate, formatDateTime } from "../../../lib/utils";
+import { displayName, formatDate, formatDateTime, initialOf, isFieldStaff } from "../../../lib/utils";
 
 interface VanMember {
     id: string;
     role: "DRIVER" | "MEMBER";
     user: {
         id: string;
-        email: string;
+        email: string | null;
         firstName?: string | null;
         lastName?: string | null;
         role: string;
@@ -59,16 +59,12 @@ interface Van {
 
 interface TeamUser {
     id: string;
-    email: string;
+    worksInField?: boolean;
+    email: string | null;
     firstName?: string | null;
     lastName?: string | null;
     role: string;
     status: string;
-}
-
-function userName(u: { email: string; firstName?: string | null; lastName?: string | null }) {
-    const name = [u.firstName, u.lastName].filter(Boolean).join(" ");
-    return name || u.email.split("@")[0];
 }
 
 export default function VansPage() {
@@ -97,7 +93,7 @@ export default function VansPage() {
         queryFn: () => api.get("/users").then((r) => r.data.data.users),
     });
 
-    const techs = teamUsers.filter((u) => u.role === "TECHNICIAN" && u.status === "ACTIVE");
+    const techs = teamUsers.filter((u) => isFieldStaff(u) && u.status === "ACTIVE");
 
     interface StockUsage {
         id: string;
@@ -313,7 +309,7 @@ export default function VansPage() {
                                     {driver && (
                                         <div className="flex items-center gap-2 rounded-lg bg-amber-50 p-2.5 text-sm">
                                             <Crown className="h-4 w-4 text-amber-600" />
-                                            <span className="font-medium">{userName(driver.user)}</span>
+                                            <span className="font-medium">{displayName(driver.user)}</span>
                                             <span className="text-xs text-amber-700">Driver</span>
                                         </div>
                                     )}
@@ -328,9 +324,9 @@ export default function VansPage() {
                                                 >
                                                     <div className="flex items-center gap-2">
                                                         <div className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-xs font-medium text-slate-700">
-                                                            {member.user.email[0].toUpperCase()}
+                                                            {initialOf(member.user)}
                                                         </div>
-                                                        <span className="text-sm font-medium">{userName(member.user)}</span>
+                                                        <span className="text-sm font-medium">{displayName(member.user)}</span>
                                                     </div>
                                                     <button
                                                         onClick={() =>
@@ -523,7 +519,7 @@ export default function VansPage() {
                                 <option value="">Select technician</option>
                                 {availableTechs.map((t) => (
                                     <option key={t.id} value={t.id}>
-                                        {userName(t)} ({t.email})
+                                        {displayName(t)}
                                     </option>
                                 ))}
                             </select>

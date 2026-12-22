@@ -18,6 +18,19 @@
  * `@/lib/network-error`.
  */
 export function isRetryableError(error: unknown): boolean {
+    const status = httpStatus(error);
+
+    // No numeric status means we never reached the server (network/timeout).
+    if (typeof status !== 'number') return true;
+    if (status === 429) return true;
+    if (status >= 500) return true;
+    return false;
+}
+
+/** The company's account is read-only (HTTP 402). Field work is kept and sent again once it is active. */
+export const isAccountPausedError = (error: unknown): boolean => httpStatus(error) === 402;
+
+function httpStatus(error: unknown): number | undefined {
     // Read the HTTP status defensively: `error` may be an AxiosError, a plain
     // Error (timeout), null, or anything a mutationFn threw.
     // A live AxiosError carries response.status; one restored from the offline
@@ -25,11 +38,5 @@ export function isRetryableError(error: unknown): boolean {
     const e = typeof error === 'object' && error !== null
         ? (error as { response?: { status?: number }; status?: number | null })
         : undefined;
-    const status = e?.response?.status ?? (typeof e?.status === 'number' ? e.status : undefined);
-
-    // No numeric status means we never reached the server (network/timeout).
-    if (typeof status !== 'number') return true;
-    if (status === 429) return true;
-    if (status >= 500) return true;
-    return false;
+    return e?.response?.status ?? (typeof e?.status === 'number' ? e.status : undefined);
 }

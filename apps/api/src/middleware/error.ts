@@ -8,11 +8,14 @@ import { reportError } from '../instrument';
 export class AppError extends Error {
     statusCode: number;
     isOperational: boolean;
+    /** Lets a client react to one specific refusal without matching on the message. */
+    code?: string;
 
-    constructor(message: string, statusCode: number, isOperational = true) {
+    constructor(message: string, statusCode: number, isOperational = true, code?: string) {
         super(message);
         this.statusCode = statusCode;
         this.isOperational = isOperational;
+        this.code = code;
         Error.captureStackTrace(this, this.constructor);
     }
 }
@@ -31,6 +34,7 @@ export const errorHandler = (
         res.status(err.statusCode).json({
             status: 'error',
             message: err.message,
+            ...(err.code ? { code: err.code } : {}),
         });
         return;
     }

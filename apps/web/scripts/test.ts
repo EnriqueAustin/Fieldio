@@ -4,6 +4,8 @@ import {
     formatCurrency,
     normalizeCompanySettings,
 } from '../src/lib/company-settings.ts';
+import { isAccountPausedError, isRetryableError } from '../src/lib/network-error.ts';
+import { displayName } from '../src/lib/schedule-utils.ts';
 import { toCsv, csvMoney, csvDate, csvSlug, type CsvColumn } from '../src/lib/csv.ts';
 
 const run = (name: string, fn: () => void) => {
@@ -99,4 +101,20 @@ run('csvDate formats to ISO YYYY-MM-DD and blanks invalid input', () => {
 run('csvSlug makes a filesystem-safe lowercase segment', () => {
     assert.equal(csvSlug('Paid & Overdue'), 'paid-overdue');
     assert.equal(csvSlug('  VAT 15% '), 'vat-15');
+});
+
+run('a read-only account is told apart from bad signal and from a real refusal', () => {
+    const live = (status: number) => ({ response: { status } });
+    assert.equal(isAccountPausedError(live(402)), true);
+    assert.equal(isAccountPausedError({ status: 402 }), true, 'restored from the offline cache');
+    assert.equal(isRetryableError(live(402)), false);
+    for (const status of [400, 403, 409, 500]) assert.equal(isAccountPausedError(live(status)), false);
+    assert.equal(isAccountPausedError(new Error('timeout')), false);
+    assert.equal(isRetryableError(new Error('timeout')), true);
+});
+
+run('someone without an email still has a name', () => {
+    assert.equal(displayName({ firstName: 'Bongani', email: null }), 'Bongani');
+    assert.equal(displayName({ email: 'sipho@example.test' }), 'sipho');
+    assert.equal(displayName({ email: null }), 'Unknown');
 });

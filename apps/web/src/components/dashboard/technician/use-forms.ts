@@ -1,10 +1,10 @@
 "use client";
 
 import { useMemo } from "react";
-import { useMutation, useQuery, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import api from "../../../lib/api";
-import { OFFLINE_KEYS } from "../../../lib/offline-mutations";
-import { toast } from "../../ui/use-toast";
+import { OFFLINE_KEYS, keepUnsentForms } from "../../../lib/offline-mutations";
+import { isSending, refusedToast } from "./field-send";
 import { fieldId, type FormField, type FormSchema } from "../../forms/form-schema";
 
 export type { FormColumn, FormField, FormFieldType, FormSchema, PhotoAnswer } from "../../forms/form-schema";
@@ -52,8 +52,10 @@ interface JobFormsResponse {
 /** Query key + fetcher shared by the hook and the prefetcher so both land in the
  *  same cache entry. */
 const formsQueryKey = (jobId: string | null | undefined) => ["job-forms", jobId] as const;
-const fetchJobForms = (jobId: string) =>
-    api.get(`/digital-forms/jobs/${jobId}/forms`).then((r) => r.data.data as JobFormsResponse);
+const fetchJobForms = (queryClient: QueryClient, jobId: string) =>
+    api
+        .get(`/digital-forms/jobs/${jobId}/forms`)
+        .then((r) => keepUnsentForms(queryClient, jobId, r.data.data as JobFormsResponse));
 
 // Keep forms cached long enough to open a job offline; don't refetch on every
 // mount while on patchy signal.
@@ -72,7 +74,7 @@ export function prefetchFormsForJobs(queryClient: QueryClient, jobIds: string[])
         unique.map((jobId) =>
             queryClient.prefetchQuery({
                 queryKey: formsQueryKey(jobId),
-                queryFn: () => fetchJobForms(jobId),
+                queryFn: () => fetchJobForms(queryClient, jobId),
                 staleTime: FORMS_STALE_TIME,
                 gcTime: FORMS_GC_TIME,
             })
@@ -103,9 +105,10 @@ function templateRank(template: FormTemplate): number {
  * Submission is offline-queued via the shared formSubmit mutation key.
  */
 export function useJobForms(jobId: string | null | undefined) {
+    const queryClient = useQueryClient();
     const query = useQuery({
         queryKey: formsQueryKey(jobId),
-        queryFn: () => fetchJobForms(jobId as string),
+        queryFn: () => fetchJobForms(queryClient, jobId as string),
         enabled: !!jobId,
         staleTime: FORMS_STALE_TIME,
         gcTime: FORMS_GC_TIME,
@@ -113,13 +116,7 @@ export function useJobForms(jobId: string | null | undefined) {
 
     const submitMutation = useMutation<unknown, any, { jobId: string; templateId: string; data: Record<string, unknown>; signatureUrl?: string; detached?: boolean }>({
         mutationKey: OFFLINE_KEYS.formSubmit,
-        onError: (error: any) => {
-            toast({
-                title: "Form not submitted",
-                description: error?.response?.data?.message ?? error?.message ?? "Please try again.",
-                variant: "destructive",
-            });
-        },
+        onError: refusedToast("Form not submitted", "Please try again."),
     });
 
     const templates = useMemo(
@@ -164,6 +161,7 @@ export function useJobForms(jobId: string | null | undefined) {
         hasForms,
         submit: (vars: { jobId: string; templateId: string; data: Record<string, unknown>; signatureUrl?: string; detached?: boolean }) =>
             submitMutation.mutateAsync(vars),
-        isSubmitting: submitMutation.isPending,
+        submitMutation,
+        isSubmitting: isSending(submitMutation),
     };
 }

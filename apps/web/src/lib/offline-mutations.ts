@@ -1,7 +1,8 @@
 "use client";
 
-import type { Mutation, QueryClient } from "@tanstack/react-query";
+import { onlineManager, type Mutation, type QueryClient } from "@tanstack/react-query";
 import api from "./api";
+import { isAccountPausedError, isRetryableError } from "./network-error";
 import {
     getPhotoBlob,
     delPhotoBlob,
@@ -28,6 +29,9 @@ export interface PauseInput {
     note?: string;
 }
 export type NoteKind = "internal_note" | "quote_request";
+
+/** How long refused field work stays in the outbox. react-query would drop it after 5 minutes. Matches the saved cache. */
+const OUTBOX_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const OFFLINE_KEYS = {
     status: ["job", "status"] as const,
@@ -169,9 +173,114 @@ function patchVanItemQty(qc: QueryClient, vanId: string, itemId: string, delta: 
     });
 }
 
-/** Field-ops (status/checklist/…) mutations still queued or in flight. */
+/** Writes that show on a job card: field ops and expenses. */
+const isJobWrite = (m: Mutation<any, any, any, any>) =>
+    m.options.scope?.id === FIELD_OPS_SCOPE.id || m.options.scope?.id === EXPENSE_SCOPE.id;
+
+/** Job writes still queued or in flight. */
 function pendingFieldOps(qc: QueryClient) {
-    return qc.isMutating({ predicate: (m) => m.options.scope?.id === FIELD_OPS_SCOPE.id });
+    return qc.isMutating({ predicate: isJobWrite });
+}
+
+const hasKey = (m: Mutation<any, any, any, any>, key: readonly string[]) =>
+    Array.isArray(m.options.mutationKey) && m.options.mutationKey.join("|") === key.join("|");
+
+function unsent(qc: QueryClient, matches: (m: Mutation<any, any, any, any>) => boolean): any[] {
+    return qc
+        .getMutationCache()
+        .getAll()
+        .filter((m) => m.state.status === "pending" && matches(m))
+        .map((m) => m.state.variables);
+}
+
+/*
+ * A refetch while work is still waiting on the phone must not wipe that work off
+ * the screen: the tech would do it again and send it twice. Each of these lays
+ * the unsent work over a fresh server answer. The queue refetches once it is empty.
+ */
+
+export function keepUnsentJobs<T extends { id: string }>(qc: QueryClient, queryKey: readonly unknown[], fresh: T[]): T[] {
+    const waiting = new Set(unsent(qc, isJobWrite).map((v) => v?.jobId));
+    if (waiting.size === 0) return fresh;
+    const onPhone = (qc.getQueryData<T[]>(queryKey) ?? []).filter((job) => waiting.has(job.id));
+    const freshIds = new Set(fresh.map((job) => job.id));
+    return [
+        ...fresh.map((job) => onPhone.find((j) => j.id === job.id) ?? job),
+        ...onPhone.filter((job) => !freshIds.has(job.id)),
+    ];
+}
+
+export function keepUnsentWeekStatus<T extends { id: string; extendedProps: { status: string } }>(qc: QueryClient, fresh: T[]): T[] {
+    const latest = new Map(unsent(qc, (m) => hasKey(m, OFFLINE_KEYS.status)).map((v) => [v.jobId, v.status]));
+    return fresh.map((ev) =>
+        latest.has(ev.id) ? { ...ev, extendedProps: { ...ev.extendedProps, status: latest.get(ev.id) } } : ev
+    );
+}
+
+export function keepUnsentForms<T extends { submissions: any[] }>(qc: QueryClient, jobId: string, fresh: T): T {
+    const waiting = unsent(qc, (m) => hasKey(m, OFFLINE_KEYS.formSubmit)).filter((v) => v.jobId === jobId);
+    if (waiting.length === 0) return fresh;
+    const pending = waiting.map((v) => ({
+        id: `temp-${v.clientMutationId}`,
+        templateId: v.templateId,
+        createdAt: new Date().toISOString(),
+        user: null,
+        pending: true,
+    }));
+    return { ...fresh, submissions: [...pending, ...fresh.submissions] };
+}
+
+export function keepUnsentVanStock<T extends { id: string; quantity: number }>(qc: QueryClient, vanId: string, fresh: T[]): T[] {
+    const change = new Map<string, number>();
+    const add = (itemId: string, delta: number) => change.set(itemId, (change.get(itemId) ?? 0) + delta);
+    for (const v of unsent(qc, (m) => hasKey(m, OFFLINE_KEYS.vanStockUse))) if (v.vanId === vanId) add(v.itemId, -v.quantity);
+    for (const v of unsent(qc, (m) => hasKey(m, OFFLINE_KEYS.vanStockAdjust))) if (v.vanId === vanId) add(v.itemId, v.delta);
+    return fresh.map((i) => (change.has(i.id) ? { ...i, quantity: Math.max(0, i.quantity + change.get(i.id)!) } : i));
+}
+
+// Variables of actions the tech discarded. react-query keeps retrying a removed
+// mutation, so without this a discarded payment would still be sent.
+const discarded = new WeakSet<object>();
+
+/** Takes an unsent field action off the phone for good and lets the next one in line go. */
+export function discardFieldMutation(qc: QueryClient, mutation: Mutation<any, any, any, any>) {
+    if (mutation.state.variables) discarded.add(mutation.state.variables);
+    qc.getMutationCache().remove(mutation);
+    if (onlineManager.isOnline()) void qc.resumePausedMutations();
+}
+
+/** A refusal decided on the phone. Shaped like a server 4xx so it is final everywhere, also after a reload. */
+class FinalFieldError extends Error {
+    response: { status: number; data: { message: string } };
+    constructor(message: string, status = 422) {
+        super(message);
+        this.response = { status, data: { message } };
+    }
+}
+
+const DISCARDED_STATUS = 499;
+export const isDiscardedError = (error: any): boolean => error?.response?.status === DISCARDED_STATUS;
+
+const ACCOUNT_PAUSED_RETRY_MS = 30_000;
+
+/** True when field work is waiting because the company's account is read-only. */
+export function isWaitingForAccount(qc: QueryClient): boolean {
+    return qc
+        .getMutationCache()
+        .getAll()
+        .some((m) => m.state.status === "pending" && isFieldMutation(m) && isAccountPausedError(m.state.failureReason));
+}
+
+/** Keeps the read-only banner in step with what the server just told a field action. */
+function followAccountState(qc: QueryClient) {
+    qc.getMutationCache().subscribe((event) => {
+        if (event.type !== "updated" || !isFieldMutation(event.mutation)) return;
+        const refused = event.action.type === "failed" && event.action.failureCount === 1 && isAccountPausedError(event.action.error);
+        const shownReadOnly = qc.getQueriesData<{ readOnly: boolean }>({ queryKey: ["company-plan"] }).some(([, p]) => p?.readOnly);
+        if (refused || (event.action.type === "success" && shownReadOnly)) {
+            void qc.invalidateQueries({ queryKey: ["company-plan"] });
+        }
+    });
 }
 
 function refetchFieldLists(qc: QueryClient) {
@@ -194,14 +303,17 @@ function refetchFieldLists(qc: QueryClient) {
 function refetchWhenFieldOpsDrain(qc: QueryClient) {
     qc.getMutationCache().subscribe((event) => {
         const mutation = event.mutation;
-        if (!mutation || mutation.options.scope?.id !== FIELD_OPS_SCOPE.id) return;
+        if (!mutation || !isFieldMutation(mutation)) return;
         const pending = mutation.state.status === "pending";
         // Settled (success/error), or a still-queued action discarded from the
         // outbox — its optimistic patch needs undoing. Ignore gc of settled ones.
         const finished =
             (event.type === "updated" && !pending) || (event.type === "removed" && pending);
         if (!finished) return;
-        if (pendingFieldOps(qc) > 0) return;
+        const vars = mutation.state.variables as { jobId?: string; vanId?: string } | undefined;
+        if (hasKey(mutation, OFFLINE_KEYS.formSubmit)) void qc.invalidateQueries({ queryKey: ["job-forms", vars?.jobId] });
+        if (mutation.options.scope?.id === VAN_STOCK_SCOPE.id) void qc.invalidateQueries({ queryKey: ["van-inventory", vars?.vanId] });
+        if (!isJobWrite(mutation) || pendingFieldOps(qc) > 0) return;
         void refetchFieldLists(qc);
     });
 }
@@ -238,12 +350,8 @@ const INLINE_MAX_EDGE = 1024;
 const INLINE_MAX_CHARS = 440_000;
 const INLINE_TOTAL_MAX_CHARS = 1_400_000;
 
-/** A form submission that can never succeed as queued (retrying won't help). */
-class PermanentFormError extends Error {}
-
 /** True when a failed form submission is final: bad data, too large, or our own size check. */
 function isPermanentFormFailure(error: unknown): boolean {
-    if (error instanceof PermanentFormError) return true;
     const status = (error as { response?: { status?: number } } | null)?.response?.status;
     return status === 400 || status === 413 || status === 422;
 }
@@ -349,7 +457,7 @@ async function resolveFormPhotos(
             }
             const queued = await getFormPhotoBlob(item.blobId);
             if (!queued) {
-                throw new Error("A photo for this form is missing from this device. Open the form again and retake it.");
+                throw new FinalFieldError("A photo for this form is missing from this device. Open the form again and retake it.");
             }
             const formData = new FormData();
             formData.append("photo", queued.blob, queued.fileName);
@@ -367,7 +475,7 @@ async function resolveFormPhotos(
                 const dataUrl = await blobToInlineJpeg(queued.blob);
                 inlineChars += dataUrl.length;
                 if (inlineChars > INLINE_TOTAL_MAX_CHARS) {
-                    throw new PermanentFormError(
+                    throw new FinalFieldError(
                         "This form has too many photos to send while photo storage is unavailable. Remove some photos and submit it again."
                     );
                 }
@@ -424,6 +532,7 @@ function startRouteLocation(clientAt: string | undefined) {
 export function registerOfflineMutationDefaults(qc: QueryClient) {
     refetchWhenFieldOpsDrain(qc);
     cleanupFormPhotosOnRemoval(qc);
+    followAccountState(qc);
 
     qc.setMutationDefaults(OFFLINE_KEYS.status, {
         scope: FIELD_OPS_SCOPE,
@@ -608,7 +717,6 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
                 return job;
             });
         },
-        onSettled: () => refreshFieldQueriesWhenIdle(qc),
     });
 
     // Field quote: the tech builds a price-book-driven quote on site. Prices are
@@ -660,7 +768,7 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
     // Form photos are uploaded inside this mutation (not on the photo scope): the
     // submission must reference them, and it stays on the field-ops scope so a
     // required form still lands before the COMPLETED status that depends on it.
-    // `detached` = queued with the form sheet already closed (offline). Only then
+    // `detached` = queued with the form sheet already closed. Only then
     // does a final failure free the photo blobs; an open sheet still needs them
     // so the tech can fix the answers and resubmit.
     qc.setMutationDefaults(OFFLINE_KEYS.formSubmit, {
@@ -695,8 +803,6 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
                 };
             });
         },
-        onSettled: (_data, _error, variables: any) =>
-            qc.invalidateQueries({ queryKey: ["job-forms", variables?.jobId] }),
     });
 
     qc.setMutationDefaults(OFFLINE_KEYS.photo, {
@@ -766,8 +872,6 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
             await qc.cancelQueries({ queryKey: ["van-inventory", variables.vanId] });
             patchVanItemQty(qc, variables.vanId, variables.itemId, -variables.quantity);
         },
-        onSettled: (_d, _e, variables: any) =>
-            qc.invalidateQueries({ queryKey: ["van-inventory", variables?.vanId] }),
     });
 
     // Van stock: +/- stepper. Delta-based so two crew members don't clobber each
@@ -786,8 +890,6 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
             await qc.cancelQueries({ queryKey: ["van-inventory", variables.vanId] });
             patchVanItemQty(qc, variables.vanId, variables.itemId, variables.delta);
         },
-        onSettled: (_d, _e, variables: any) =>
-            qc.invalidateQueries({ queryKey: ["van-inventory", variables?.vanId] }),
     });
 
     // Van stock: request restock. De-duped server-side; idempotent on replay.
@@ -804,6 +906,24 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
             stampId(variables);
         },
     });
+
+    for (const key of Object.values(OFFLINE_KEYS)) {
+        const defaults = qc.getMutationDefaults(key);
+        const send = defaults.mutationFn as (variables: any, context: any) => Promise<unknown>;
+        qc.setMutationDefaults(key, {
+            ...defaults,
+            gcTime: OUTBOX_KEEP_MS,
+            mutationFn: async (variables: any, context: any) => {
+                if (variables && discarded.has(variables)) throw new FinalFieldError("Discarded", DISCARDED_STATUS);
+                return send(variables, context);
+            },
+            // A read-only account is a wait, not a refusal: staying pending keeps
+            // the work saved and holds everything behind it in order.
+            retry: (_count, error) => isRetryableError(error) || isAccountPausedError(error),
+            retryDelay: (attempt, error) =>
+                isAccountPausedError(error) ? ACCOUNT_PAUSED_RETRY_MS : Math.min(1000 * 2 ** attempt, 60_000),
+        });
+    }
 }
 
 /** True when this cache mutation is one of our replayable field actions. */

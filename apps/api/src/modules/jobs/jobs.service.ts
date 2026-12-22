@@ -1,3 +1,5 @@
+import { FIELD_STAFF } from '../../utils/field-staff';
+import { personName } from '../../utils/person-name';
 import { prisma } from '@fieldio/database';
 import { assertSignatureSource, isImageDataUrl } from '../../services/stored-file';
 import { AppError } from '../../middleware/error';
@@ -281,7 +283,7 @@ async function notifyJobBooked(
                 tech.id, companyId, 'JOB_ASSIGNED',
                 'New job assigned', `You have been assigned to: ${job.title}`, jobPushLink(job.id)
             ));
-            const techName = [tech.firstName, tech.lastName].filter(Boolean).join(' ') || tech.email;
+            const techName = personName(tech);
             // `event` routes this through the "Booking confirmation" toggle.
             await notificationService.notifyCustomer(job.customerId, companyId, 'APPOINTMENT_REMINDER', {
                 event: 'JOB_BOOKED',
@@ -425,6 +427,8 @@ function isInvalidPause(current: string, next: string): boolean {
     return next === 'PAUSED' && (current === 'REQUESTED' || current === 'ASSIGNED' || current === 'EN_ROUTE');
 }
 
+const TRUSTED_TAP_AGE_MS = 24 * 60 * 60 * 1000;
+
 /**
  * The timestamp a status change should stamp. An offline tap replays later, so
  * the phone sends the real tap time as `clientAt`; we trust it only when it is a
@@ -439,7 +443,7 @@ function resolveEffectiveTime(
     if (!clientAt) return now;
     const d = new Date(clientAt);
     if (Number.isNaN(d.getTime())) return now;
-    const earliest = now.getTime() - 24 * 60 * 60 * 1000;
+    const earliest = now.getTime() - TRUSTED_TAP_AGE_MS;
     const latest = now.getTime() + 2 * 60 * 1000;
     if (d.getTime() < earliest || d.getTime() > latest) return now;
     const prior = job.actualStart ?? job.createdAt ?? null;
@@ -475,7 +479,7 @@ async function getJobNotes(companyId: string, jobIds: string[]) {
         createdAt: note.createdAt,
         author: {
             ...note.user,
-            name: [note.user?.firstName, note.user?.lastName].filter(Boolean).join(' ') || (note.user?.email ?? ''),
+            name: personName(note.user),
         },
         };
     });
@@ -638,7 +642,7 @@ export const jobsService = {
 
         if (parsed.techId) {
             const tech = await prisma.user.findFirst({
-                where: { id: parsed.techId, companyId, role: 'TECHNICIAN', status: 'ACTIVE' },
+                where: { id: parsed.techId, companyId, ...FIELD_STAFF, status: 'ACTIVE' },
             });
             if (!tech) throw new AppError('Technician not found', StatusCodes.NOT_FOUND);
         }
@@ -747,7 +751,7 @@ export const jobsService = {
 
         if (parsed.techId) {
             const tech = await prisma.user.findFirst({
-                where: { id: parsed.techId, companyId, role: 'TECHNICIAN', status: 'ACTIVE' },
+                where: { id: parsed.techId, companyId, ...FIELD_STAFF, status: 'ACTIVE' },
             });
             if (!tech) throw new AppError('Technician not found', StatusCodes.NOT_FOUND);
         }
@@ -818,7 +822,7 @@ export const jobsService = {
             ));
             const tech = await prisma.user.findUnique({ where: { id: parsed.techId } });
             if (tech) {
-                const techName = [tech.firstName, tech.lastName].filter(Boolean).join(' ') || tech.email;
+                const techName = personName(tech);
                 await notificationService.notifyCustomer(updated.customerId, companyId, 'APPOINTMENT_REMINDER', {
                     event: 'JOB_BOOKED',
                     when: updated.scheduledStart
@@ -1553,7 +1557,11 @@ export const jobsService = {
         const effective = resolveEffectiveTime(clientAt, job, now);
         // A replayed action whose real tap was long ago must not fire time-sensitive
         // "on my way"/"arrived" customer messages when it finally lands.
-        const isStale = now.getTime() - effective.getTime() > 15 * 60 * 1000;
+        const tappedAt = clientAt ? Date.parse(clientAt) : NaN;
+        const tapAge = now.getTime() - Math.min(effective.getTime(), Number.isNaN(tappedAt) ? Infinity : tappedAt);
+        const isStale = tapAge > 15 * 60 * 1000;
+        // Too old to trust its time, so it was stamped "now": starting a clock would bill hours nobody is working.
+        const startsNoClock = tapAge > TRUSTED_TAP_AGE_MS && (status === 'EN_ROUTE' || status === 'ON_SITE');
         // The customer hears "arrived" once per visit day. Coming back on site
         // after a pause (directly, or via EN_ROUTE for parts) the same company
         // day is not a new arrival; returning the next day is.
@@ -1616,7 +1624,7 @@ export const jobsService = {
         // solo techId, the crew mate who taps gets the hours; otherwise the
         // assigned tech. An office correction (no tech actor) still bills techId.
         const clockUserId = (actorRole === 'TECHNICIAN' && userId) ? userId : updatedJob.techId;
-        if (clockUserId) {
+        if (clockUserId && !startsNoClock) {
             // The clock simply mirrors the status: travelling while EN_ROUTE,
             // on site while ON_SITE, off otherwise (PAUSED stops it; resuming
             // opens a fresh entry from the resume time).
@@ -1654,7 +1662,7 @@ export const jobsService = {
         // Van/crew job: the rest of the crew is clocked with the person who tapped,
         // and told about it, so a two-person job bills and reports both.
         if (updatedJob.techId || updatedJob.vanId) {
-            const crewMates = await clockCrewMates(companyId, updatedJob, clockUserId ?? null, status, effective);
+            const crewMates = startsNoClock ? [] : await clockCrewMates(companyId, updatedJob, clockUserId ?? null, status, effective);
             if (actorRole === 'TECHNICIAN' && userId && job.status !== status && !isStale) {
                 void notifyCrewMates(companyId, updatedJob, crewMates, userId, status);
             }
@@ -1697,7 +1705,7 @@ export const jobsService = {
         }
 
         const techName = updatedJob.tech
-            ? [updatedJob.tech.firstName, updatedJob.tech.lastName].filter(Boolean).join(' ') || updatedJob.tech.email
+            ? personName(updatedJob.tech)
             : 'Your technician';
 
         // The position sent with "Start route" is stored first so the en-route
@@ -1810,7 +1818,7 @@ export const jobsService = {
             createdAt: note.createdAt,
             author: {
                 ...note.user,
-                name: [note.user?.firstName, note.user?.lastName].filter(Boolean).join(' ') || (note.user?.email ?? ''),
+                name: personName(note.user),
             },
         };
 
@@ -1881,7 +1889,7 @@ export const jobsService = {
 
         if (parsed.techId) {
             const tech = await prisma.user.findFirst({
-                where: { id: parsed.techId, companyId, role: 'TECHNICIAN', status: 'ACTIVE' },
+                where: { id: parsed.techId, companyId, ...FIELD_STAFF, status: 'ACTIVE' },
             });
             if (!tech) throw new AppError('Technician not found', StatusCodes.NOT_FOUND);
         }
@@ -2128,7 +2136,7 @@ export const jobsService = {
             const jobNotes = notesByJobId.get(prior.id) ?? [];
             const latestNote = jobNotes[0]; // getJobNotes orders desc
             const techName = prior.tech
-                ? [prior.tech.firstName, prior.tech.lastName].filter(Boolean).join(' ') || prior.tech.email
+                ? personName(prior.tech)
                 : null;
 
             return {

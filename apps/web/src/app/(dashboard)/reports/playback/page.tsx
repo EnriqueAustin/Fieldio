@@ -3,9 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import api from "../../../../lib/api";
 import { MapPin, Clock, Activity } from "lucide-react";
-import { formatTime } from "../../../../lib/utils";
+import { displayName, formatTime } from "../../../../lib/utils";
 
-interface Tech { id: string; email: string; firstName?: string | null; lastName?: string | null }
+interface Tech { id: string; email: string | null; firstName?: string | null; lastName?: string | null }
 interface Ping { id: string; lat: number; lng: number; createdAt: string; accuracy?: number | null }
 interface Job {
     id: string; title: string; status: string; customer: string; address: string;
@@ -97,7 +97,7 @@ export default function PlaybackPage() {
                         {techs.length === 0 && <option value="">No activity recorded</option>}
                         {techs.map(t => (
                             <option key={t.id} value={t.id}>
-                                {[t.firstName, t.lastName].filter(Boolean).join(' ') || t.email}
+                                {displayName(t)}
                             </option>
                         ))}
                     </select>

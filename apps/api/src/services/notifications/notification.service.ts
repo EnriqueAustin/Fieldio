@@ -1,5 +1,6 @@
 import { prisma } from '@fieldio/database';
 import { canReceiveSms } from '../../utils/phone';
+import { hideAmounts } from '../../utils/hide-amounts';
 import { socketService } from '../socket.service';
 import { emailService } from './email.service';
 import { smsService } from './sms.service';
@@ -205,8 +206,9 @@ export const notificationService = {
         const notification = await prisma.notification.create({
             data: { companyId, userId, type, title, message },
         });
-        // Personal feed: only this user's sockets, never the whole company.
-        socketService.emitToUser(userId, 'notification:received', notification);
+        // Personal feed: only this user's sockets, never the whole company. No amounts,
+        // because one of those sockets may be the same person's field view.
+        socketService.emitToUser(userId, 'notification:received', { ...notification, message: hideAmounts(message) });
         // Fire-and-forget so a slow push service never delays the office request;
         // sendToUser never throws. Title/message only: no prices in the payload.
         void pushService.sendToUser(userId, companyId, {

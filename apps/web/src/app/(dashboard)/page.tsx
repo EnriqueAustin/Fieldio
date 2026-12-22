@@ -20,7 +20,7 @@ import { DispatchView } from "../../components/dashboard/dispatch-view";
 import { SalesView } from "../../components/dashboard/sales-view";
 import { useAuthStore } from "../../store/auth";
 import { Avatar, AvatarFallback } from "../../components/ui/avatar";
-import { cn, displayName, firstNameOf, formatZAR, formatDayMonth } from "../../lib/utils";
+import { cn, displayName, firstNameOf, initialOf, formatZAR, formatDayMonth } from "../../lib/utils";
 import { LineAreaChart, type LineAreaPoint } from "../../components/dashboard/charts/line-area-chart";
 import { StackedBarChart } from "../../components/dashboard/charts/stacked-bar-chart";
 import { FunnelChart } from "../../components/dashboard/charts/funnel-chart";
@@ -297,7 +297,7 @@ export default function DashboardPage() {
                                 >
                                     <Avatar className="h-9 w-9">
                                         <AvatarFallback className="bg-slate-100 text-xs font-medium text-slate-700">
-                                            {job.tech?.email?.[0]?.toUpperCase() ?? "?"}
+                                            {initialOf(job.tech)}
                                         </AvatarFallback>
                                     </Avatar>
                                     <div className="min-w-0 flex-1">
@@ -336,7 +336,7 @@ export default function DashboardPage() {
                                     >
                                         <Avatar className="h-8 w-8">
                                             <AvatarFallback className="bg-slate-100 text-xs text-slate-700">
-                                                {t.tech?.email?.[0]?.toUpperCase() ?? "?"}
+                                                {initialOf(t.tech)}
                                             </AvatarFallback>
                                         </Avatar>
                                         <div className="min-w-0 flex-1">

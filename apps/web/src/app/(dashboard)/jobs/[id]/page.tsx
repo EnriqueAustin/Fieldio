@@ -57,7 +57,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { cn, formatZAR } from "@/lib/utils";
+import { cn, displayName, formatZAR, initialOf } from "@/lib/utils";
 import { toast } from "@/components/ui/use-toast";
 
 interface LineItem {
@@ -85,7 +85,7 @@ interface PriceBookItem {
 interface VanMember {
     id: string;
     role: string;
-    user: { id: string; email: string; firstName?: string | null; lastName?: string | null };
+    user: { id: string; email: string | null; firstName?: string | null; lastName?: string | null };
 }
 
 interface CostSummary {
@@ -547,7 +547,7 @@ export default function JobDetailPage() {
                                 scheduledStart: job.scheduledStart,
                                 customer: job.customer,
                                 invoice: job.invoice,
-                                techName: job.tech ? [job.tech.firstName, job.tech.lastName].filter(Boolean).join(" ") || job.tech.email : job.van?.name ?? null,
+                                techName: job.tech ? displayName(job.tech) : job.van?.name ?? null,
                             }}
                             canBill={role === "ADMIN" || role === "OFFICE"}
                             onCreateInvoice={generateInvoice}
@@ -626,7 +626,7 @@ export default function JobDetailPage() {
 
             {/* Content */}
             <div className="grid lg:grid-cols-3 gap-6">
-                <div className="lg:col-span-2 space-y-4">
+                <div className="min-w-0 lg:col-span-2 space-y-4">
                     {isOffice && <JobQuoteRequestBanner jobId={job.id} />}
                     <Tabs defaultValue="overview">
                         <TabsList className="max-w-full justify-start overflow-x-auto bg-slate-100/70">
@@ -1371,12 +1371,12 @@ export default function JobDetailPage() {
                             <div className="mt-3 flex items-center gap-3">
                                 <Avatar className="h-10 w-10">
                                     <AvatarFallback className="bg-slate-100 text-slate-700 text-sm font-medium">
-                                        {(job.tech.firstName?.[0] || job.tech.email[0]).toUpperCase()}
+                                        {initialOf(job.tech)}
                                     </AvatarFallback>
                                 </Avatar>
                                 <div className="min-w-0">
                                     <p className="text-sm font-medium truncate">
-                                        {[job.tech.firstName, job.tech.lastName].filter(Boolean).join(" ") || job.tech.email}
+                                        {displayName(job.tech)}
                                     </p>
                                     <p className="text-xs text-muted-foreground">Assigned</p>
                                 </div>
@@ -1399,10 +1399,10 @@ export default function JobDetailPage() {
                                 {job.van.members.map((m) => (
                                     <div key={m.id} className="flex items-center gap-2 text-sm">
                                         <div className="flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-[10px] font-medium text-slate-700">
-                                            {(m.user.firstName?.[0] || m.user.email[0]).toUpperCase()}
+                                            {initialOf(m.user)}
                                         </div>
                                         <span>
-                                            {[m.user.firstName, m.user.lastName].filter(Boolean).join(" ") || m.user.email.split("@")[0]}
+                                            {displayName(m.user)}
                                         </span>
                                         {m.role === "DRIVER" && (
                                             <span className="text-[10px] text-amber-600 font-medium">Driver</span>

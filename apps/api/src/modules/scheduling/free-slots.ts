@@ -1,3 +1,5 @@
+import { FIELD_STAFF } from "../../utils/field-staff";
+import { personName } from "../../utils/person-name";
 import { prisma } from "@fieldio/database";
 import { StatusCodes } from "http-status-codes";
 import { AppError } from "../../middleware/error";
@@ -143,7 +145,7 @@ export async function findFreeSlots(
     prisma.user.findMany({
       where: {
         companyId,
-        role: "TECHNICIAN",
+        ...FIELD_STAFF,
         status: "ACTIVE",
         ...(opts.techId ? { id: opts.techId } : {}),
       },
@@ -241,7 +243,7 @@ export async function findFreeSlots(
   const nameOf = new Map(
     techs.map((t) => [
       t.id,
-      [t.firstName, t.lastName].filter(Boolean).join(" ") || t.email,
+      personName(t),
     ]),
   );
   return {

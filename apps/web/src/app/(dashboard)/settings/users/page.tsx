@@ -20,19 +20,24 @@ import {
     DialogTrigger,
 } from "../../../../components/ui/dialog";
 import { Input } from "../../../../components/ui/input";
-import { Label } from "../../../../components/ui/label";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
-import { Plus, X, Wrench, CalendarOff, Send } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Plus, X, Wrench, CalendarOff, KeyRound, Pencil, Send } from "lucide-react";
 import { TimeOffDialog } from "../../../../components/team/time-off-dialog";
+import { AddMemberForm, type AddedMember } from "../../../../components/team/add-member-form";
+import { EditMemberDialog } from "../../../../components/team/edit-member-dialog";
+import { PinLinkDialog, type PinLink } from "../../../../components/team/pin-link-dialog";
+import { COMPANY_PLAN_KEY, useCompanyPlan } from "../../../../lib/use-company-plan";
+import { apiMessage, displayName } from "../../../../lib/utils";
 import { useToast } from "../../../../hooks/use-toast";
 
 interface Branch { id: string; name: string }
 
 interface User {
     id: string;
-    email: string;
+    email: string | null;
+    phone?: string | null;
+    hasPin?: boolean;
+    worksInField?: boolean;
     firstName?: string | null;
     lastName?: string | null;
     role: string;
@@ -64,7 +69,7 @@ function HourlyCostInput({ user, onSaved }: { user: User; onSaved: () => void })
             <span className="text-xs text-muted-foreground">R</span>
             <input
                 inputMode="decimal"
-                aria-label={`Hourly cost for ${user.email}`}
+                aria-label={`Hourly cost for ${displayName(user)}`}
                 value={value}
                 placeholder="—"
                 onChange={(e) => setValue(e.target.value)}
@@ -76,26 +81,6 @@ function HourlyCostInput({ user, onSaved }: { user: User; onSaved: () => void })
     );
 }
 
-const inviteSchema = z
-    .object({
-        firstName: z.string().optional(),
-        lastName: z.string().optional(),
-        email: z.string().email(),
-        mode: z.enum(["invite", "password"]),
-        password: z.string().optional(),
-        role: z.enum(['ADMIN', 'DISPATCHER', 'OFFICE', 'TECHNICIAN', 'CSR', 'SALES', 'ACCOUNTANT']),
-        branchId: z.string().optional(),
-    })
-    .refine((v) => v.mode === "invite" || (v.password?.length ?? 0) >= 8, {
-        message: "At least 8 characters",
-        path: ["password"],
-    });
-
-const apiMessage = (e: unknown, fallback: string) =>
-    (e as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
-
-type InviteForm = z.infer<typeof inviteSchema>;
-
 export default function UsersPage() {
     const [users, setUsers] = useState<User[]>([]);
     const [branches, setBranches] = useState<Branch[]>([]);
@@ -104,9 +89,12 @@ export default function UsersPage() {
     const [skillsUser, setSkillsUser] = useState<User | null>(null);
     const [draftSkills, setDraftSkills] = useState<string[]>([]);
     const [newSkill, setNewSkill] = useState("");
-    const [createError, setCreateError] = useState<string | null>(null);
+    const [editing, setEditing] = useState<User | null>(null);
+    const [pinLink, setPinLink] = useState<PinLink | null>(null);
     const [resendingId, setResendingId] = useState<string | null>(null);
     const { toast } = useToast();
+    const queryClient = useQueryClient();
+    const { data: plan } = useCompanyPlan();
 
     const fetchAll = async () => {
         try {
@@ -125,30 +113,31 @@ export default function UsersPage() {
 
     useEffect(() => { fetchAll(); }, []);
 
-    const {
-        register, handleSubmit, reset, watch, formState: { isSubmitting, errors },
-    } = useForm<InviteForm>({
-        resolver: zodResolver(inviteSchema),
-        defaultValues: { role: 'TECHNICIAN', mode: "invite" }
-    });
-    const mode = watch("mode");
+    const refresh = () => {
+        void fetchAll();
+        void queryClient.invalidateQueries({ queryKey: COMPANY_PLAN_KEY });
+    };
 
-    const onSubmit = async ({ mode: createMode, password, ...data }: InviteForm) => {
+    const onAdded = (result: AddedMember) => {
+        setIsOpen(false);
+        refresh();
+        if (result.pinLink) setPinLink({ name: displayName(result.user), ...result.pinLink });
+        else if (result.invited) {
+            toast(result.inviteSent
+                ? { title: "Invite sent", description: `${result.user.email} will get a link to set their password.` }
+                : { title: "User added, but the invite email failed", description: "Use Resend invite to try again.", variant: "destructive" });
+        }
+    };
+
+    const createPinLink = async (u: User) => {
+        setResendingId(u.id);
         try {
-            setCreateError(null);
-            const res = await api.post("/users", {
-                ...data,
-                branchId: data.branchId || null,
-                ...(createMode === "password" ? { password } : {}),
-            });
-            setIsOpen(false); reset(); fetchAll();
-            if (createMode === "invite") {
-                toast(res.data.data.inviteSent
-                    ? { title: "Invite sent", description: `${data.email} will get a link to set their password.` }
-                    : { title: "User added, but the invite email failed", description: "Use Resend invite to try again.", variant: "destructive" });
-            }
+            const res = await api.post(`/users/${u.id}/pin-link`);
+            setPinLink({ name: displayName(u), ...res.data.data.pinLink });
         } catch (e) {
-            setCreateError(apiMessage(e, "Could not add this person. Try again."));
+            toast({ title: "Could not make a PIN link", description: apiMessage(e, "Try again."), variant: "destructive" });
+        } finally {
+            setResendingId(null);
         }
     };
 
@@ -207,14 +196,19 @@ export default function UsersPage() {
     return (
         <div className="space-y-6">
             <TimeOffDialog person={leaveFor} open={!!leaveFor} onOpenChange={(o) => !o && setLeaveFor(null)} />
-            <div className="flex items-center justify-between">
+            <div className="flex items-start justify-between gap-3">
                 <div>
                     <h3 className="text-lg font-medium">Team Members</h3>
                     <p className="text-sm text-muted-foreground">
                         Manage your team access, skills and branch assignments.
                     </p>
+                    {plan?.userLimit != null && (
+                        <p className="mt-1 text-sm font-medium">
+                            {plan.usersActive} of {plan.userLimit} people on your {plan.planName ? `${plan.planName} ` : ""}plan
+                        </p>
+                    )}
                 </div>
-                <Dialog open={isOpen} onOpenChange={(open) => { setIsOpen(open); if (!open) setCreateError(null); }}>
+                <Dialog open={isOpen} onOpenChange={setIsOpen}>
                     <DialogTrigger asChild>
                         <Button>
                             <Plus className="mr-2 h-4 w-4" /> Add Member
@@ -222,86 +216,12 @@ export default function UsersPage() {
                     </DialogTrigger>
                     <DialogContent>
                         <DialogHeader>
-                            <DialogTitle>Invite Team Member</DialogTitle>
+                            <DialogTitle>Add someone to your team</DialogTitle>
                             <DialogDescription>
-                                Email them an invite to set their own password, or set a password for them yourself.
+                                Technicians can sign in with just a cellphone number and PIN. Everyone else needs an email address.
                             </DialogDescription>
                         </DialogHeader>
-                        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-                            <div className="grid grid-cols-2 gap-3">
-                                <div className="space-y-2">
-                                    <Label htmlFor="firstName">First Name</Label>
-                                    <Input id="firstName" {...register("firstName")} />
-                                </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="lastName">Last Name</Label>
-                                    <Input id="lastName" {...register("lastName")} />
-                                </div>
-                            </div>
-                            <div className="space-y-2">
-                                <Label htmlFor="email">Email</Label>
-                                <Input id="email" type="email" {...register("email")} />
-                            </div>
-                            <fieldset className="space-y-2">
-                                <legend className="text-sm font-medium leading-none">Account setup</legend>
-                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                                    <label className="flex cursor-pointer items-start gap-2 rounded-md border border-input p-3 text-sm has-[:checked]:border-foreground">
-                                        <input type="radio" value="invite" {...register("mode")} className="mt-0.5 h-4 w-4 accent-slate-900" />
-                                        <span>
-                                            <span className="block font-medium">Invite by email</span>
-                                            <span className="block text-xs text-muted-foreground">They choose their own password</span>
-                                        </span>
-                                    </label>
-                                    <label className="flex cursor-pointer items-start gap-2 rounded-md border border-input p-3 text-sm has-[:checked]:border-foreground">
-                                        <input type="radio" value="password" {...register("mode")} className="mt-0.5 h-4 w-4 accent-slate-900" />
-                                        <span>
-                                            <span className="block font-medium">Set a password</span>
-                                            <span className="block text-xs text-muted-foreground">You pass it on to them</span>
-                                        </span>
-                                    </label>
-                                </div>
-                            </fieldset>
-                            {mode === "password" && (
-                                <div className="space-y-2">
-                                    <Label htmlFor="password">Temporary Password</Label>
-                                    <Input id="password" type="password" autoComplete="new-password" {...register("password")} />
-                                    {errors.password && (
-                                        <p className="text-xs text-destructive">{errors.password.message}</p>
-                                    )}
-                                </div>
-                            )}
-                            <div className="grid grid-cols-2 gap-3">
-                                <div className="space-y-2">
-                                    <Label htmlFor="role">Role</Label>
-                                    <select {...register("role")} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
-                                        <option value="TECHNICIAN">Technician</option>
-                                        <option value="DISPATCHER">Dispatcher</option>
-                                        <option value="OFFICE">Office</option>
-                                        <option value="ADMIN">Admin</option>
-                                        <option value="CSR">CSR</option>
-                                        <option value="SALES">Sales</option>
-                                        <option value="ACCOUNTANT">Accountant</option>
-                                    </select>
-                                </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="branchId">Branch</Label>
-                                    <select {...register("branchId")} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm">
-                                        <option value="">— None —</option>
-                                        {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-                                    </select>
-                                </div>
-                            </div>
-                            {createError && (
-                                <p role="alert" className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
-                                    {createError}
-                                </p>
-                            )}
-                            <Button type="submit" disabled={isSubmitting} className="w-full">
-                                {isSubmitting
-                                    ? (mode === "invite" ? "Sending invite..." : "Creating...")
-                                    : (mode === "invite" ? "Send invite" : "Create User")}
-                            </Button>
-                        </form>
+                        <AddMemberForm branches={branches} onAdded={onAdded} />
                     </DialogContent>
                 </Dialog>
             </div>
@@ -311,7 +231,6 @@ export default function UsersPage() {
                     <TableHeader>
                         <TableRow>
                             <TableHead>Name</TableHead>
-                            <TableHead>Email</TableHead>
                             <TableHead>Role</TableHead>
                             <TableHead>Branch</TableHead>
                             <TableHead>Skills</TableHead>
@@ -327,10 +246,20 @@ export default function UsersPage() {
                         {users.map((user) => (
                             <TableRow key={user.id}>
                                 <TableCell>
-                                    {[user.firstName, user.lastName].filter(Boolean).join(" ") || "-"}
+                                    <div className="font-medium">{displayName(user)}</div>
+                                    {user.email && <div className="text-xs text-muted-foreground">{user.email}</div>}
+                                    {user.phone && (
+                                        <div className="whitespace-nowrap text-xs text-muted-foreground">
+                                            {user.phone} · {user.hasPin ? "PIN set" : "no PIN yet"}
+                                        </div>
+                                    )}
                                 </TableCell>
-                                <TableCell>{user.email}</TableCell>
-                                <TableCell className="font-medium">{user.role}</TableCell>
+                                <TableCell className="font-medium">
+                                    {user.role}
+                                    {user.worksInField && (
+                                        <div className="whitespace-nowrap text-xs font-normal text-muted-foreground">Also does jobs</div>
+                                    )}
+                                </TableCell>
                                 <TableCell>
                                     <select
                                         value={user.branchId ?? ""}
@@ -381,33 +310,48 @@ export default function UsersPage() {
                                         user.status
                                     )}
                                 </TableCell>
-                                <TableCell className="text-right">
-                                    {user.status === "INVITED" && (
+                                <TableCell>
+                                    <div className="ml-auto flex w-48 flex-wrap justify-end">
+                                        {user.status === "INVITED" && user.email && !user.phone && (
+                                            <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                disabled={resendingId === user.id}
+                                                onClick={() => resendInvite(user)}
+                                            >
+                                                <Send className="mr-1 h-3 w-3" />
+                                                {resendingId === user.id ? "Sending..." : "Resend invite"}
+                                            </Button>
+                                        )}
+                                        {user.role === "TECHNICIAN" && user.phone && user.status !== "INACTIVE" && (
+                                            <Button
+                                                variant="ghost"
+                                                size="sm"
+                                                disabled={resendingId === user.id}
+                                                onClick={() => createPinLink(user)}
+                                            >
+                                                <KeyRound className="mr-1 h-3 w-3" /> PIN link
+                                            </Button>
+                                        )}
+                                        <Button variant="ghost" size="sm" onClick={() => setEditing(user)}>
+                                            <Pencil className="mr-1 h-3 w-3" /> Edit
+                                        </Button>
                                         <Button
                                             variant="ghost"
                                             size="sm"
-                                            disabled={resendingId === user.id}
-                                            onClick={() => resendInvite(user)}
+                                            onClick={() =>
+                                                setLeaveFor({
+                                                    id: user.id,
+                                                    name: displayName(user),
+                                                })
+                                            }
                                         >
-                                            <Send className="mr-1 h-3 w-3" />
-                                            {resendingId === user.id ? "Sending..." : "Resend invite"}
+                                            <CalendarOff className="mr-1 h-3 w-3" /> Leave
                                         </Button>
-                                    )}
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        onClick={() =>
-                                            setLeaveFor({
-                                                id: user.id,
-                                                name: [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email,
-                                            })
-                                        }
-                                    >
-                                        <CalendarOff className="mr-1 h-3 w-3" /> Leave
-                                    </Button>
-                                    <Button variant="ghost" size="sm" onClick={() => openSkills(user)}>
-                                        <Wrench className="mr-1 h-3 w-3" /> Skills
-                                    </Button>
+                                        <Button variant="ghost" size="sm" onClick={() => openSkills(user)}>
+                                            <Wrench className="mr-1 h-3 w-3" /> Skills
+                                        </Button>
+                                    </div>
                                 </TableCell>
                             </TableRow>
                         ))}
@@ -415,10 +359,17 @@ export default function UsersPage() {
                 </Table>
             </div>
 
+            <EditMemberDialog
+                user={editing}
+                onClose={() => setEditing(null)}
+                onSaved={() => { setEditing(null); refresh(); }}
+            />
+            <PinLinkDialog link={pinLink} onClose={() => setPinLink(null)} />
+
             <Dialog open={!!skillsUser} onOpenChange={(open) => !open && setSkillsUser(null)}>
                 <DialogContent>
                     <DialogHeader>
-                        <DialogTitle>Edit skills · {skillsUser?.firstName || skillsUser?.email}</DialogTitle>
+                        <DialogTitle>Edit skills · {displayName(skillsUser)}</DialogTitle>
                         <DialogDescription>
                             Skills are used by Suggest Tech to match jobs to the right people.
                         </DialogDescription>

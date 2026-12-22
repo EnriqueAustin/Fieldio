@@ -1,6 +1,7 @@
 import rateLimit from 'express-rate-limit';
 import type { Request } from 'express';
 import { verifyAccessToken } from '../utils/jwt';
+import { toLoginPhone } from '../utils/phone';
 
 /**
  * Opt-in bypass for local development and end-to-end test runs, where a suite
@@ -41,6 +42,13 @@ const ipOptions = {
 const emailOf = (req: Request) => (typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '');
 
 /**
+ * The login being tried. Phone numbers are normalised so respelling one doesn't earn more guesses,
+ * and come first so a made-up email sent along with a PIN guess doesn't either.
+ */
+const accountOf = (req: Request) =>
+    (typeof req.body?.phone === 'string' && toLoginPhone(req.body.phone)) || emailOf(req);
+
+/**
  * Brute-force protection for the credential endpoints, per account and address:
  * per address alone, one person's typos lock out the whole office; per account
  * alone, anyone who knows an email can lock its owner out. Only failures count.
@@ -56,7 +64,7 @@ export const authLimiter = rateLimit({
     legacyHeaders: false,
     skipSuccessfulRequests: true,
     skip: skipInNonProd,
-    keyGenerator: (req: Request) => `${emailOf(req)}|${ipKey(req)}`,
+    keyGenerator: (req: Request) => `${accountOf(req)}|${ipKey(req)}`,
 });
 
 /** Caps guesses at one account spread over many addresses; mounted after authLimiter, so one address can't fill it. */
@@ -71,7 +79,7 @@ export const accountLimiter = rateLimit({
     legacyHeaders: false,
     skipSuccessfulRequests: true,
     skip: skipInNonProd,
-    keyGenerator: (req: Request) => emailOf(req) || `ip:${ipKey(req)}`,
+    keyGenerator: (req: Request) => accountOf(req) || `ip:${ipKey(req)}`,
 });
 
 const resetRequestOptions = {

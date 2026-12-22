@@ -3,6 +3,7 @@ import { StatusCodes } from 'http-status-codes';
 import { prisma } from '@fieldio/database';
 import { AppError } from './error';
 import { isCurrentPassword, passwordVersion, verifyAccessToken } from '../utils/jwt';
+import { mayActAs } from '../utils/session-role';
 import { config } from '../config/env';
 
 // Extend Express Request
@@ -20,7 +21,7 @@ declare global {
     }
 }
 
-type SessionUserState = { status: string; role: string; companyId: string; pv?: string } | null;
+type SessionUserState = { status: string; role: string; worksInField: boolean; companyId: string; pv?: string } | null;
 
 // Access tokens live 15 minutes, so the user's status is re-checked per request.
 // The cache is per-process: another API instance sees a change within the TTL.
@@ -39,13 +40,14 @@ const loadSessionUser = async (userId: string): Promise<SessionUserState> => {
 
     const row = await prisma.user.findUnique({
         where: { id: userId },
-        select: { status: true, role: true, companyId: true, passwordHash: true },
+        select: { status: true, role: true, worksInField: true, companyId: true, passwordHash: true, pinHash: true },
     });
     const user = row && {
         status: row.status,
         role: row.role,
+        worksInField: row.worksInField,
         companyId: row.companyId,
-        pv: row.passwordHash ? passwordVersion(row.passwordHash) : undefined,
+        pv: row.passwordHash ? passwordVersion(row.passwordHash, row.pinHash) : undefined,
     };
     if (sessionCache.size >= SESSION_CACHE_MAX) sessionCache.clear();
     sessionCache.set(userId, { state: user, expiresAt: Date.now() + SESSION_CACHE_TTL_MS });
@@ -60,7 +62,7 @@ const sessionCheckEnabled = () =>
 
 /**
  * Attaches req.user for a valid, still-current session. A token whose user was
- * deactivated or deleted, or whose role/company no longer matches the DB, is
+ * deactivated or deleted, or who may no longer act in that role or company, is
  * treated as anonymous: protected routes 401 and the client refreshes, which
  * either issues a token with the new role or signs an inactive user out.
  */
@@ -95,7 +97,7 @@ export const deserializeUser = async (
         if (
             current &&
             current.status === 'ACTIVE' &&
-            current.role === decoded.role &&
+            mayActAs(current, decoded.role) &&
             current.companyId === decoded.companyId &&
             isCurrentPassword(decoded, current.pv)
         ) {

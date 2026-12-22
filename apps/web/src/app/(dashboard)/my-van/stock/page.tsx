@@ -1,9 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "../../../../lib/api";
-import { OFFLINE_KEYS } from "../../../../lib/offline-mutations";
+import { OFFLINE_KEYS, keepUnsentVanStock } from "../../../../lib/offline-mutations";
 import { Card, CardContent } from "../../../../components/ui/card";
 import {
     AlertTriangle,
@@ -60,6 +60,7 @@ export default function MyVanStockPage() {
     const [addQty, setAddQty] = useState(1);
     const [addReason, setAddReason] = useState("");
 
+    const queryClient = useQueryClient();
     const {
         data: vanData,
         isLoading: vanLoading,
@@ -74,7 +75,7 @@ export default function MyVanStockPage() {
         queryFn: () =>
             api
                 .get(`/vans/${vanData!.id}/inventory`)
-                .then((r) => r.data.data.items),
+                .then((r) => keepUnsentVanStock(queryClient, vanData!.id, r.data.data.items)),
         enabled: !!vanData?.id,
     });
 

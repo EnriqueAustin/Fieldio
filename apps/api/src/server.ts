@@ -10,6 +10,7 @@ import { config, checkStorageConfig } from './config/env';
 import { logger } from './utils/logger';
 import { errorHandler } from './middleware/error';
 import { deserializeUser } from './middleware/auth';
+import { blockWritesWhenReadOnly } from './middleware/readOnly';
 import { socketService } from './services/socket.service';
 import { startRecurringScheduler } from './modules/recurring/recurring.service';
 import { startReviewScheduler } from './modules/reviews/review.service';
@@ -63,6 +64,7 @@ import { vanRouter } from './routes/vans';
 import { sageExportRouter } from './routes/sageExport';
 import { leadsRouter } from './routes/leads';
 import { jobTemplatesRouter } from './routes/jobTemplates';
+import { starterPacksRouter } from './routes/starterPacks';
 import { messagingRouter, publicMessagingRouter } from './routes/messaging';
 import { callsRouter, publicCallsRouter } from './routes/calls';
 import { dunningRouter } from './routes/dunning';
@@ -177,6 +179,7 @@ app.use('/public/certificates', publicCertificatesRouter);
 
 // Auth deserialization for everything below
 app.use(deserializeUser);
+app.use(blockWritesWhenReadOnly);
 
 // Authenticated routes
 app.use('/health', healthRouter);
@@ -216,6 +219,7 @@ app.use('/vans', vanRouter);
 app.use('/finance/export', sageExportRouter);
 app.use('/leads', leadsRouter);
 app.use('/job-templates', jobTemplatesRouter);
+app.use('/starter-packs', starterPacksRouter);
 app.use('/messaging', messagingRouter);
 app.use('/calls', callsRouter);
 app.use('/dunning', dunningRouter);

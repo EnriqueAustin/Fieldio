@@ -4,36 +4,33 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, ChevronsUpDown, Search } from "lucide-react";
 import api from "../../lib/api";
-import { cn } from "../../lib/utils";
+import { cn, displayName, isFieldStaff } from "../../lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { Input } from "../ui/input";
 
 interface PickerUser {
     id: string;
-    email: string;
+    email: string | null;
     firstName?: string | null;
     lastName?: string | null;
     role: string;
+    worksInField?: boolean;
 }
 
 interface UserPickerProps {
     value: string;
     onChange: (userId: string) => void;
-    /** Limit the options to these roles (e.g. ["TECHNICIAN"]). Omit for all staff. */
-    roles?: string[];
+    /** Only people who can be given jobs. */
+    fieldStaffOnly?: boolean;
     placeholder?: string;
 }
 
-function displayName(u: PickerUser): string {
-    return [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email;
-}
-
 /**
- * Searchable staff selector fed by GET /users. Reusable: pass `roles` to narrow
- * (e.g. technicians only). Shows name and role so the right person is obvious
+ * Searchable staff selector fed by GET /users. Reusable: pass `fieldStaffOnly`
+ * to narrow it. Shows name and role so the right person is obvious
  * without pasting a raw user ID.
  */
-export function UserPicker({ value, onChange, roles, placeholder = "Select a person" }: UserPickerProps) {
+export function UserPicker({ value, onChange, fieldStaffOnly = false, placeholder = "Select a person" }: UserPickerProps) {
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState("");
 
@@ -44,15 +41,15 @@ export function UserPicker({ value, onChange, roles, placeholder = "Select a per
 
     const users = useMemo(() => {
         const all = data ?? [];
-        return roles && roles.length > 0 ? all.filter((u) => roles.includes(u.role)) : all;
-    }, [data, roles]);
+        return fieldStaffOnly ? all.filter(isFieldStaff) : all;
+    }, [data, fieldStaffOnly]);
 
     const selected = users.find((u) => u.id === value) ?? null;
 
     const visible = useMemo(() => {
         if (!query) return users;
         const q = query.toLowerCase();
-        return users.filter((u) => `${displayName(u)} ${u.email} ${u.role}`.toLowerCase().includes(q));
+        return users.filter((u) => `${displayName(u)} ${u.email ?? ""} ${u.role}`.toLowerCase().includes(q));
     }, [users, query]);
 
     return (

@@ -3,7 +3,7 @@ import { format, formatDistanceToNowStrict, isToday, isTomorrow } from "date-fns
 export interface TechnicianViewProps {
     user: {
         id: string;
-        email: string;
+        email: string | null;
         role: string;
         companyId: string;
         companyName: string;
@@ -37,7 +37,7 @@ export interface JobNote {
     createdAt: string;
     author?: {
         id: string;
-        email: string;
+        email: string | null;
         // The API already composes this from first + last name; the UI used to
         // ignore it and show the email prefix instead.
         name?: string | null;

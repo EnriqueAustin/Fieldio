@@ -57,6 +57,7 @@ export default function BookPage() {
     const [descriptionLength, setDescriptionLength] = useState(0);
     const [info, setInfo] = useState<WindowsResponse | null>(null);
     const [loadFailed, setLoadFailed] = useState(false);
+    const [closed, setClosed] = useState<string | null>(null);
     const [day, setDay] = useState<string | null>(null);
     const [slot, setSlot] = useState<string | null>(null);
     const [captchaToken, setCaptchaToken] = useState<string | null>(null);
@@ -66,8 +67,9 @@ export default function BookPage() {
 
     const loadWindows = () =>
         fetch(`${API}/public/bookings/${companyId}/windows`)
-            .then((r) => r.json())
-            .then((d) => {
+            .then(async (r) => {
+                const d = await r.json();
+                if (r.status === 409) return setClosed(d.message);
                 if (d.status !== 'success') throw new Error();
                 setInfo(d.data);
                 setLoadFailed(false);
@@ -194,6 +196,17 @@ export default function BookPage() {
                             ? `You asked for ${done.when}. ${info?.companyName ?? 'We'} will confirm the time with you shortly.`
                             : `${info?.companyName ?? 'We'} will be in touch shortly to book a time.`}
                     </p>
+                </div>
+            </div>
+        );
+    }
+
+    if (closed) {
+        return (
+            <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+                <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+                    <h1 className="text-xl font-semibold">Online booking is closed</h1>
+                    <p className="mt-2 text-slate-600">{closed}</p>
                 </div>
             </div>
         );

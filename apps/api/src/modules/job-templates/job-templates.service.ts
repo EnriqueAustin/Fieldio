@@ -1,3 +1,4 @@
+import { FIELD_STAFF } from "../../utils/field-staff";
 import { prisma } from "@fieldio/database";
 import { AppError } from "../../middleware/error";
 import { StatusCodes } from "http-status-codes";
@@ -206,7 +207,7 @@ export const jobTemplatesService = {
         where: {
           id: opts.techId,
           companyId,
-          role: "TECHNICIAN",
+          ...FIELD_STAFF,
           status: "ACTIVE",
         },
         select: { id: true },

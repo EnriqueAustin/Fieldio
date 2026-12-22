@@ -1,3 +1,4 @@
+import { writableCompany } from '../plans/plan';
 import { prisma } from '@fieldio/database';
 import { logger } from '../../utils/logger';
 import { emailService } from '../../services/notifications/email.service';
@@ -134,7 +135,7 @@ export const dunningService = {
     runSweep: async (onlyCompanyId?: string) => {
         const now = new Date();
         const companies = await prisma.company.findMany({
-            where: onlyCompanyId ? { id: onlyCompanyId } : undefined,
+            where: { ...(onlyCompanyId ? { id: onlyCompanyId } : {}), ...writableCompany(now) },
             select: { id: true, settings: true },
         });
         const enabled = companies.filter((c) => normalizeCompanySettings(c.settings).modules.dunning);

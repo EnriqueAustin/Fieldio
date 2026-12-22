@@ -4,10 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 import { LogOut, X } from "lucide-react";
-import { cn, displayName } from "../../lib/utils";
+import { cn, displayName, initialOf } from "../../lib/utils";
 import { useAuthStore } from "../../store/auth";
 import { getNavGroupsForRole, getMobileNavForRole } from "../../lib/nav-config";
 import { Avatar, AvatarFallback } from "../ui/avatar";
+import { ViewSwitch } from "./view-switch";
 
 interface AccountSheetProps {
     open: boolean;
@@ -73,12 +74,12 @@ export function AccountSheet({ open, onClose, onLogout }: AccountSheetProps) {
                 <div className="flex items-center gap-3 border-b border-border px-4 py-4">
                     <Avatar className="h-11 w-11">
                         <AvatarFallback className="bg-gradient-to-br from-blue-500 to-indigo-600 text-sm font-medium text-white">
-                            {displayName(user, user?.email ?? "U")[0]?.toUpperCase() ?? "U"}
+                            {initialOf(user)}
                         </AvatarFallback>
                     </Avatar>
                     <div className="min-w-0 flex-1">
                         <p className="truncate font-semibold leading-tight">
-                            {displayName(user, user?.email ?? "Signed in")}
+                            {displayName(user, "Signed in")}
                         </p>
                         <p className="truncate text-xs capitalize text-muted-foreground">
                             {user?.role?.toLowerCase()} · {user?.companyName}
@@ -139,6 +140,7 @@ export function AccountSheet({ open, onClose, onLogout }: AccountSheetProps) {
                     className="border-t border-border p-3"
                     style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom))" }}
                 >
+                    <ViewSwitch className="mb-2 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl border border-border text-[15px] font-semibold active:scale-[0.99]" />
                     <button
                         type="button"
                         onClick={onLogout}

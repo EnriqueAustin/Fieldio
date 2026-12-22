@@ -352,6 +352,18 @@ describe('claiming, failures and end dates', () => {
         expect(fakePrisma.recurringPlan.rows[0].active).toBe(false);
     });
 
+    it('ends a plan without a late job when its last visit was missed before the end date', async () => {
+        fakePrisma.recurringPlan.seed([
+            seedPlan({ nextRunAt: plusDays(new Date(), -5), endDate: plusDays(new Date(), -2) }),
+        ]);
+
+        const res = await recurringService.runDuePlans();
+
+        expect(res).toEqual({ created: 0, failed: 0 });
+        expect(fakePrisma.job.rows).toHaveLength(0);
+        expect(fakePrisma.recurringPlan.rows[0].active).toBe(false);
+    });
+
     it('does not flag an ended plan as due', async () => {
         fakePrisma.recurringPlan.seed([
             seedPlan({ id: 'ended', nextRunAt: plusDays(new Date(), -5), endDate: plusDays(new Date(), -10) }),

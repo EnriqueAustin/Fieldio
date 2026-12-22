@@ -14,6 +14,8 @@ import {
     type TechnicianJob,
     type TechnicianViewProps,
 } from "./technician/types";
+import { keepUnsentJobs } from "../../lib/offline-mutations";
+import { isSending } from "./technician/field-send";
 import { prefetchFormsForJobs } from "./technician/use-forms";
 import { usePriceBook } from "./technician/use-price-book";
 import { useFieldQuote } from "./technician/use-field-quote";
@@ -66,7 +68,8 @@ export function TechnicianView({ user }: TechnicianViewProps) {
         queryKey: ["technician-assigned-jobs", user.id],
         queryFn: async () => {
             const response = await api.get("/jobs/assigned/me");
-            return (response.data?.data?.jobs ?? []) as TechnicianJob[];
+            const jobs = (response.data?.data?.jobs ?? []) as TechnicianJob[];
+            return keepUnsentJobs(queryClient, ["technician-assigned-jobs", user.id], jobs);
         },
         // Poll every 30s, but only while the tab is visible and the device is
         // online — background polling burns the tech's data, and polling offline
@@ -275,7 +278,7 @@ export function TechnicianView({ user }: TechnicianViewProps) {
                         fieldInvoice={fieldInvoice}
                         statusMutation={statusMutation}
                         checklistMutation={checklistMutation}
-                        quoteSending={quote.quoteMutation.isPending}
+                        quoteSending={isSending(quote.quoteMutation)}
                         mobile
                         onBack={closeMobileJob}
                     />
@@ -336,7 +339,7 @@ export function TechnicianView({ user }: TechnicianViewProps) {
                         fieldInvoice={fieldInvoice}
                         statusMutation={statusMutation}
                         checklistMutation={checklistMutation}
-                        quoteSending={quote.quoteMutation.isPending}
+                        quoteSending={isSending(quote.quoteMutation)}
                     />
                 </div>
             </div>

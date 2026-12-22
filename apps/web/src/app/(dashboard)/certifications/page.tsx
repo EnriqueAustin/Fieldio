@@ -23,7 +23,7 @@ import {
     User,
     Shield,
 } from "lucide-react";
-import { cn, formatDate } from "../../../lib/utils";
+import { cn, formatDate, initialOf } from "../../../lib/utils";
 import { UserPicker } from "../../../components/pickers/user-picker";
 
 interface Certification {
@@ -106,7 +106,7 @@ export default function CertificationsPage() {
                         <div className="space-y-4">
                             <div className="space-y-1.5">
                                 <Label>Technician</Label>
-                                <UserPicker value={form.userId} onChange={(userId) => setForm({ ...form, userId })} roles={["TECHNICIAN"]} placeholder="Select a technician" />
+                                <UserPicker value={form.userId} onChange={(userId) => setForm({ ...form, userId })} fieldStaffOnly placeholder="Select a technician" />
                             </div>
                             <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-1.5">
@@ -213,7 +213,7 @@ export default function CertificationsPage() {
                                     <td className="px-6 py-3.5">
                                         <div className="flex items-center gap-2">
                                             <div className="h-7 w-7 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 text-xs font-medium">
-                                                {(c.user.firstName?.[0] || c.user.email[0]).toUpperCase()}
+                                                {initialOf(c.user)}
                                             </div>
                                             <span className="text-sm font-medium">{techName(c)}</span>
                                         </div>

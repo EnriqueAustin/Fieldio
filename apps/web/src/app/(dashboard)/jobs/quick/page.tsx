@@ -12,6 +12,7 @@ import Link from "next/link";
 import { toLocalInput } from "@/lib/schedule-utils";
 import { NextFreeSlots } from "@/components/jobs/next-free-slots";
 import { showScheduleWarnings } from "@/components/schedule/schedule-conflict";
+import { displayName, isFieldStaff } from "@/lib/utils";
 
 const DEFAULT_DURATION_MS = 60 * 60 * 1000;
 
@@ -19,7 +20,7 @@ interface Tech {
     id: string;
     firstName?: string;
     lastName?: string;
-    email: string;
+    email: string | null;
 }
 
 interface VanOption {
@@ -97,7 +98,7 @@ export default function QuickJobPage() {
     useEffect(() => {
         api.get("/users").then((res) => {
             const users = res.data?.data?.users ?? [];
-            setTechs(users.filter((u: any) => u.role === "TECHNICIAN" && u.status === "ACTIVE"));
+            setTechs(users.filter((u: any) => isFieldStaff(u) && u.status === "ACTIVE"));
         }).catch(() => {});
         api.get("/vans").then((res) => {
             setVans((res.data?.data?.vans ?? []).filter((v: any) => v.active).map((v: any) => ({ id: v.id, name: v.name, registration: v.registration })));
@@ -304,8 +305,7 @@ export default function QuickJobPage() {
 
     const durationMin = templates.find((t) => t.id === selectedTemplateId)?.defaultDurationMin || 60;
 
-    const techName = (t: Tech) =>
-        [t.firstName, t.lastName].filter(Boolean).join(" ") || t.email.split("@")[0];
+    const techName = (t: Tech) => displayName(t);
 
     return (
         <div className="max-w-6xl space-y-6">

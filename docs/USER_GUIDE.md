@@ -23,12 +23,23 @@ Drag and drop unassigned jobs from the "Unassigned Pool" onto a technician's tim
 
 ### Settings
 *   **Company Profile**: Update your logo and address.
-*   **Users**: Invite new technicians or office staff.
+*   **Team**: Add technicians or office staff.
+    *   **Technicians** only need a cellphone number. After you add one, tap **Send on WhatsApp** to send them a link. They open it and choose a 6-digit PIN.
+    *   **Forgot a PIN or lost a phone?** Tap **PIN link** next to their name and send the new link. Choosing a new PIN signs the old phone out.
+    *   **You also do jobs?** Tap **Edit** on your own name and tick **Also does jobs**. **Switch to field view** then shows in the menu.
+    *   **Someone left?** Tap **Edit**, then **Deactivate**. Their history stays and their place on your plan opens up.
+*   **Company → Your plan**: Your plan, how many people it covers and when your trial ends. When a trial ends unpaid the account is read-only: you can see everything, but not change it.
+*   **Starter pack**: On the set-up checklist or the Job types page, add the plumbing or electrical pack. It brings job types with the CoC required, a price book and customer messages. The prices are only a guide, so set your own before you quote.
 *   **Notifications**: Customize the emails/SMS sent to customers.
 
 ---
 
 ## 🔧 For Technicians
+
+### Signing in
+1.  Open the link your office sent on WhatsApp and choose a 6-digit PIN.
+2.  After that, choose **Cellphone and PIN** on the sign-in page.
+3.  After 5 wrong tries the PIN locks for 15 minutes. If you forgot it, ask your office for a new link.
 
 ### Mobile Experience
 Fieldio is designed to work great on your phone.

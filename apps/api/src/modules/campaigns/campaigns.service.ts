@@ -1,3 +1,4 @@
+import { writableCompany } from '../plans/plan';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
@@ -88,7 +89,7 @@ export const campaignService = {
     // --- Automated runners ---
     runUnsoldEstimateFollowups: async () => {
         const campaigns = await prisma.campaign.findMany({
-            where: { type: 'UNSOLD_ESTIMATE', status: 'ACTIVE' },
+            where: { type: 'UNSOLD_ESTIMATE', status: 'ACTIVE', company: writableCompany() },
         });
 
         for (const campaign of campaigns) {
@@ -134,7 +135,7 @@ export const campaignService = {
 
     runServiceAnniversaryReminders: async () => {
         const campaigns = await prisma.campaign.findMany({
-            where: { type: 'SERVICE_ANNIVERSARY', status: 'ACTIVE' },
+            where: { type: 'SERVICE_ANNIVERSARY', status: 'ACTIVE', company: writableCompany() },
         });
 
         for (const campaign of campaigns) {

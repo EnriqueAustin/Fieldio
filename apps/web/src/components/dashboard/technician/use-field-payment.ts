@@ -3,6 +3,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { OFFLINE_KEYS } from "../../../lib/offline-mutations";
 import { toast } from "../../ui/use-toast";
+import { isSending, keptToast, useOnKept, refusedToast } from "./field-send";
 
 export type FieldPaymentMethod = "CASH" | "EFT" | "CARD_MACHINE";
 
@@ -30,28 +31,13 @@ export function useFieldPayment() {
                     : "Part payment saved. The office will chase the rest.",
             });
         },
-        onError: (error: any) => {
-            toast({
-                title: "Payment not recorded",
-                description: error?.response?.data?.message ?? "Please try again when you have signal.",
-                variant: "destructive",
-            });
-        },
+        onError: refusedToast("Payment not recorded", "Please try again when you have signal."),
     });
 
-    const recordPayment = (variables: FieldPaymentVariables) => {
-        mutation.mutate(variables);
-        if (typeof navigator !== "undefined" && navigator.onLine === false) {
-            toast({
-                title: "Payment queued",
-                description: "No signal. It will be recorded as soon as you are back online.",
-            });
-        }
-    };
+    useOnKept(mutation, () => keptToast("Payment"));
 
     return {
-        recordPayment,
-        // Not "Saving…" forever while the mutation sits paused offline.
-        isRecording: mutation.isPending && !mutation.isPaused,
+        recordPayment: (variables: FieldPaymentVariables) => mutation.mutate(variables),
+        isRecording: isSending(mutation),
     };
 }

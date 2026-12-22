@@ -3,6 +3,7 @@ import { Server } from 'socket.io';
 import { prisma } from '@fieldio/database';
 import { config } from '../config/env';
 import { logger } from '../utils/logger';
+import { mayActAs } from '../utils/session-role';
 import { isCurrentPassword, passwordVersion, verifyAccessToken, type SessionTokenPayload } from '../utils/jwt';
 
 // Roles allowed to see money over the socket (prices, costs, invoices, payments).
@@ -122,14 +123,14 @@ class SocketService {
             try {
                 const current = await prisma.user.findUnique({
                     where: { id: decoded.userId },
-                    select: { status: true, role: true, companyId: true, passwordHash: true },
+                    select: { status: true, role: true, worksInField: true, companyId: true, passwordHash: true, pinHash: true },
                 });
                 if (
                     !current ||
                     current.status !== 'ACTIVE' ||
-                    current.role !== decoded.role ||
+                    !mayActAs(current, decoded.role) ||
                     current.companyId !== decoded.companyId ||
-                    !isCurrentPassword(decoded, current.passwordHash ? passwordVersion(current.passwordHash) : undefined)
+                    !isCurrentPassword(decoded, current.passwordHash ? passwordVersion(current.passwordHash, current.pinHash) : undefined)
                 ) {
                     return next(new Error('Authentication error'));
                 }

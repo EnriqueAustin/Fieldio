@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { onlineManager, useQueryClient } from "@tanstack/react-query";
-import { WifiOff, RefreshCw, CheckCircle2, AlertTriangle, ChevronRight } from "lucide-react";
-import { isFieldMutation } from "../../lib/offline-mutations";
+import { Clock, WifiOff, RefreshCw, CheckCircle2, AlertTriangle, ChevronRight } from "lucide-react";
+import { isFieldMutation, isWaitingForAccount } from "../../lib/offline-mutations";
 import { isRetryableError } from "../../lib/network-error";
 import { OutboxSheet } from "./outbox-sheet";
 
@@ -15,7 +15,7 @@ import { OutboxSheet } from "./outbox-sheet";
 export function OfflineBanner() {
     const queryClient = useQueryClient();
     const [online, setOnline] = useState(true);
-    const [counts, setCounts] = useState({ queued: 0, failed: 0 });
+    const [counts, setCounts] = useState({ queued: 0, held: 0, failed: 0 });
     const [failedReason, setFailedReason] = useState<string | null>(null);
     const [justSynced, setJustSynced] = useState(false);
     const [outboxOpen, setOutboxOpen] = useState(false);
@@ -45,23 +45,23 @@ export function OfflineBanner() {
             // "failed" = errored with a definitive (non-retryable) 4xx — it will
             // never sync on its own and needs the tech to review/discard. Paused,
             // in-flight, and retryable-errored all still count as "will sync".
-            const failed = field.filter(
+            const failures = field.filter(
                 (m) => m.state.status === "error" && !isRetryableError(m.state.failureReason)
-            ).length;
-            const queued = field.filter(
+            );
+            const failed = failures.length;
+            const waiting = field.filter(
                 (m) =>
                     m.state.isPaused ||
                     m.state.status === "pending" ||
                     (m.state.status === "error" && isRetryableError(m.state.failureReason))
             ).length;
-            setCounts({ queued, failed });
-            const firstFailed = field.find(
-                (m) => m.state.status === "error" && !isRetryableError(m.state.failureReason)
-            );
-            const reason = (firstFailed?.state.error as { response?: { data?: { message?: unknown } } } | null)?.response?.data?.message;
+            const held = isWaitingForAccount(queryClient) ? waiting : 0;
+            const queued = waiting - held;
+            setCounts({ queued, held, failed });
+            const reason = (failures[0]?.state.error as { response?: { data?: { message?: unknown } } } | null)?.response?.data?.message;
             setFailedReason(failed === 1 && typeof reason === "string" ? reason : null);
 
-            const active = queued + failed;
+            const active = queued + held + failed;
             if (prevActive.current > 0 && active === 0 && onlineManager.isOnline()) {
                 setJustSynced(true);
                 window.setTimeout(() => setJustSynced(false), 2500);
@@ -72,13 +72,13 @@ export function OfflineBanner() {
         return cache.subscribe(update);
     }, [queryClient]);
 
-    const { queued, failed } = counts;
-    const total = queued + failed;
+    const { queued, held, failed } = counts;
+    const total = queued + held + failed;
 
     if (online && total === 0 && !justSynced) return null;
 
     let tone = "bg-amber-50 text-amber-800 border-amber-200";
-    let icon = <WifiOff className="h-4 w-4" />;
+    let icon = <Clock className="h-4 w-4" />;
     let message: string;
     const tappable = total > 0;
 
@@ -91,13 +91,15 @@ export function OfflineBanner() {
     } else if (!online) {
         icon = <WifiOff className="h-4 w-4" />;
         message =
-            queued > 0
-                ? `You're offline — ${queued} change${queued !== 1 ? "s" : ""} will sync when you reconnect`
+            queued + held > 0
+                ? `You're offline — ${queued + held} change${queued + held !== 1 ? "s" : ""} will sync when you reconnect`
                 : "You're offline — your work is saved on this device";
     } else if (queued > 0) {
         tone = "bg-blue-50 text-blue-800 border-blue-200";
         icon = <RefreshCw className="h-4 w-4 animate-spin" />;
         message = `Syncing ${queued} change${queued !== 1 ? "s" : ""}…`;
+    } else if (held > 0) {
+        message = `${held} change${held !== 1 ? "s" : ""} saved on this phone, waiting for the account to be active`;
     } else {
         tone = "bg-emerald-50 text-emerald-800 border-emerald-200";
         icon = <CheckCircle2 className="h-4 w-4" />;

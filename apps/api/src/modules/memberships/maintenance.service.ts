@@ -1,3 +1,4 @@
+import { writableCompany } from '../plans/plan';
 import { prisma } from '@fieldio/database';
 import { logger } from '../../utils/logger';
 
@@ -11,6 +12,7 @@ export const membershipMaintenanceService = {
         const due = await prisma.membership.findMany({
             where: {
                 status: 'ACTIVE',
+                company: writableCompany(now),
                 OR: [
                     { nextVisitAt: null },
                     { nextVisitAt: { lte: now } },

@@ -15,16 +15,24 @@ datasource db {
 // -----------------------------------------------------------------------------
 
 model Company {
-  id               String   @id @default(uuid())
+  id               String @id @default(uuid())
   name             String
   settings         Json? // Branding, Modules, Localization
   // Last tax invoice number issued (SARS: sequential, never reused). Bumped atomically.
-  invoiceSequence  Int      @default(0)
+  invoiceSequence  Int    @default(0)
   // Last quote / job number issued; bumped by BEFORE INSERT triggers on Estimate and Job.
-  estimateSequence Int      @default(0)
-  jobSequence      Int      @default(0)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  estimateSequence Int    @default(0)
+  jobSequence      Int    @default(0)
+
+  // Set by Fieldio's operator (scripts/set-plan.ts), never by the company itself.
+  plan          CompanyPlan?
+  // Most people with a login at once; null means no limit.
+  userLimit     Int?
+  billingStatus CompanyBillingStatus @default(PAID)
+  trialEndsAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   users                 User[]
   customers             Customer[]
@@ -94,6 +102,18 @@ enum UserRole {
   ACCOUNTANT
 }
 
+enum CompanyPlan {
+  SOLO
+  TEAM
+  CREW
+}
+
+enum CompanyBillingStatus {
+  TRIAL
+  PAID
+  UNPAID
+}
+
 enum UserStatus {
   ACTIVE
   INACTIVE
@@ -101,11 +121,18 @@ enum UserStatus {
 }
 
 model User {
-  id            String     @id @default(uuid())
-  companyId     String
-  branchId      String?
-  email         String     @unique
-  passwordHash  String
+  id           String  @id @default(uuid())
+  companyId    String
+  branchId     String?
+  // Null for a technician who signs in with a phone number and PIN.
+  email        String? @unique
+  passwordHash String
+
+  // Sign-in number in international form (+27…); technicians only.
+  phone          String?   @unique
+  pinHash        String?
+  pinFailedCount Int       @default(0)
+  pinLockedUntil DateTime?
 
   twoFactorSecret        String?
   twoFactorEnabledAt     DateTime?
@@ -115,6 +142,9 @@ model User {
   firstName     String?
   lastName      String?
   role          UserRole   @default(TECHNICIAN)
+  // Office staff (usually the owner) who also do jobs: can be assigned work and
+  // can switch their session to the technician view.
+  worksInField  Boolean    @default(false)
   permissions   Json? // Specific capabilities e.g., 'job:read'
   avatarUrl     String?
   // Skill profile — for dispatch
@@ -166,13 +196,20 @@ model RefreshToken {
   @@index([expiresAt])
 }
 
+enum CredentialTokenKind {
+  PASSWORD
+  PIN
+}
+
 model PasswordResetToken {
-  id        String    @id @default(uuid())
+  id        String              @id @default(uuid())
   userId    String
-  tokenHash String    @unique
+  // What the link sets; a link for one never works for the other.
+  kind      CredentialTokenKind @default(PASSWORD)
+  tokenHash String              @unique
   expiresAt DateTime
   usedAt    DateTime?
-  createdAt DateTime  @default(now())
+  createdAt DateTime            @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

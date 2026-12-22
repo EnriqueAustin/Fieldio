@@ -18,14 +18,20 @@ type NamedPerson = {
  * seeing "sipho" instead of "Sipho Ndaba" reads as a bug to the customer-facing
  * side of the business.
  */
-export function displayName(person: NamedPerson, fallback = "Unknown"): string {
-    if (!person) return fallback;
+export function displayName(person: NamedPerson, fallback: string | null | undefined = "Unknown"): string {
+    if (!person) return fallback ?? "Unknown";
     const full = [person.firstName, person.lastName].filter(Boolean).join(" ").trim();
     if (full) return full;
     if (person.name?.trim()) return person.name.trim();
     if (person.email) return person.email.split("@")[0];
-    return fallback;
+    return fallback ?? "Unknown";
 }
+
+export const initialOf = (person: NamedPerson): string => displayName(person, "?")[0].toUpperCase();
+
+/** Can be given jobs: technicians, and office staff who also work in the field. */
+export const isFieldStaff = (user: { role: string; worksInField?: boolean | null }): boolean =>
+    user.role === "TECHNICIAN" || user.worksInField === true;
 
 /** First name only — for greetings and tight mobile headers. */
 export function firstNameOf(person: NamedPerson, fallback = "there"): string {
@@ -36,6 +42,10 @@ export function firstNameOf(person: NamedPerson, fallback = "there"): string {
     if (person.email) return person.email.split("@")[0];
     return fallback;
 }
+
+/** The server's own explanation of a failed request, when it gave one. */
+export const apiMessage = (error: unknown, fallback: string): string =>
+    (error as { response?: { data?: { message?: string } } } | null)?.response?.data?.message ?? fallback;
 
 /** Intl groups with no-break spaces, which copy and wrap badly; use plain spaces. */
 export function plainSpaces(text: string) {

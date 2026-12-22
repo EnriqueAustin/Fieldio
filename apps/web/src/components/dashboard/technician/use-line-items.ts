@@ -2,8 +2,8 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { OFFLINE_KEYS } from "../../../lib/offline-mutations";
-import { toast } from "../../ui/use-toast";
+import { OFFLINE_KEYS, discardFieldMutation } from "../../../lib/offline-mutations";
+import { refusedToast } from "./field-send";
 import type { PriceBookItem } from "./types";
 
 const LINE_ITEM_ADD_HEAD = OFFLINE_KEYS.lineItemAdd.join("|");
@@ -18,9 +18,7 @@ export function useLineItems(priceBookItems: PriceBookItem[]) {
 
     const lineItemMutation = useMutation<unknown, any, { jobId: string; name: string; quantity: number; unitPrice: number; type: string; priceBookItemId?: string }>({
         mutationKey: OFFLINE_KEYS.lineItemAdd,
-        onError: () => {
-            toast({ title: "Could not add line item", variant: "destructive" });
-        },
+        onError: refusedToast("Could not add line item", "Please try again."),
     });
 
     const removeLineItemMutation = useMutation<unknown, any, { jobId: string; itemId: string }>({
@@ -29,13 +27,7 @@ export function useLineItems(priceBookItems: PriceBookItem[]) {
 
     const quantityMutation = useMutation<unknown, any, { jobId: string; itemId: string; quantity: number }>({
         mutationKey: OFFLINE_KEYS.lineItemQty,
-        onError: (error: any) => {
-            toast({
-                title: "Could not change quantity",
-                description: error?.response?.data?.message ?? "Please try again.",
-                variant: "destructive",
-            });
-        },
+        onError: refusedToast("Could not change quantity", "Please try again."),
     });
 
     const filteredPB = priceBookItems.filter(
@@ -98,7 +90,7 @@ export function useLineItems(priceBookItems: PriceBookItem[]) {
                 );
             });
             if (queuedAdd) {
-                cache.remove(queuedAdd);
+                discardFieldMutation(queryClient, queuedAdd);
                 queryClient.setQueriesData({ queryKey: ASSIGNED_JOBS_KEY }, (old: any) => {
                     if (!Array.isArray(old)) return old;
                     return old.map((job) =>

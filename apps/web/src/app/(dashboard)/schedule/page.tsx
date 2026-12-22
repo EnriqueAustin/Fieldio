@@ -67,6 +67,7 @@ import {
     type Availability,
     type CrewMember,
 } from "../../../lib/schedule-utils";
+import { initialOf, isFieldStaff } from "../../../lib/utils";
 
 type ScheduleEvent = {
     id: string;
@@ -94,7 +95,8 @@ type ScheduleEvent = {
 
 type Technician = {
     id: string;
-    email: string;
+    worksInField?: boolean;
+    email: string | null;
     role: string;
     status: string;
     firstName?: string | null;
@@ -106,7 +108,7 @@ type VanTeam = {
     name: string;
     active: boolean;
     registration?: string | null;
-    members: { id: string; role: string; user: { id: string; email: string; firstName?: string | null; lastName?: string | null } }[];
+    members: { id: string; role: string; user: { id: string; email: string | null; firstName?: string | null; lastName?: string | null } }[];
     _count: { jobs: number };
 };
 
@@ -119,7 +121,7 @@ type LivePing = {
     isStale: boolean;
     user: {
         id: string;
-        email: string;
+        email: string | null;
         role: string;
     };
     activeJob: null | {
@@ -371,7 +373,7 @@ export default function SchedulePage() {
 
     const fetchUsers = useCallback(async () => {
         const res = await api.get("/users");
-        setTechs(res.data.data.users.filter((user: Technician) => user.role === "TECHNICIAN"));
+        setTechs(res.data.data.users.filter(isFieldStaff));
     }, []);
 
     const fetchTracking = useCallback(async () => {
@@ -589,7 +591,7 @@ export default function SchedulePage() {
         const tech = techs.find((t) => t.id === ping.userId);
         return {
             id: ping.id,
-            label: tech ? displayName(tech) : ping.user.email.split("@")[0],
+            label: tech ? displayName(tech) : displayName(ping.user),
             lat: ping.lat,
             lng: ping.lng,
             tone: "tech" as const,
@@ -1299,7 +1301,7 @@ export default function SchedulePage() {
                                                 <div className="mt-2 flex -space-x-1">
                                                     {van.members.slice(0, 4).map((m) => (
                                                         <div key={m.id} className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-background bg-muted text-[9px] font-medium text-foreground">
-                                                            {(m.user.firstName?.[0] || m.user.email[0]).toUpperCase()}
+                                                            {initialOf(m.user)}
                                                         </div>
                                                     ))}
                                                     {van.members.length > 4 && (

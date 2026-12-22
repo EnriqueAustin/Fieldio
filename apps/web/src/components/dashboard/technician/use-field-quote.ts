@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { OFFLINE_KEYS } from "../../../lib/offline-mutations";
 import { toast } from "../../ui/use-toast";
+import { keptToast, useOnKept, refusedToast } from "./field-send";
 import type { PriceBookItem, QuoteDraftItem } from "./types";
 
 /**
@@ -25,30 +26,18 @@ export function useFieldQuote() {
             setQuoteItems([]);
             setQuoteSearch("");
         },
-        onError: (error: any) => {
-            toast({
-                title: "Could not send quote",
-                description: error?.response?.data?.message ?? "Please try again when you have signal.",
-                variant: "destructive",
-            });
-        },
+        onError: refusedToast("Could not send quote", "Please try again when you have signal."),
     });
 
-    /** Send the on-site quote. Offline, the mutation queues; we clear the draft
-     *  and tell the tech it will send on reconnect. Online, we keep the draft
-     *  until onSuccess confirms delivery (and clear it on failure-free landing). */
+    // Saved on the phone counts as sent: a draft left on screen would be sent twice.
+    useOnKept(quoteMutation, () => {
+        setQuoteItems([]);
+        setQuoteSearch("");
+        keptToast("Quote");
+    });
+
     const sendQuote = (jobId: string) => {
-        if (quoteItems.length === 0) return;
-        const offline = typeof navigator !== "undefined" && navigator.onLine === false;
-        quoteMutation.mutate({ jobId, items: quoteItems });
-        if (offline) {
-            setQuoteItems([]);
-            setQuoteSearch("");
-            toast({
-                title: "Quote queued",
-                description: "No signal — it’ll send automatically when you’re back online.",
-            });
-        }
+        if (quoteItems.length > 0) quoteMutation.mutate({ jobId, items: quoteItems });
     };
 
     const addQuoteItem = (item: PriceBookItem) => {

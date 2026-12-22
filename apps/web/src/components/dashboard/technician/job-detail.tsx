@@ -9,6 +9,7 @@ import { MediaTab } from "./media-tab";
 import { CloseoutTab } from "./closeout-tab";
 import { PauseReasonSheet } from "./pause-reason-sheet";
 import { getPrimaryAction, getSecondaryAction, type PriceBookItem, type TechnicianJob } from "./types";
+import { isSending } from "./field-send";
 import { useJobForms } from "./use-forms";
 import type { useLineItems } from "./use-line-items";
 import type { useFieldQuote } from "./use-field-quote";
@@ -203,15 +204,15 @@ export function JobDetail({
                         onSaveSignature={() => signature.saveSignature(job.id)}
                         // Don't show "Saving…"/"Sending…" forever while the mutation sits
                         // paused offline — only while a request is actually in flight.
-                        isSaving={signature.signatureMutation.isPending && !signature.signatureMutation.isPaused}
+                        isSaving={isSending(signature.signatureMutation)}
                         onSendSummary={() => summaryMutation.mutate({ jobId: job.id })}
                         // Don't show "Sending…" forever while the mutation sits paused
                         // offline — only while a request is actually in flight.
-                        isSendingSummary={summaryMutation.isPending && !summaryMutation.isPaused}
+                        isSendingSummary={isSending(summaryMutation)}
                         canInvoice={canInvoice}
                         invoicedAt={job.invoicedAt}
                         onSendInvoice={() => fieldInvoice.sendInvoice(job.id)}
-                        isSendingInvoice={fieldInvoice.invoiceMutation.isPending && !fieldInvoice.invoiceMutation.isPaused}
+                        isSendingInvoice={isSending(fieldInvoice.invoiceMutation)}
                     />
                 </TabsContent>
             </Tabs>

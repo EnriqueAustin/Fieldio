@@ -1,3 +1,5 @@
+import { FIELD_STAFF } from '../../utils/field-staff';
+import { personName } from '../../utils/person-name';
 import { prisma } from '@fieldio/database';
 import { getCompanyTimezone, startOfWeekInTimeZone, zonedParts, zonedTimeToUtc } from '../../utils/timezone';
 import { loadJobCostings, timeEntrySeconds } from './job-costing';
@@ -34,7 +36,7 @@ const costCompletedJobs = async (companyId: string, from: Date, to: Date) => {
     return jobs.map((job) => ({ job, costing: costings.get(job.id)! }));
 };
 
-type CrewPerson = { id: string; email: string; firstName: string | null; lastName: string | null };
+type CrewPerson = { id: string; email: string | null; firstName: string | null; lastName: string | null };
 
 /** One person's clocked time on a job; `seconds` is null when the job has no time entries. */
 type CrewShare = { person: CrewPerson; seconds: number | null; start: Date | null; end: Date | null };
@@ -177,7 +179,7 @@ export const analyticsService = {
                     },
                 }),
                 prisma.user.count({
-                    where: { companyId, role: 'TECHNICIAN', status: 'ACTIVE' },
+                    where: { companyId, ...FIELD_STAFF, status: 'ACTIVE' },
                 }),
                 prisma.job.findMany({
                     where: {
@@ -236,7 +238,7 @@ export const analyticsService = {
                 title: job.title,
                 customer: job.customer.name,
                 tech: job.tech
-                    ? [job.tech.firstName, job.tech.lastName].filter(Boolean).join(' ') || job.tech.email
+                    ? personName(job.tech)
                     : (job.van?.name ?? null),
                 completedAt: job.actualEnd,
                 durationHours: costing.labourHours,
@@ -389,7 +391,7 @@ export const analyticsService = {
         });
 
         const techMap = new Map<string, {
-            tech: { id: string; name: string; email: string };
+            tech: { id: string; name: string; email: string | null };
             entries: Array<{
                 jobId: string;
                 title: string;
@@ -409,7 +411,7 @@ export const analyticsService = {
             if (!job.actualStart || !job.actualEnd) continue;
             const { person } = share;
             const techId = person.id;
-            const techName = [person.firstName, person.lastName].filter(Boolean).join(' ') || person.email;
+            const techName = personName(person);
 
             if (!techMap.has(techId)) {
                 techMap.set(techId, {
@@ -478,7 +480,7 @@ export const analyticsService = {
         });
 
         const techMap = new Map<string, {
-            tech: { id: string; name: string; email: string };
+            tech: { id: string; name: string; email: string | null };
             jobCount: number;
             totalRevenue: number;
             totalLaborValue: number;
@@ -495,7 +497,7 @@ export const analyticsService = {
             for (const { person, seconds } of crew) {
                 const portion = crewSeconds > 0 ? (seconds ?? 0) / crewSeconds : 1 / crew.length;
                 const techId = person.id;
-                const techName = [person.firstName, person.lastName].filter(Boolean).join(' ') || person.email;
+                const techName = personName(person);
 
                 if (!techMap.has(techId)) {
                     techMap.set(techId, {
@@ -548,7 +550,7 @@ export const analyticsService = {
         const to = range?.to ?? now;
 
         const technicians = await prisma.user.findMany({
-            where: { companyId, role: 'TECHNICIAN', status: 'ACTIVE' },
+            where: { companyId, ...FIELD_STAFF, status: 'ACTIVE' },
             select: { id: true, firstName: true, lastName: true, email: true },
         });
 
@@ -617,7 +619,7 @@ export const analyticsService = {
             scorecards.push({
                 tech: {
                     id: tech.id,
-                    name: [tech.firstName, tech.lastName].filter(Boolean).join(' ') || tech.email,
+                    name: personName(tech),
                 },
                 jobsCompleted: completedJobs.length,
                 jobsAssigned: allAssigned,
@@ -689,7 +691,7 @@ export const analyticsService = {
         for (const est of estimates) {
             const techId = est.job?.techId ?? 'unassigned';
             const techName = est.job?.tech
-                ? [est.job.tech.firstName, est.job.tech.lastName].filter(Boolean).join(' ') || est.job.tech.email
+                ? personName(est.job.tech)
                 : 'Unassigned';
 
             if (!byEstimator.has(techId)) {
@@ -825,7 +827,7 @@ export const analyticsService = {
 
         const [technicians, completedJobs, warrantyClaims] = await Promise.all([
             prisma.user.findMany({
-                where: { companyId, role: 'TECHNICIAN', status: 'ACTIVE' },
+                where: { companyId, ...FIELD_STAFF, status: 'ACTIVE' },
                 select: { id: true, firstName: true, lastName: true, email: true },
             }),
             prisma.job.findMany({
@@ -899,7 +901,7 @@ export const analyticsService = {
             if (!claimedJobIds.has(job.id)) acc.firstTimeFix += 1;
         }
 
-        const scoreboard = technicians.map((tech: { id: string; firstName: string | null; lastName: string | null; email: string }) => {
+        const scoreboard = technicians.map((tech: { id: string; firstName: string | null; lastName: string | null; email: string | null }) => {
             const acc = byTech.get(tech.id);
             const jobsCompleted = acc?.jobsCompleted ?? 0;
             const revenue = acc?.revenue ?? 0;
@@ -910,7 +912,7 @@ export const analyticsService = {
             return {
                 tech: {
                     id: tech.id,
-                    name: [tech.firstName, tech.lastName].filter(Boolean).join(' ') || tech.email,
+                    name: personName(tech),
                 },
                 jobsCompleted,
                 revenue: Math.round(revenue * 100) / 100,

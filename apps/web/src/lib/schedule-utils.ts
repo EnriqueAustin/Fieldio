@@ -21,8 +21,8 @@ export const toLocalInput = (value?: string | Date | null): string => {
     );
 };
 
-export const displayName = (u: { firstName?: string | null; lastName?: string | null; email: string }): string =>
-    [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email.split("@")[0];
+export const displayName = (u: { firstName?: string | null; lastName?: string | null; email?: string | null }): string =>
+    [u.firstName, u.lastName].filter(Boolean).join(" ") || u.email?.split("@")[0] || "Unknown";
 
 // Index matches Date#getDay() (0 = Sunday).
 const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;

@@ -1,3 +1,4 @@
+import { personName } from '../../utils/person-name';
 import PDFDocument from 'pdfkit';
 import { prisma } from '@fieldio/database';
 import { storageService, isStorageConfigured } from '../../services/storage.service';
@@ -79,7 +80,7 @@ const generateBuffer = async (
             .text(`Arrived: ${fmtDate(job.actualStart, tz)}`)
             .text(`Completed: ${fmtDate(job.actualEnd, tz)}`);
         if (job.tech) {
-            const techName = [job.tech.firstName, job.tech.lastName].filter(Boolean).join(' ') || job.tech.email;
+            const techName = personName(job.tech);
             doc.text(`Technician: ${techName}`);
         }
         doc.moveDown(0.8);

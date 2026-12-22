@@ -7,6 +7,7 @@ import { CheckCircle2, Circle, X } from "lucide-react";
 import api from "../../lib/api";
 import { useAuthStore } from "../../store/auth";
 import { cn } from "../../lib/utils";
+import { StarterPackPicker } from "../settings/starter-pack-picker";
 
 type Step = {
   key: string;
@@ -92,7 +93,7 @@ async function loadSteps(): Promise<Step[]> {
     {
       key: "priceBook",
       label: "Price book",
-      hint: "Your parts and labour rates for quotes and invoices",
+      hint: "Your own parts and labour rates. Starter pack prices are only a guide",
       href: "/settings/price-book",
       done: (settled(priceBook) ?? 0) > 0,
     },
@@ -171,6 +172,14 @@ export function GettingStartedCard() {
           style={{ width: `${(doneCount / steps.length) * 100}%` }}
         />
       </div>
+      {!steps.find((s) => s.key === "jobTypes")?.done && (
+        <div className="mt-5 border-b border-border pb-5">
+          <p className="mb-3 text-sm font-medium">
+            Start with a ready-made pack for your trade
+          </p>
+          <StarterPackPicker />
+        </div>
+      )}
       <ul className="mt-4 grid gap-1 sm:grid-cols-2">
         {steps.map((step) => (
           <li key={step.key}>

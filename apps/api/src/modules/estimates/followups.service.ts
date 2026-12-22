@@ -1,3 +1,4 @@
+import { writableCompany } from '../plans/plan';
 import { prisma } from '@fieldio/database';
 import { logger } from '../../utils/logger';
 import { notificationService } from '../../services/notifications/notification.service';
@@ -16,6 +17,7 @@ export const estimateFollowupsService = {
             where: {
                 status: 'SENT',
                 sentAt: { not: null },
+                company: writableCompany(now),
                 followupCount: { lt: FOLLOWUP_INTERVAL_DAYS.length },
             },
             include: { customer: true, company: { select: { id: true } } },

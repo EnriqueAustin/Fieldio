@@ -1,13 +1,13 @@
 "use client";
 
-import { useState } from "react";
-import { onlineManager } from "@tanstack/react-query";
+import { useRef, useState } from "react";
 import { format } from "date-fns";
 import { CheckCircle2, ChevronRight, ClipboardCheck, CloudOff, FileDown, FileText, Lock, ShieldCheck } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../../ui/card";
 import { toast } from "../../ui/use-toast";
 import { useAuthStore } from "../../../store/auth";
 import { viewCertificatePdf } from "../../forms/certificate-actions";
+import { keptToast, useOnKept } from "./field-send";
 import { FormFillSheet } from "./form-fill-sheet";
 import { SubmittedFormView } from "./submitted-form-view";
 import { getFields, getSchema, isRequiredForThisJob, useJobForms, type FormTemplate } from "./use-forms";
@@ -25,6 +25,15 @@ export function FormsCard({ jobId }: FormsCardProps) {
     const [active, setActive] = useState<FormTemplate | null>(null);
     const [viewingId, setViewingId] = useState<string | null>(null);
     const [explainLockedId, setExplainLockedId] = useState<string | null>(null);
+
+    // Kept on the phone (no signal, or a read-only account): close the sheet, so a
+    // second tap can't queue a second CoC. The queued submission now owns the photos.
+    const submitting = useRef<Parameters<typeof forms.submit>[0] | null>(null);
+    useOnKept(forms.submitMutation, () => {
+        if (submitting.current) submitting.current.detached = true;
+        setActive(null);
+        keptToast("Form");
+    });
 
     // Slim while loading; render nothing at all if there are no forms to show.
     if (forms.query.isLoading || !forms.hasForms) return null;
@@ -48,23 +57,13 @@ export function FormsCard({ jobId }: FormsCardProps) {
 
     const handleSubmit = async (payload: { data: Record<string, unknown>; signatureUrl?: string }): Promise<boolean> => {
         if (!active) return false;
-        const name = active.name;
-        // Offline: the submission is queued (paused) and mutateAsync would never
-        // resolve, leaving the sheet stuck on "Submitting…" and tempting a second
-        // tap → duplicate CoC. Fire-and-forget, confirm it's saved, and close
-        // immediately. The stamped idempotency key means a replay can't duplicate;
-        // the optimistic pending submission disables re-submit for this template.
-        // Form photos are already in IndexedDB and upload when this replays.
-        if (!onlineManager.isOnline()) {
-            void forms.submit({ jobId, templateId: active.id, ...payload, detached: true }).catch(() => {});
-            toast({ title: "Saved — will send when online", description: name });
-            setActive(null);
-            return true;
-        }
+        const { id, name } = active;
+        const submission: Parameters<typeof forms.submit>[0] = { jobId, templateId: id, ...payload };
+        submitting.current = submission;
         try {
-            await forms.submit({ jobId, templateId: active.id, ...payload });
+            await forms.submit(submission);
             toast({ title: "Form submitted", description: name });
-            setActive(null);
+            if (!submission.detached) setActive(null);
             return true;
         } catch {
             // onError toast is raised by the hook; keep the sheet open to retry.
