@@ -7,6 +7,8 @@ build/
 coverage/
 .next/
 .next-prod/
+.next-qa/
+.qa/
 .turbo/
 *.tsbuildinfo
 
