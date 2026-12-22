@@ -46,8 +46,8 @@ import { bookingsRouter, publicBookingsRouter } from "../src/routes/bookings";
 import {
   looksUrgent,
   samePhone,
-  toSaE164,
 } from "../src/modules/bookings/booking-intake";
+import { toSaE164 } from "../src/utils/phone";
 
 const COMPANY = "company_1";
 const app = express();

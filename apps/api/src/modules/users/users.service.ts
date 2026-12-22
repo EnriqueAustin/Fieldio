@@ -7,12 +7,27 @@ import { assertOwned } from '../../utils/ownership';
 import { z } from 'zod';
 import { pushService } from '../push/push.service';
 import { authService } from '../auth/auth.service';
+import { pinService } from '../auth/pin.service';
+import { plansService } from '../plans/plans.service';
+import { toLoginPhone } from '../../utils/phone';
 import { invalidateSessionUser } from '../../middleware/auth';
 import { socketService } from '../../services/socket.service';
 
+const loginPhone = z.string().max(30).transform((value, ctx) => {
+    const phone = toLoginPhone(value);
+    if (!phone) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Enter a cellphone number, for example 082 123 4567' });
+        return z.NEVER;
+    }
+    return phone;
+});
+
 const createUserSchema = z.object({
-    email: z.string().email(),
-    // Leave out to invite by email: the person sets their own password.
+    // A technician needs an email or a phone number; everyone else needs an email.
+    email: z.string().email().optional(),
+    phone: loginPhone.optional(),
+    worksInField: z.boolean().optional(),
+    // Leave out to invite: the person sets their own password (email) or PIN (phone).
     password: z.string().min(8).optional(),
     role: z.enum(['ADMIN', 'DISPATCHER', 'OFFICE', 'TECHNICIAN', 'CSR', 'SALES', 'ACCOUNTANT']),
     firstName: z.string().optional(),
@@ -22,6 +37,10 @@ const createUserSchema = z.object({
 });
 
 const updateUserSchema = z.object({
+    // Only to give an email to someone who has none; an existing login email is never changed here.
+    email: z.string().email().optional(),
+    phone: loginPhone.nullable().optional(),
+    worksInField: z.boolean().optional(),
     firstName: z.string().optional(),
     lastName: z.string().optional(),
     role: z.enum(['ADMIN', 'DISPATCHER', 'OFFICE', 'TECHNICIAN', 'CSR', 'SALES', 'ACCOUNTANT']).optional(),
@@ -38,6 +57,9 @@ const updateUserSchema = z.object({
 const userListSelect = {
     id: true,
     email: true,
+    phone: true,
+    pinHash: true,
+    worksInField: true,
     firstName: true,
     lastName: true,
     role: true,
@@ -51,6 +73,9 @@ const userListSelect = {
 const userSummarySelect = {
     id: true,
     email: true,
+    phone: true,
+    pinHash: true,
+    worksInField: true,
     firstName: true,
     lastName: true,
     role: true,
@@ -60,6 +85,20 @@ const userSummarySelect = {
     permissions: true,
 };
 
+/** Never sends the PIN hash out, only whether there is one. */
+const toStaffView = <T extends { pinHash: string | null }>({ pinHash, ...user }: T) => ({ ...user, hasPin: Boolean(pinHash) });
+
+const badRequest = (message: string) => new AppError(message, StatusCodes.BAD_REQUEST);
+
+async function assertLoginFree(login: { email?: string; phone?: string | null }) {
+    if (login.email && (await prisma.user.findUnique({ where: { email: login.email } }))) {
+        throw new AppError('Email already in use', StatusCodes.CONFLICT);
+    }
+    if (login.phone && (await prisma.user.findUnique({ where: { phone: login.phone } }))) {
+        throw new AppError('That phone number already has a Fieldio login', StatusCodes.CONFLICT);
+    }
+}
+
 export const userService = {
     findAll: async (companyId: string, includeCost = false) => {
         const users = await prisma.user.findMany({
@@ -67,22 +106,23 @@ export const userService = {
             select: { ...userListSelect, hourlyCost: includeCost },
         });
         return users.map((u) => ({
-            ...u,
+            ...toStaffView(u),
             ...(includeCost ? { hourlyCost: u.hourlyCost == null ? null : Number(u.hourlyCost) } : {}),
         }));
     },
 
     create: async (companyId: string, raw: unknown) => {
         const input = createUserSchema.parse(raw);
-        const existingUser = await prisma.user.findUnique({
-            where: { email: input.email },
-        });
-
-        if (existingUser) {
-            throw new AppError('Email already in use', StatusCodes.CONFLICT);
+        const isTech = input.role === 'TECHNICIAN';
+        if (input.phone && !isTech) throw badRequest('Only technicians sign in with a phone number and PIN');
+        if (!input.email && !input.phone) {
+            throw badRequest(isTech ? 'Add a cellphone number or an email address' : 'Add an email address');
         }
+        if (!input.email && !input.firstName?.trim()) throw badRequest('Add their first name');
 
+        await assertLoginFree(input);
         await assertOwned(companyId, { branchId: input.branchId });
+        await plansService.assertSeatFree(companyId);
 
         const invite = !input.password;
         // An invited user gets an unguessable placeholder hash until they accept.
@@ -90,7 +130,9 @@ export const userService = {
 
         const user = await prisma.user.create({
             data: {
-                email: input.email,
+                email: input.email ?? null,
+                phone: input.phone ?? null,
+                worksInField: !isTech && input.worksInField === true,
                 passwordHash: hashedPassword,
                 firstName: input.firstName,
                 lastName: input.lastName,
@@ -103,9 +145,11 @@ export const userService = {
             select: userSummarySelect,
         });
 
-        if (!invite) return { user, inviteSent: false };
+        const view = toStaffView(user);
+        if (!invite) return { user: view, inviteSent: false };
+        if (input.phone) return { user: view, inviteSent: false, pinLink: await pinService.createLink(user.id, companyId) };
         const { sent } = await authService.sendInvite(user.id);
-        return { user, inviteSent: sent };
+        return { user: view, inviteSent: sent };
     },
 
     resendInvite: async (userId: string, companyId: string) => {
@@ -128,10 +172,35 @@ export const userService = {
             throw new AppError('User not found', StatusCodes.NOT_FOUND);
         }
 
+        const role = input.role ?? user.role;
+        const isTech = role === 'TECHNICIAN';
+        const email = user.email ?? input.email ?? null;
+        const phone = input.phone === undefined ? user.phone : input.phone;
+        if (input.email && user.email && input.email !== user.email) {
+            throw badRequest('A login email cannot be changed here');
+        }
+        if (input.phone && !isTech) throw badRequest('Only technicians sign in with a phone number and PIN');
+        // Only when the edit touches how they sign in, so other edits to an old record never start failing.
+        const loginChanged = role !== user.role || phone !== user.phone;
+        if (loginChanged && !isTech && !email) throw badRequest('Add an email address first: office logins need one');
+        if (loginChanged && isTech && !email && !phone) {
+            throw badRequest('Keep a cellphone number or add an email address so they can sign in');
+        }
+        if (!email && input.firstName !== undefined && !input.firstName.trim()) throw badRequest('Add their first name');
+
+        await assertLoginFree({
+            email: user.email ? undefined : input.email,
+            phone: phone !== user.phone ? phone : undefined,
+        });
         await assertOwned(companyId, { branchId: input.branchId });
+        if (input.status === 'ACTIVE' && user.status === 'INACTIVE') await plansService.assertSeatFree(companyId);
 
         const { canIssueCoC, ...rest } = input;
         const data: Record<string, unknown> = { ...rest };
+        if (isTech && user.worksInField) data.worksInField = false;
+        // A PIN is only good enough for a technician's own jobs, so it goes when the role or the number does.
+        const dropPin = Boolean(user.pinHash) && (!isTech || !phone);
+        if (dropPin) data.pinHash = null;
         // Merge the CoC capability into the existing permissions JSON so other
         // capabilities aren't clobbered.
         if (canIssueCoC !== undefined) {
@@ -150,20 +219,24 @@ export const userService = {
             await pushService.removeAllForUser(userId, companyId);
         }
         invalidateSessionUser(userId);
-        // Socket rooms are keyed by role, so a role change needs a fresh handshake.
-        if (input.role !== undefined && input.role !== user.role) socketService.disconnectUser(userId);
-        return updated;
+        if (dropPin) await authService.endSessions({ userId });
+        // Socket rooms are keyed by role, so a role or view change needs a fresh handshake.
+        const viewChanged = updated.role !== user.role || updated.worksInField !== user.worksInField;
+        if (viewChanged || dropPin) socketService.disconnectUser(userId);
+        return toStaffView(updated);
     },
 
     updateSkills: async (userId: string, companyId: string, skills: string[]) => {
         const user = await prisma.user.findFirst({ where: { id: userId, companyId } });
         if (!user) throw new AppError('User not found', StatusCodes.NOT_FOUND);
         const clean = Array.from(new Set(skills.map((s) => s.trim()).filter(Boolean)));
-        return prisma.user.update({
-            where: { id: userId },
-            data: { skills: clean },
-            select: userSummarySelect,
-        });
+        return toStaffView(
+            await prisma.user.update({
+                where: { id: userId },
+                data: { skills: clean },
+                select: userSummarySelect,
+            }),
+        );
     },
 
     listSkillsCatalog: async (companyId: string) => {

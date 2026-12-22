@@ -18,11 +18,23 @@ import { invalidateSessionUser } from '../../middleware/auth';
 import { socketService } from '../../services/socket.service';
 import { config } from '../../config/env';
 import { consumeSecondFactor } from './two-factor.service';
+import { personName } from '../../utils/person-name';
+import { sessionRole } from '../../utils/session-role';
+import { newTrial } from '../plans/plan';
 
-const BCRYPT_ROUNDS = 12;
+type SessionUser = {
+    id: string;
+    companyId: string;
+    role: string;
+    worksInField?: boolean;
+    passwordHash: string;
+    pinHash?: string | null;
+};
+
+export const BCRYPT_ROUNDS = 12;
 
 // Compared when the email is unknown, so the reply takes as long as for a real account.
-const NO_ACCOUNT_HASH = '$2a$12$1QtjsOd4JS3eSGYYj3vYEuig49YjyB.p20zafhufu3pSCSZZ7C1re';
+export const NO_ACCOUNT_HASH = '$2a$12$1QtjsOd4JS3eSGYYj3vYEuig49YjyB.p20zafhufu3pSCSZZ7C1re';
 
 // A refresh token stays usable for a short window after it's rotated. This
 // absorbs the reconnect burst where a client (e.g. a technician coming back
@@ -79,18 +91,41 @@ const INVITE_TOKEN_TTL_MS = INVITE_TTL_DAYS * 24 * 60 * 60 * 1000;
 const INVALID_INVITE_MESSAGE =
     'This invite link is invalid or has expired. Ask your administrator to send a new one.';
 
-function hashToken(token: string): string {
+export function hashToken(token: string): string {
     return crypto.createHash('sha256').update(token).digest('hex');
 }
 
 export const authService = {
-    buildSessionPayload: (user: { id: string; companyId: string; role: string; passwordHash: string }, sid: string = crypto.randomUUID()): SessionTokenPayload => ({
+    buildSessionPayload: (
+        user: SessionUser,
+        opts: { sid?: string; role?: string } = {},
+    ): SessionTokenPayload => ({
         userId: user.id,
         companyId: user.companyId,
-        role: user.role,
-        pv: passwordVersion(user.passwordHash),
-        sid,
+        role: sessionRole(user, opts.role),
+        pv: passwordVersion(user.passwordHash, user.pinHash),
+        sid: opts.sid ?? crypto.randomUUID(),
     }),
+
+    startSession: async (user: SessionUser, opts: { sid?: string; role?: string } = {}) => {
+        const payload = authService.buildSessionPayload(user, opts);
+        const tokens = authService.createSessionTokens(payload);
+        await authService.storeRefreshToken(user.id, user.companyId, tokens.refreshToken);
+        return { ...tokens, sessionRole: payload.role };
+    },
+
+    /** After a password or PIN change: ends every session, then opens one for the device that made it. */
+    restartSessions: async (user: SessionUser, role?: string) => {
+        invalidateSessionUser(user.id);
+        await prisma.passwordResetToken.updateMany({
+            where: { userId: user.id, usedAt: null },
+            data: { usedAt: new Date() },
+        });
+        // Push devices stay: this phone's own alerts can't be told apart from the others.
+        await authService.endSessions({ userId: user.id });
+        socketService.disconnectUser(user.id);
+        return authService.startSession(user, { role });
+    },
 
     createSessionTokens: (payload: SessionTokenPayload) => ({
         accessToken: signAccessToken(payload),
@@ -154,7 +189,7 @@ export const authService = {
         return true;
     },
 
-    register: async (raw: unknown) => {
+    register: async (raw: unknown, billing: ReturnType<typeof newTrial> = newTrial()) => {
         const input = registerSchema.parse(raw);
 
         const existingUser = await prisma.user.findUnique({
@@ -172,6 +207,7 @@ export const authService = {
                 data: {
                     name: input.companyName,
                     settings: { onboardingComplete: false },
+                    ...billing,
                 },
             });
 
@@ -217,15 +253,14 @@ export const authService = {
             }
         }
 
-        const payload = authService.buildSessionPayload(user);
-        const { accessToken, refreshToken } = authService.createSessionTokens(payload);
-
-        await authService.storeRefreshToken(user.id, user.companyId, refreshToken);
-
-        return { user, accessToken, refreshToken };
+        return { user, ...(await authService.startSession(user)) };
     },
 
-    refreshSession: async (refreshToken: string) => {
+    /**
+     * Rotates the session. It keeps the view it was in (office or field) unless
+     * `requestedRole` asks to change it.
+     */
+    refreshSession: async (refreshToken: string, requestedRole?: string) => {
         const decoded = verifyRefreshToken(refreshToken);
         if (!decoded) {
             throw new AppError('Invalid session', StatusCodes.UNAUTHORIZED);
@@ -245,16 +280,17 @@ export const authService = {
             include: { company: true },
         });
 
-        if (!user || !isCurrentPassword(decoded, passwordVersion(user.passwordHash))) {
+        if (!user || !isCurrentPassword(decoded, passwordVersion(user.passwordHash, user.pinHash))) {
             throw new AppError('Session user not found', StatusCodes.UNAUTHORIZED);
+        }
+        const role = requestedRole ?? decoded.role;
+        if (requestedRole && sessionRole(user, requestedRole) !== requestedRole) {
+            throw new AppError('Your login does not have the technician view', StatusCodes.FORBIDDEN);
         }
 
         await authService.revokeRefreshToken(refreshToken);
 
-        const payload = authService.buildSessionPayload(user, decoded.sid);
-        const tokens = authService.createSessionTokens(payload);
-
-        await authService.storeRefreshToken(user.id, user.companyId, tokens.refreshToken);
+        const tokens = await authService.startSession(user, { sid: decoded.sid, role });
 
         // Sessions may have been ended between the check above and the store.
         const previous = await prisma.refreshToken.findUnique({ where: { tokenHash: hashToken(refreshToken) } });
@@ -264,6 +300,19 @@ export const authService = {
         }
 
         return { user, ...tokens };
+    },
+
+    /** Moves this sign-in between the office and field views; the person's other devices stay as they are. */
+    switchView: async (refreshToken: string, raw: unknown) => {
+        const { view } = z.object({ view: z.enum(['office', 'field']) }).parse(raw);
+        const decoded = verifyRefreshToken(refreshToken);
+        if (!decoded) throw new AppError('Invalid session', StatusCodes.UNAUTHORIZED);
+        const holder = await prisma.user.findUnique({ where: { id: decoded.userId }, select: { role: true } });
+        if (!holder) throw new AppError('Invalid session', StatusCodes.UNAUTHORIZED);
+        const session = await authService.refreshSession(refreshToken, view === 'field' ? 'TECHNICIAN' : holder.role);
+        // Live-update rooms follow the role, so this sign-in's sockets must reconnect.
+        if (decoded.sid) socketService.disconnectSession(decoded.sid);
+        return session;
     },
 
     logout: async (refreshToken: string) => {
@@ -288,11 +337,12 @@ export const authService = {
         });
         if (!user) return;
         // Someone who lost their invite email usually tries "forgot password".
+        if (user.status === 'INVITED' && user.phone) return;
         if (user.status === 'INVITED') {
             await authService.sendInvite(user.id);
             return;
         }
-        if (user.status !== 'ACTIVE') return;
+        if (user.status !== 'ACTIVE' || !user.email) return;
 
         // Only one live reset link at a time, so an old email can't be replayed.
         await prisma.passwordResetToken.updateMany({
@@ -311,7 +361,7 @@ export const authService = {
 
         await emailService.sendPasswordReset(
             user.email,
-            [user.firstName, user.lastName].filter(Boolean).join(' ') || user.email,
+            personName(user),
             rawToken,
             user.companyId
         );
@@ -327,7 +377,7 @@ export const authService = {
 
         // Invite links share this table and belong to INVITED users, so they must
         // go through accept-invite; a deactivated user's old link must not work.
-        if (!stored || stored.usedAt || stored.expiresAt < new Date() || stored.user.status !== 'ACTIVE') {
+        if (!stored || stored.kind === 'PIN' || stored.usedAt || stored.expiresAt < new Date() || stored.user.status !== 'ACTIVE') {
             throw new AppError('This reset link is invalid or has expired', StatusCodes.BAD_REQUEST);
         }
 
@@ -362,6 +412,7 @@ export const authService = {
         if (!user || user.status !== 'INVITED') {
             throw new AppError('Only invited users can be sent an invite', StatusCodes.CONFLICT);
         }
+        if (!user.email) throw new AppError('This person signs in by phone, so send them a PIN link instead', StatusCodes.CONFLICT);
 
         await prisma.passwordResetToken.updateMany({
             where: { userId: user.id, usedAt: null },
@@ -404,7 +455,7 @@ export const authService = {
             where: { tokenHash: hashToken(token) },
             include: { user: true },
         });
-        if (!stored || stored.usedAt || stored.expiresAt < new Date() || stored.user.status !== 'INVITED') {
+        if (!stored || stored.kind === 'PIN' || stored.usedAt || stored.expiresAt < new Date() || stored.user.status !== 'INVITED') {
             throw new AppError(INVALID_INVITE_MESSAGE, StatusCodes.BAD_REQUEST);
         }
 
@@ -432,15 +483,11 @@ export const authService = {
         });
         if (!user) throw new AppError(INVALID_INVITE_MESSAGE, StatusCodes.BAD_REQUEST);
 
-        const payload = authService.buildSessionPayload(user);
-        const tokens = authService.createSessionTokens(payload);
-        await authService.storeRefreshToken(user.id, user.companyId, tokens.refreshToken);
-
-        return { user, ...tokens };
+        return { user, ...(await authService.startSession(user)) };
     },
 
     /** Signs out every device, then returns a fresh session for the one making the change. */
-    changePassword: async (userId: string, raw: unknown) => {
+    changePassword: async (userId: string, raw: unknown, role?: string) => {
         const { currentPassword, newPassword } = changePasswordSchema.parse(raw);
 
         const user = await prisma.user.findUnique({ where: { id: userId } });
@@ -452,18 +499,6 @@ export const authService = {
 
         const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
         await prisma.user.update({ where: { id: userId }, data: { passwordHash } });
-        invalidateSessionUser(userId);
-        await prisma.passwordResetToken.updateMany({
-            where: { userId, usedAt: null },
-            data: { usedAt: new Date() },
-        });
-
-        // Push devices stay: this phone's own alerts can't be told apart from the others.
-        await authService.endSessions({ userId });
-        socketService.disconnectUser(userId);
-
-        const tokens = authService.createSessionTokens(authService.buildSessionPayload({ ...user, passwordHash }));
-        await authService.storeRefreshToken(user.id, user.companyId, tokens.refreshToken);
-        return tokens;
+        return authService.restartSessions({ ...user, passwordHash }, role);
     },
 };

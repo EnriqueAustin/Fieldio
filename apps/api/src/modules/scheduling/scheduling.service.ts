@@ -1,3 +1,5 @@
+import { FIELD_STAFF } from '../../utils/field-staff';
+import { personName } from '../../utils/person-name';
 import { prisma } from '@fieldio/database';
 import { buildGoogleMapsRouteUrl, estimateDriveMinutes, planRoute, ROUTE_ESTIMATE } from './route-planner';
 import { findFreeSlots } from './free-slots';
@@ -52,7 +54,7 @@ async function assertAssigneesInCompany(
 ) {
     if (assignees.techId) {
         const tech = await prisma.user.findFirst({
-            where: { id: assignees.techId, companyId, role: 'TECHNICIAN', status: 'ACTIVE' },
+            where: { id: assignees.techId, companyId, ...FIELD_STAFF, status: 'ACTIVE' },
             select: { id: true },
         });
         if (!tech) throw new AppError('Technician not found', StatusCodes.NOT_FOUND);
@@ -250,7 +252,7 @@ export async function assertNoScheduleConflict(
         }),
     ]);
     const userName = new Map(
-        holderUsers.map((u) => [u.id, [u.firstName, u.lastName].filter(Boolean).join(' ') || u.email]),
+        holderUsers.map((u) => [u.id, personName(u)]),
     );
     const vanName = new Map(holderVans.map((v) => [v.id, v.name]));
     const conflicts: ScheduleConflict[] = classified.map(({ job, kind }) => ({
@@ -755,7 +757,7 @@ export const schedulingService = {
         const required = job.requiredSkills ?? [];
         const [techs, tz, property] = await Promise.all([
             prisma.user.findMany({
-                where: { companyId, role: 'TECHNICIAN', status: 'ACTIVE' },
+                where: { companyId, ...FIELD_STAFF, status: 'ACTIVE' },
                 select: { id: true, firstName: true, lastName: true, skills: true, email: true, avatarUrl: true },
             }),
             getCompanyTimezone(companyId),
@@ -976,7 +978,7 @@ export const schedulingService = {
             );
             return {
                 techId: t.id,
-                name: [t.firstName, t.lastName].filter(Boolean).join(' ') || t.email,
+                name: personName(t),
                 avatarUrl: t.avatarUrl,
                 skills: t.skills,
                 skillCoverage,

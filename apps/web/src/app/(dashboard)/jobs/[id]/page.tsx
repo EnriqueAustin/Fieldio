@@ -626,7 +626,7 @@ export default function JobDetailPage() {
 
             {/* Content */}
             <div className="grid lg:grid-cols-3 gap-6">
-                <div className="lg:col-span-2 space-y-4">
+                <div className="min-w-0 lg:col-span-2 space-y-4">
                     {isOffice && <JobQuoteRequestBanner jobId={job.id} />}
                     <Tabs defaultValue="overview">
                         <TabsList className="max-w-full justify-start overflow-x-auto bg-slate-100/70">

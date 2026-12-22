@@ -1,3 +1,4 @@
+import { writableCompany } from '../plans/plan';
 import { prisma } from '@fieldio/database';
 import { logger } from '../../utils/logger';
 import { socketService } from '../../services/socket.service';
@@ -147,7 +148,7 @@ export const inventoryAlertsService = {
     /** Daily sweep across all targets — fire alerts for under-par stock. */
     runSweep: async (onlyCompanyId?: string) => {
         const targets = await prisma.vanInventoryTarget.findMany({
-            where: { active: true, ...(onlyCompanyId ? { companyId: onlyCompanyId } : {}) },
+            where: { active: true, company: writableCompany(), ...(onlyCompanyId ? { companyId: onlyCompanyId } : {}) },
             include: { van: true },
         });
 

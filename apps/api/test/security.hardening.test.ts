@@ -223,7 +223,7 @@ describe('company-wide jobs and keys', () => {
         await request(app).post('/vans/service-alerts/run-now').set('Authorization', admin);
         expect(find.mock.calls[0][0]).toMatchObject({ where: { companyId: CO } });
         await vanServiceService.runSweep();
-        expect((find.mock.calls[1][0] as any).where).toEqual({ active: true });
+        expect((find.mock.calls[1][0] as any).where).toEqual({ active: true, company: { OR: expect.any(Array) } });
     });
 
     it('encrypts PayFast secrets, never returns them, and keeps them when left blank', async () => {

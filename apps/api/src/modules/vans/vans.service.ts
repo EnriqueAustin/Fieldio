@@ -1,3 +1,4 @@
+import { personName } from '../../utils/person-name';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
@@ -483,7 +484,7 @@ export const vansService = {
         const userName = new Map(
             users.map((u: any) => [
                 u.id,
-                [u.firstName, u.lastName].filter(Boolean).join(' ') || u.email || 'Technician',
+                personName(u),
             ])
         );
 

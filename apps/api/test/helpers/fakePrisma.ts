@@ -60,7 +60,12 @@ const matchScalar = (rowVal: any, cond: any): boolean => {
 };
 
 const matchWhere = (row: Row, where: Row = {}): boolean =>
-    Object.entries(where).every(([key, cond]) => matchScalar(row[key], cond));
+    Object.entries(where).every(([key, cond]) => {
+        if (key === 'OR') return (cond as Row[]).some((c) => matchWhere(row, c));
+        if (key === 'AND') return [cond].flat().every((c: Row) => matchWhere(row, c));
+        if (key === 'NOT') return ![cond].flat().every((c: Row) => matchWhere(row, c));
+        return matchScalar(row[key], cond);
+    });
 
 /**
  * Applies `select` / `include` the way Prisma does, recursively.

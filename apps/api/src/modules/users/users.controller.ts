@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
+import { pinService } from '../auth/pin.service';
 import { userService } from './users.service';
 
 export const userController = {
@@ -11,13 +12,18 @@ export const userController = {
     },
 
     create: async (req: Request, res: Response) => {
-        const { user, inviteSent } = await userService.create(req.user!.companyId, req.body);
-        res.status(StatusCodes.CREATED).json({ status: 'success', data: { user, inviteSent } });
+        const { user, inviteSent, pinLink } = await userService.create(req.user!.companyId, req.body);
+        res.status(StatusCodes.CREATED).json({ status: 'success', data: { user, inviteSent, pinLink } });
     },
 
     resendInvite: async (req: Request, res: Response) => {
         const { inviteSent } = await userService.resendInvite(req.params.id, req.user!.companyId);
         res.status(StatusCodes.OK).json({ status: 'success', data: { inviteSent } });
+    },
+
+    createPinLink: async (req: Request, res: Response) => {
+        const pinLink = await pinService.createLink(req.params.id, req.user!.companyId);
+        res.status(StatusCodes.CREATED).json({ status: 'success', data: { pinLink } });
     },
 
     update: async (req: Request, res: Response) => {

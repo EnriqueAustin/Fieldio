@@ -12,7 +12,7 @@ const external = deps.filter((name) => !name.startsWith('@fieldio/'));
 
 await build({
     // The server, plus admin scripts that must run inside the production image.
-    entryPoints: { server: 'src/server.ts', 'create-company': 'scripts/create-company.ts' },
+    entryPoints: { server: 'src/server.ts', 'create-company': 'scripts/create-company.ts', 'set-plan': 'scripts/set-plan.ts' },
     outdir: 'dist',
     bundle: true,
     platform: 'node',

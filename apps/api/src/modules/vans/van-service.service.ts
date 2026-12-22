@@ -1,3 +1,4 @@
+import { writableCompany } from '../plans/plan';
 import { prisma } from '@fieldio/database';
 import { logger } from '../../utils/logger';
 import { notificationService } from '../../services/notifications/notification.service';
@@ -79,7 +80,7 @@ export const vanServiceService = {
         const soon = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000); // 14 days out
 
         const vans = await prisma.van.findMany({
-            where: { active: true, ...(onlyCompanyId ? { companyId: onlyCompanyId } : {}) },
+            where: { active: true, company: writableCompany(now), ...(onlyCompanyId ? { companyId: onlyCompanyId } : {}) },
             include: { company: { select: { id: true, name: true } } },
         });
 

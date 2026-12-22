@@ -133,6 +133,6 @@ describe('dunning sweep company toggle', () => {
     it('limits a manual run to the caller company', async () => {
         withInvoices([invoiceFor('c_on', { modules: { dunning: true } })]);
         await dunningService.runSweep('c_on');
-        expect(db.company.findMany.mock.calls[0][0].where).toEqual({ id: 'c_on' });
+        expect(db.company.findMany.mock.calls[0][0].where).toEqual({ id: 'c_on', OR: expect.any(Array) });
     });
 });

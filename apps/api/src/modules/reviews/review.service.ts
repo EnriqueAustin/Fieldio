@@ -1,3 +1,4 @@
+import { writableCompany } from '../plans/plan';
 import { prisma } from '@fieldio/database';
 import { notificationService } from '../../services/notifications/notification.service';
 import { normalizeCompanySettings } from '../company/company-settings';
@@ -8,6 +9,7 @@ export const reviewService = {
         const now = new Date();
 
         const companies = await prisma.company.findMany({
+            where: writableCompany(now),
             select: { id: true, name: true, settings: true },
         });
 

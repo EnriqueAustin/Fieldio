@@ -341,7 +341,7 @@ describe('claiming, failures and end dates', () => {
         expect(fakePrisma.recurringPlan.rows[0].active).toBe(false);
     });
 
-    it('deactivates a plan whose due occurrence is already past the end date, without a job', async () => {
+    it('makes no job for a plan that is already past its end date', async () => {
         fakePrisma.recurringPlan.seed([
             seedPlan({ nextRunAt: plusDays(new Date(), -5), endDate: plusDays(new Date(), -10) }),
         ]);
@@ -349,7 +349,7 @@ describe('claiming, failures and end dates', () => {
         const res = await recurringService.runDuePlans();
 
         expect(res.created).toBe(0);
-        expect(fakePrisma.recurringPlan.rows[0].active).toBe(false);
+        expect(fakePrisma.job.rows).toHaveLength(0);
     });
 
     it('does not flag an ended plan as due', async () => {

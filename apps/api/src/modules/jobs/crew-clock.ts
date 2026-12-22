@@ -64,7 +64,7 @@ export async function crewByJob(
     });
     const byId = new Map(
         users.map((u): [string, CrewMember] => {
-            const fallback = u.email.split('@')[0];
+            const fallback = u.email?.split('@')[0] ?? 'Technician';
             return [u.id, {
                 id: u.id,
                 name: [u.firstName, u.lastName].filter(Boolean).join(' ') || fallback,

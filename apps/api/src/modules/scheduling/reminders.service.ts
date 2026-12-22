@@ -1,3 +1,4 @@
+import { writableCompany } from '../plans/plan';
 import { prisma } from '@fieldio/database';
 import { logger } from '../../utils/logger';
 import { notificationService } from '../../services/notifications/notification.service';
@@ -29,6 +30,7 @@ export const remindersService = {
         const due24h = await prisma.job.findMany({
             where: {
                 deletedAt: null,
+                company: writableCompany(now),
                 status: { in: ['ASSIGNED', 'EN_ROUTE'] },
                 scheduledStart: { gte: new Date(now.getTime() + 23 * 60 * 60 * 1000), lte: in25h },
                 reminder24hSentAt: null,
@@ -41,6 +43,7 @@ export const remindersService = {
         const due1h = await prisma.job.findMany({
             where: {
                 deletedAt: null,
+                company: writableCompany(now),
                 status: { in: ['ASSIGNED', 'EN_ROUTE'] },
                 scheduledStart: { gte: new Date(now.getTime() + 45 * 60 * 1000), lte: in75m },
                 reminder1hSentAt: null,

@@ -12,9 +12,9 @@ export type SessionTokenPayload = {
     sid?: string;
 };
 
-/** Changes whenever the password does, so tokens issued before a change stop working. */
-export const passwordVersion = (passwordHash: string) =>
-    createHmac('sha256', config.JWT_SECRET).update(passwordHash).digest('hex').slice(0, 16);
+/** Changes whenever the password or PIN does, so tokens issued before a change stop working. */
+export const passwordVersion = (passwordHash: string, pinHash?: string | null) =>
+    createHmac('sha256', config.JWT_SECRET).update(passwordHash + (pinHash ?? '')).digest('hex').slice(0, 16);
 
 /** Tokens signed before `pv` existed carry none and simply run out. */
 export const isCurrentPassword = (token: SessionTokenPayload, currentVersion: string | undefined) =>

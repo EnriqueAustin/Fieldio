@@ -85,7 +85,7 @@ export const kpiService = {
         // Sales by tech (top 5)
         const salesByTech = await prisma.$queryRaw<Array<{ techId: string; name: string; revenue: number; jobs: bigint }>>`
             SELECT j."techId" as "techId",
-                   COALESCE(u."firstName" || ' ' || u."lastName", u.email) as name,
+                   COALESCE(u."firstName" || ' ' || u."lastName", u."firstName", u.email) as name,
                    COALESCE(SUM(i.subtotal), 0)::float as revenue,
                    COUNT(j.id) as jobs
             FROM "Job" j

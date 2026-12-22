@@ -1,3 +1,5 @@
+import { FIELD_STAFF } from '../../utils/field-staff';
+import { personName } from '../../utils/person-name';
 import { prisma } from '@fieldio/database';
 import { assertSignatureSource, isImageDataUrl } from '../../services/stored-file';
 import { AppError } from '../../middleware/error';
@@ -281,7 +283,7 @@ async function notifyJobBooked(
                 tech.id, companyId, 'JOB_ASSIGNED',
                 'New job assigned', `You have been assigned to: ${job.title}`, jobPushLink(job.id)
             ));
-            const techName = [tech.firstName, tech.lastName].filter(Boolean).join(' ') || tech.email;
+            const techName = personName(tech);
             // `event` routes this through the "Booking confirmation" toggle.
             await notificationService.notifyCustomer(job.customerId, companyId, 'APPOINTMENT_REMINDER', {
                 event: 'JOB_BOOKED',
@@ -475,7 +477,7 @@ async function getJobNotes(companyId: string, jobIds: string[]) {
         createdAt: note.createdAt,
         author: {
             ...note.user,
-            name: [note.user?.firstName, note.user?.lastName].filter(Boolean).join(' ') || (note.user?.email ?? ''),
+            name: personName(note.user),
         },
         };
     });
@@ -638,7 +640,7 @@ export const jobsService = {
 
         if (parsed.techId) {
             const tech = await prisma.user.findFirst({
-                where: { id: parsed.techId, companyId, role: 'TECHNICIAN', status: 'ACTIVE' },
+                where: { id: parsed.techId, companyId, ...FIELD_STAFF, status: 'ACTIVE' },
             });
             if (!tech) throw new AppError('Technician not found', StatusCodes.NOT_FOUND);
         }
@@ -747,7 +749,7 @@ export const jobsService = {
 
         if (parsed.techId) {
             const tech = await prisma.user.findFirst({
-                where: { id: parsed.techId, companyId, role: 'TECHNICIAN', status: 'ACTIVE' },
+                where: { id: parsed.techId, companyId, ...FIELD_STAFF, status: 'ACTIVE' },
             });
             if (!tech) throw new AppError('Technician not found', StatusCodes.NOT_FOUND);
         }
@@ -818,7 +820,7 @@ export const jobsService = {
             ));
             const tech = await prisma.user.findUnique({ where: { id: parsed.techId } });
             if (tech) {
-                const techName = [tech.firstName, tech.lastName].filter(Boolean).join(' ') || tech.email;
+                const techName = personName(tech);
                 await notificationService.notifyCustomer(updated.customerId, companyId, 'APPOINTMENT_REMINDER', {
                     event: 'JOB_BOOKED',
                     when: updated.scheduledStart
@@ -1697,7 +1699,7 @@ export const jobsService = {
         }
 
         const techName = updatedJob.tech
-            ? [updatedJob.tech.firstName, updatedJob.tech.lastName].filter(Boolean).join(' ') || updatedJob.tech.email
+            ? personName(updatedJob.tech)
             : 'Your technician';
 
         // The position sent with "Start route" is stored first so the en-route
@@ -1810,7 +1812,7 @@ export const jobsService = {
             createdAt: note.createdAt,
             author: {
                 ...note.user,
-                name: [note.user?.firstName, note.user?.lastName].filter(Boolean).join(' ') || (note.user?.email ?? ''),
+                name: personName(note.user),
             },
         };
 
@@ -1881,7 +1883,7 @@ export const jobsService = {
 
         if (parsed.techId) {
             const tech = await prisma.user.findFirst({
-                where: { id: parsed.techId, companyId, role: 'TECHNICIAN', status: 'ACTIVE' },
+                where: { id: parsed.techId, companyId, ...FIELD_STAFF, status: 'ACTIVE' },
             });
             if (!tech) throw new AppError('Technician not found', StatusCodes.NOT_FOUND);
         }
@@ -2128,7 +2130,7 @@ export const jobsService = {
             const jobNotes = notesByJobId.get(prior.id) ?? [];
             const latestNote = jobNotes[0]; // getJobNotes orders desc
             const techName = prior.tech
-                ? [prior.tech.firstName, prior.tech.lastName].filter(Boolean).join(' ') || prior.tech.email
+                ? personName(prior.tech)
                 : null;
 
             return {

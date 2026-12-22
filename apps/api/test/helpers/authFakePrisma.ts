@@ -10,10 +10,22 @@ const matches = (row: Row, where: Row = {}): boolean =>
     Object.entries(where).every(([key, cond]) => {
         if (key === 'OR') return cond.some((c: Row) => matches(row, c));
         if (cond === null) return row[key] == null;
-        if (typeof cond === 'object' && 'lt' in cond) return row[key] != null && row[key] < cond.lt;
+        if (typeof cond === 'object' && 'in' in cond) return cond.in.includes(row[key]);
+        const range = typeof cond === 'object' && ['lt', 'lte', 'gt', 'gte'].filter((op) => op in cond);
+        if (range && range.length > 0) {
+            return row[key] != null && range.every((op) =>
+                op === 'lt' ? row[key] < cond.lt : op === 'lte' ? row[key] <= cond.lte : op === 'gt' ? row[key] > cond.gt : row[key] >= cond.gte);
+        }
         if (typeof cond === 'object' && 'equals' in cond) return JSON.stringify(row[key]) === JSON.stringify(cond.equals);
         return row[key] === cond;
     });
+
+const applyData = (row: Row, data: Row) => {
+    for (const [key, value] of Object.entries(data)) {
+        const increment = value && typeof value === 'object' && !(value instanceof Date) ? value.increment : undefined;
+        row[key] = increment === undefined ? value : (row[key] ?? 0) + increment;
+    }
+};
 
 export function createAuthFakePrisma() {
     const rows: Record<string, Row[]> = {
@@ -47,12 +59,13 @@ export function createAuthFakePrisma() {
         update: async (args: Row) => {
             const row = rows[name].find((r) => matches(r, args.where));
             if (!row) throw new Error(`${name} not found`);
-            Object.assign(row, args.data);
+            applyData(row, args.data);
             return resolve(name, row, args);
         },
+        count: async (args: Row = {}) => rows[name].filter((r) => matches(r, args.where)).length,
         updateMany: async (args: Row) => {
             const hit = rows[name].filter((r) => matches(r, args.where));
-            hit.forEach((r) => Object.assign(r, args.data));
+            hit.forEach((r) => applyData(r, args.data));
             return { count: hit.length };
         },
         upsert: async (args: Row) => {

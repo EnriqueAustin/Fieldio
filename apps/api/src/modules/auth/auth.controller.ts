@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { authService } from './auth.service';
+import { pinService } from './pin.service';
 import { twoFactorService } from './two-factor.service';
 import { config } from '../../config/env';
 import { AppError } from '../../middleware/error';
@@ -14,22 +15,45 @@ const COOKIE_OPTIONS = {
 
 const toSessionUser = (user: {
     id: string;
-    email: string;
+    email: string | null;
+    phone?: string | null;
+    pinHash?: string | null;
+    worksInField?: boolean;
     firstName?: string | null;
     lastName?: string | null;
     role: string;
     companyId: string;
     company: { name: string };
-}) => ({
+}, sessionRole: string = user.role) => ({
     id: user.id,
     email: user.email,
+    phone: user.phone ?? null,
+    hasPin: Boolean(user.pinHash),
     firstName: user.firstName,
     lastName: user.lastName,
-    name: [user.firstName, user.lastName].filter(Boolean).join(' ') || user.email.split('@')[0],
-    role: user.role,
+    name: [user.firstName, user.lastName].filter(Boolean).join(' ') || user.email?.split('@')[0] || 'Technician',
+    // The view this session is in; `homeRole` is the role the person holds.
+    role: sessionRole,
+    homeRole: user.role,
+    canSwitchView: user.role !== 'TECHNICIAN' && Boolean(user.worksInField),
     companyId: user.companyId,
     companyName: user.company.name,
 });
+
+type OpenedSession = {
+    user: Parameters<typeof toSessionUser>[0];
+    accessToken: string;
+    refreshToken: string;
+    sessionRole: string;
+};
+
+const sendSession = (res: Response, session: OpenedSession) => {
+    res.cookie('refreshToken', session.refreshToken, COOKIE_OPTIONS);
+    res.status(StatusCodes.OK).json({
+        status: 'success',
+        data: { accessToken: session.accessToken, user: toSessionUser(session.user, session.sessionRole) },
+    });
+};
 
 export const authController = {
     register: async (req: Request, res: Response) => {
@@ -55,17 +79,9 @@ export const authController = {
             res.status(StatusCodes.OK).json({ status: 'success', data: { twoFactorRequired: true } });
             return;
         }
-        const { user, accessToken, refreshToken } = result;
+        const { user, accessToken, refreshToken, sessionRole } = result;
 
-        res.cookie('refreshToken', refreshToken, COOKIE_OPTIONS);
-
-        res.status(StatusCodes.OK).json({
-            status: 'success',
-            data: {
-                accessToken,
-                user: toSessionUser(user),
-            },
-        });
+        sendSession(res, { user, accessToken, refreshToken, sessionRole });
     },
 
     refresh: async (req: Request, res: Response) => {
@@ -74,18 +90,10 @@ export const authController = {
             throw new AppError('Session expired', StatusCodes.UNAUTHORIZED);
         }
 
-        const { user, accessToken, refreshToken: rotatedRefreshToken } =
+        const { user, accessToken, refreshToken: rotatedRefreshToken, sessionRole } =
             await authService.refreshSession(refreshToken);
 
-        res.cookie('refreshToken', rotatedRefreshToken, COOKIE_OPTIONS);
-
-        res.status(StatusCodes.OK).json({
-            status: 'success',
-            data: {
-                accessToken,
-                user: toSessionUser(user),
-            },
-        });
+        sendSession(res, { user, accessToken, refreshToken: rotatedRefreshToken, sessionRole });
     },
 
     forgotPassword: async (req: Request, res: Response) => {
@@ -107,23 +115,37 @@ export const authController = {
     },
 
     acceptInvite: async (req: Request, res: Response) => {
-        const { user, accessToken, refreshToken } = await authService.acceptInvite(req.body);
+        const { user, accessToken, refreshToken, sessionRole } = await authService.acceptInvite(req.body);
 
-        res.cookie('refreshToken', refreshToken, COOKIE_OPTIONS);
-
-        res.status(StatusCodes.OK).json({
-            status: 'success',
-            data: {
-                accessToken,
-                user: toSessionUser(user),
-            },
-        });
+        sendSession(res, { user, accessToken, refreshToken, sessionRole });
     },
 
     changePassword: async (req: Request, res: Response) => {
-        const { accessToken, refreshToken } = await authService.changePassword(req.user!.userId, req.body);
+        const { accessToken, refreshToken } = await authService.changePassword(
+            req.user!.userId, req.body, req.user!.role,
+        );
         res.cookie('refreshToken', refreshToken, COOKIE_OPTIONS);
         res.status(StatusCodes.OK).json({ status: 'success', message: 'Password updated.', data: { accessToken } });
+    },
+
+    switchView: async (req: Request, res: Response) => {
+        const current = req.cookies?.refreshToken;
+        if (!current) throw new AppError('Session expired', StatusCodes.UNAUTHORIZED);
+        sendSession(res, await authService.switchView(current, req.body));
+    },
+
+    loginPin: async (req: Request, res: Response) => {
+        sendSession(res, await pinService.login(req.body));
+    },
+
+    setPin: async (req: Request, res: Response) => {
+        sendSession(res, await pinService.setPin(req.body));
+    },
+
+    changePin: async (req: Request, res: Response) => {
+        const { accessToken, refreshToken } = await pinService.changePin(req.user!.userId, req.body);
+        res.cookie('refreshToken', refreshToken, COOKIE_OPTIONS);
+        res.status(StatusCodes.OK).json({ status: 'success', message: 'PIN updated.', data: { accessToken } });
     },
 
     twoFactorStatus: async (req: Request, res: Response) => {

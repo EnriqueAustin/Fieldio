@@ -1,3 +1,6 @@
+import { isReadOnly } from '../plans/plan';
+import { toSaE164 } from '../../utils/phone';
+import { FIELD_STAFF } from '../../utils/field-staff';
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
@@ -8,7 +11,7 @@ import { socketService } from '../../services/socket.service';
 import { notificationService } from '../../services/notifications/notification.service';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { computeBookingWindows, isOfferedWindowStart, type BusinessHours } from './booking-slots';
-import { acknowledgeBooking, looksUrgent, resolveBookingCustomer, resolveBookingProperty, toSaE164 } from './booking-intake';
+import { acknowledgeBooking, looksUrgent, resolveBookingCustomer, resolveBookingProperty } from './booking-intake';
 import { assertHuman } from './turnstile';
 
 const WINDOW_MINUTES = 120;
@@ -21,7 +24,7 @@ async function openWindows(company: { id: string; settings: unknown }, now = new
     const horizonDays = 14;
     const horizonEnd = new Date(now.getTime() + (horizonDays + 1) * 86_400_000);
     const [techCount, jobs] = await Promise.all([
-        prisma.user.count({ where: { companyId: company.id, role: 'TECHNICIAN', status: 'ACTIVE' } }),
+        prisma.user.count({ where: { companyId: company.id, ...FIELD_STAFF, status: 'ACTIVE' } }),
         prisma.job.findMany({
             where: {
                 companyId: company.id,
@@ -52,6 +55,7 @@ async function openWindows(company: { id: string; settings: unknown }, now = new
     return { timeZone, windows };
 }
 
+const BOOKINGS_CLOSED = 'This business is not taking online bookings right now. Please phone them instead.';
 const PHONE_HINT = 'Enter a valid phone number, for example 082 123 4567';
 
 /** South African numbers in any common format, or an international number with a leading +. */
@@ -98,6 +102,8 @@ export const bookingsController = {
         const company = await prisma.company.findUnique({ where: { id: companyId } });
         if (!company) throw new AppError('Company not found', StatusCodes.NOT_FOUND);
 
+        if (isReadOnly(company)) throw new AppError(BOOKINGS_CLOSED, StatusCodes.CONFLICT);
+
         const { captchaToken, ...body } = publicSubmitSchema.parse(req.body);
         await assertHuman(captchaToken, req.ip);
         // A requested time must be one of the windows we actually offer, so a
@@ -129,9 +135,10 @@ export const bookingsController = {
     windows: async (req: Request, res: Response) => {
         const company = await prisma.company.findUnique({
             where: { id: req.params.companyId },
-            select: { id: true, name: true, settings: true },
+            select: { id: true, name: true, settings: true, billingStatus: true, trialEndsAt: true },
         });
         if (!company) throw new AppError('Company not found', StatusCodes.NOT_FOUND);
+        if (isReadOnly(company)) throw new AppError(BOOKINGS_CLOSED, StatusCodes.CONFLICT);
         const { timeZone, windows } = await openWindows(company);
         res.status(StatusCodes.OK).json({
             status: 'success',

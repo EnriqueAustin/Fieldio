@@ -1,3 +1,4 @@
+import { writableCompany } from '../plans/plan';
 import { prisma } from '@fieldio/database';
 import { StatusCodes } from 'http-status-codes';
 import { AppError } from '../../middleware/error';
@@ -177,6 +178,7 @@ export const recurringService = {
         const due = await prisma.recurringPlan.findMany({
             where: {
                 ...(companyId ? { companyId } : {}),
+                company: writableCompany(now),
                 active: true,
                 nextRunAt: { lte: now },
                 OR: [{ endDate: null }, { endDate: { gte: now } }],

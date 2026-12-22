@@ -1,3 +1,4 @@
+import { toSaE164 } from "../../utils/phone";
 import type { Prisma } from "@prisma/client";
 import { config } from "../../config/env";
 import { prisma } from "@fieldio/database";
@@ -38,15 +39,6 @@ export function samePhone(a?: string | null, b?: string | null) {
   const x = digits(a);
   const y = digits(b);
   return x.length >= 9 && y.length >= 9 && x.slice(-9) === y.slice(-9);
-}
-
-/** +27XXXXXXXXX for a South African mobile/landline, else null (we never text abroad). */
-export function toSaE164(phone?: string | null): string | null {
-  let d = digits(phone);
-  if (d.startsWith("0027")) d = d.slice(2);
-  if (d.startsWith("27") && d.length === 11) return `+${d}`;
-  if (d.startsWith("0") && d.length === 10) return `+27${d.slice(1)}`;
-  return null;
 }
 
 const nameTokens = (name?: string | null) =>
