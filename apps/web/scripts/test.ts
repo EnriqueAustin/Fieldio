@@ -7,6 +7,7 @@ import {
 import { isAccountPausedError, isRetryableError } from '../src/lib/network-error.ts';
 import { displayName } from '../src/lib/schedule-utils.ts';
 import { toCsv, csvMoney, csvDate, csvSlug, type CsvColumn } from '../src/lib/csv.ts';
+import { normalizeNumberText } from '../src/lib/number-text.ts';
 
 const run = (name: string, fn: () => void) => {
     try {
@@ -17,6 +18,15 @@ const run = (name: string, fn: () => void) => {
         throw error;
     }
 };
+
+run('a decimal comma is a decimal, never a hundred times the price', () => {
+    const cases: [string, string | null][] = [
+        ['725,50', '725.50'], ['725.50', '725.50'], ['4,5', '4.5'], ['0,125', '0.125'], ['1 250,50', '1250.50'],
+        ['R 1\u00A0250,50', '1250.50'], ['1,250.50', '1250.50'], ['1.250,50', '1250.50'], ['1,250', '1250'],
+        ['725,', '725'], [',5', '0.5'], ['-500', '-500'], ['', ''], ['-', null], ['12abc', null], ['1.2.3', null],
+    ];
+    for (const [typed, expected] of cases) assert.equal(normalizeNumberText(typed), expected, typed);
+});
 
 run('normalizeCompanySettings returns defaults for invalid input', () => {
     const settings = normalizeCompanySettings(null);

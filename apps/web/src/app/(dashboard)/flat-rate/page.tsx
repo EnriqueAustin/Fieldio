@@ -148,7 +148,7 @@ export default function FlatRatePage() {
                                                 <option value="LABOR">Labor</option>
                                                 <option value="SERVICE">Service</option>
                                             </select>
-                                            <Input type="number" className="w-16" value={item.quantity} onChange={(e) => updateItem(i, "quantity", parseInt(e.target.value) || 0)} />
+                                            <Input type="number" className="w-16" value={item.quantity} onChange={(e) => updateItem(i, "quantity", Number(e.target.value))} />
                                             <Input type="number" className="w-20" value={item.unitCost} onChange={(e) => updateItem(i, "unitCost", parseFloat(e.target.value) || 0)} />
                                             <button onClick={() => removeItem(i)} className="p-2 text-rose-500 hover:bg-rose-50 rounded"><Trash2 className="h-3.5 w-3.5" /></button>
                                         </div>

@@ -6,6 +6,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "../../../lib/api";
 import { FileText, Plus, Trash2, X } from "lucide-react";
 import { formatZAR } from "../../../lib/utils";
+import { NumberInput } from "../../../components/ui/number-input";
 
 type LineItem = { name: string; description?: string; quantity: number; unitPrice: number };
 
@@ -202,8 +203,7 @@ function NewCreditNoteDialog({
                                         />
                                     </td>
                                     <td className="px-2 py-2 text-right">
-                                        <input
-                                            type="number"
+                                        <NumberInput
                                             min={0}
                                             value={it.quantity}
                                             onChange={(e) => updateItem(idx, { quantity: Number(e.target.value) })}
@@ -211,8 +211,7 @@ function NewCreditNoteDialog({
                                         />
                                     </td>
                                     <td className="px-2 py-2 text-right">
-                                        <input
-                                            type="number"
+                                        <NumberInput
                                             min={0}
                                             step="0.01"
                                             value={it.unitPrice}
@@ -263,8 +262,7 @@ function NewCreditNoteDialog({
                         <div className="flex justify-between items-center">
                             <span className="text-slate-500 flex items-center gap-1">
                                 {taxLabel}
-                                <input
-                                    type="number"
+                                <NumberInput
                                     min={0}
                                     max={100}
                                     value={taxRate}

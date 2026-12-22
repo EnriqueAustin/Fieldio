@@ -84,7 +84,8 @@ describe('company business hours settings', () => {
             .send({ settings: { businessHours } });
 
         expect(res.status).toBe(400);
-        expect(res.body.message).toBe('Validation failed');
+        expect(res.body.message).not.toMatch(/validation failed/i);
+        expect(res.body.message.length).toBeGreaterThan(10);
     });
 
     it('allows a closed day to keep an inverted window (ignored while closed)', async () => {

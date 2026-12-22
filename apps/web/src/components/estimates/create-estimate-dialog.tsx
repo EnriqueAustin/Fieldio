@@ -17,7 +17,7 @@ import { Label } from "../ui/label";
 import api from "../../lib/api";
 import { computeVat } from "../../lib/vat";
 import { JobTypeSelect } from "../jobs/job-type-select";
-import { formatZAR } from "../../lib/utils";
+import { apiMessage, formatZAR } from "../../lib/utils";
 
 export interface EditableQuote {
     id: string;
@@ -121,7 +121,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
         setLines(
             items.map((i) => ({
                 name: String(i?.name ?? ""),
-                quantity: Math.max(1, Number(i?.quantity) || 1),
+                quantity: Number(i?.quantity) > 0 ? Number(i.quantity) : 1,
                 unitPrice: Number(i?.unitPrice ?? 0),
                 type: ["SERVICE", "MATERIAL", "LABOR"].includes(String(i?.type ?? "").toUpperCase())
                     ? String(i.type).toUpperCase()
@@ -210,7 +210,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
             onOpenChange(false);
         },
         onError: (e: any) => {
-            setError(e?.response?.data?.message ?? (editQuote ? "Could not save the quote" : "Could not create quote"));
+            setError(apiMessage(e, editQuote ? "Could not save the quote" : "Could not create quote"));
         },
     });
 
@@ -348,7 +348,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                                         <Input
                                             className="col-span-2"
                                             type="number"
-                                            min={1}
+                                            min={0}
                                             value={l.quantity}
                                             onChange={(e) => updateLine(idx, "quantity", Number(e.target.value))}
                                         />

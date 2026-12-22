@@ -10,6 +10,7 @@ import { formatCurrency } from "../../../lib/company-settings";
 import { useCompanySettings } from "./use-company-settings";
 import type { MyExpense } from "./types";
 import { formatZAR } from "../../../lib/utils";
+import { NumberInput } from "../../../components/ui/number-input";
 
 interface ExpenseDraft {
     description: string;
@@ -94,8 +95,7 @@ export function ExpensesCard({ newExpense, setNewExpense, setExpenseReceipt, onS
                         </div>
                         <div className="space-y-1">
                             <label className="text-xs font-medium">Amount (R)</label>
-                            <input
-                                type="number"
+                            <NumberInput
                                 step="0.01"
                                 inputMode="decimal"
                                 placeholder="0.00"

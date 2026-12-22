@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { declineBodySchema } from './quote-tracking';
 import { estimateService } from './estimates.service';
+import { undeliveredText } from '../invoices/invoices.service';
 
 export const estimateController = {
     create: async (req: Request, res: Response) => {
@@ -31,8 +32,15 @@ export const estimateController = {
     },
 
     send: async (req: Request, res: Response) => {
-        const result = await estimateService.send(req.params.id, req.user!.companyId);
-        res.status(StatusCodes.OK).json({ status: 'success', data: result });
+        const { delivery, ...result } = await estimateService.send(req.params.id, req.user!.companyId);
+        const sent = delivery.channels.length > 0;
+        res.status(StatusCodes.OK).json({
+            status: 'success',
+            data: {
+                ...result,
+                delivery: { sent, channels: delivery.channels, ...(sent ? {} : { notSentReason: undeliveredText(delivery, 'Quote messaging') }) },
+            },
+        });
     },
 
     decline: async (req: Request, res: Response) => {

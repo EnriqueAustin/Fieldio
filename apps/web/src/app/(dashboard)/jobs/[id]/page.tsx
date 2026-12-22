@@ -887,9 +887,9 @@ export default function JobDetailPage() {
                                                         <Label>Quantity</Label>
                                                         <Input
                                                             type="number"
-                                                            min="1"
+                                                            min="0"
                                                             value={newLineItem.quantity}
-                                                            onChange={(e) => setNewLineItem({ ...newLineItem, quantity: parseInt(e.target.value) || 1 })}
+                                                            onChange={(e) => setNewLineItem({ ...newLineItem, quantity: Number(e.target.value) })}
                                                         />
                                                     </div>
                                                     <div className="space-y-2">

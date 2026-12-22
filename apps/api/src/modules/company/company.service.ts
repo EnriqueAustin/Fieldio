@@ -94,6 +94,13 @@ export const companyService = {
             select: { settings: true },
         });
 
+        const before = normalizeCompanySettings(current?.settings);
+        const vatNumber = parsed.settings?.billing?.taxNumber?.trim();
+        const market = parsed.settings?.regional?.homeMarket ?? before.regional.homeMarket;
+        if (vatNumber && market === 'ZA' && vatNumber !== before.billing.taxNumber && !/^4\d{9}$/.test(vatNumber)) {
+            throw new AppError('A VAT number is 10 digits and starts with 4. Leave it empty if you are not registered.', StatusCodes.BAD_REQUEST);
+        }
+
         const updated = await prisma.company.update({
             where: { id: companyId },
             data: {

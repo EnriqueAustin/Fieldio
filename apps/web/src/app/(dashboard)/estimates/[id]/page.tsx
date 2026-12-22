@@ -88,10 +88,17 @@ export default function EstimateDetailPage() {
         qc.invalidateQueries({ queryKey: ["estimates"] });
     };
 
+    const [undelivered, setUndelivered] = useState<{ reason: string; url: string | null } | null>(null);
     const send = useMutation({
         mutationFn: () => api.post(`/finance/estimates/${id}/send`).then((r) => r.data.data),
-        onSuccess: (res: { url: string | null }) => {
+        onSuccess: (res: { url: string | null; delivery?: { sent: boolean; notSentReason?: string } }) => {
             invalidate();
+            if (res.delivery && !res.delivery.sent) {
+                setUndelivered({ reason: res.delivery.notSentReason ?? "Nothing was sent.", url: res.url });
+                toast({ title: "The customer did not get this quote", description: res.delivery.notSentReason, variant: "destructive" });
+                return;
+            }
+            setUndelivered(null);
             toast({
                 title: "Quote sent",
                 description: res.url ? `Approval link: ${res.url}` : "Customer notified.",
@@ -204,6 +211,29 @@ export default function EstimateDetailPage() {
                 <ArrowLeft className="h-4 w-4" />
                 Back to quotes
             </Link>
+
+            {undelivered && (
+                <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                    <p className="font-medium">The customer did not get this quote. {undelivered.reason}</p>
+                    {undelivered.url && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <span>You can also give them this link yourself:</span>
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                    navigator.clipboard
+                                        .writeText(undelivered.url!)
+                                        .then(() => toast({ title: "Link copied" }))
+                                        .catch(() => toast({ title: "Copy this link", description: undelivered.url! }))
+                                }
+                            >
+                                Copy quote link
+                            </Button>
+                        </div>
+                    )}
+                </div>
+            )}
 
             <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
                 <div>

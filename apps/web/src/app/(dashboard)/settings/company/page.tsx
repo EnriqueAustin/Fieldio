@@ -51,7 +51,7 @@ const companySchema = z.object({
         billing: z.object({
             taxLabel: z.string().min(1),
             taxRate: z.coerce.number().min(0).max(100),
-            taxNumber: z.string().optional(),
+            taxNumber: z.string().trim().optional(),
             invoiceHeading: z.string().min(1),
             invoicePrefix: z.string().regex(/^[A-Z0-9]{1,10}$/, "Use 1–10 upper-case letters or digits (e.g. INV)"),
             companyRegistrationNumber: z.string().optional(),
@@ -262,7 +262,7 @@ export default function CompanySettingsPage() {
                                 <Input id="taxRate" type="number" step="0.01" {...register("settings.billing.taxRate")} />
                             </div>
                             <div className="space-y-2">
-                                <Label htmlFor="taxNumber">Tax Number</Label>
+                                <Label htmlFor="taxNumber">VAT number</Label>
                                 <Input id="taxNumber" {...register("settings.billing.taxNumber")} />
                             </div>
                             <div className="space-y-2">

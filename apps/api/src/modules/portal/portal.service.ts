@@ -150,7 +150,8 @@ const toPortalMessaging = (c: { messagingOptOutAt: Date | null; emailOptOutAt: D
 });
 
 export const portalService = {
-    generatePortalLink: async (customerId: string, companyId: string) => {
+    /** With a quote id, the link opens straight on that quote. */
+    generatePortalLink: async (customerId: string, companyId: string, estimateId?: string) => {
         const customer = await prisma.customer.findFirst({
             where: { id: customerId, companyId, deletedAt: null },
         });
@@ -163,7 +164,8 @@ export const portalService = {
             data: { companyId, customerId, token, expiresAt },
         });
 
-        return { url: `${config.WEB_URL}/portal/${token}`, token, expiresAt };
+        const url = `${config.WEB_URL}/portal/${token}${estimateId ? `?quote=${estimateId}` : ''}`;
+        return { url, token, expiresAt };
     },
 
     /** Ends every live link for this customer; opening one then shows the "expired" page with contact details. */

@@ -30,13 +30,22 @@ const customerTypeSchema = z.enum(["RESIDENTIAL", "COMMERCIAL", "BODY_CORPORATE"
 const paymentTermsSchema = z.number().int().min(0).max(365).nullable().optional();
 const contactPersonSchema = z.string().trim().max(200).optional().nullable();
 
+// Any country's number, landlines included, but it must be one that can be phoned.
+const phoneSchema = z
+  .string()
+  .trim()
+  .refine((v) => {
+    const digits = v.replace(/\D/g, "").length;
+    return v === "" || (/^[+(\d][\d\s()./-]*$/.test(v) && digits >= 9 && digits <= 15);
+  }, "Enter a full phone number, like 082 123 4567");
+
 const createCustomerSchema = z.object({
   name: z.string().min(2),
   customerType: customerTypeSchema.optional(),
   contactPerson: contactPersonSchema,
   paymentTermsDays: paymentTermsSchema,
   email: z.string().email().optional().or(z.literal("")),
-  phone: z.string().optional(),
+  phone: phoneSchema.optional(),
   notes: z.string().optional(),
   vatNumber: vatNumberSchema,
   billingAddress: billingAddressSchema,
@@ -55,7 +64,7 @@ const updateCustomerSchema = z.object({
   name: z.string().min(2).optional(),
   // email / phone accept null so the office can clear them from the edit form.
   email: z.string().email().optional().or(z.literal("")).nullable(),
-  phone: z.string().optional().nullable(),
+  phone: phoneSchema.optional().nullable(),
   notes: z.string().optional().nullable(),
   vatNumber: vatNumberSchema,
   billingAddress: billingAddressSchema,

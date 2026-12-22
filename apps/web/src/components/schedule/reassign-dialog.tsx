@@ -76,6 +76,13 @@ export function ReassignDialog({
     const timeMoved =
         Boolean(currentStart) && Boolean(scheduledStart) && scheduledStart !== toLocalInput(currentStart);
 
+    // The visit keeps its length when its start moves; otherwise an earlier start stretches it over days.
+    const moveStart = (value: string) => {
+        const length = new Date(scheduledEnd).getTime() - new Date(scheduledStart).getTime();
+        if (value && length > 0) setScheduledEnd(toLocalInput(new Date(new Date(value).getTime() + length).toISOString()));
+        setScheduledStart(value);
+    };
+
     const invalidRange =
         Boolean(scheduledStart) &&
         Boolean(scheduledEnd) &&
@@ -215,7 +222,7 @@ export function ReassignDialog({
                                 id="re-start"
                                 type="datetime-local"
                                 value={scheduledStart}
-                                onChange={(e) => setScheduledStart(e.target.value)}
+                                onChange={(e) => moveStart(e.target.value)}
                             />
                         </div>
                         <div className="space-y-2">

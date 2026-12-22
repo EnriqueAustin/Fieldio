@@ -5,6 +5,7 @@ import { Lock, Minus, Package, Plus, Search, Trash2, Wrench } from "lucide-react
 import { Card, CardContent, CardHeader, CardTitle } from "../../ui/card";
 import { Button } from "../../ui/button";
 import type { PriceBookItem, TechnicianJob } from "./types";
+import { NumberInput } from "../../../components/ui/number-input";
 
 interface NewLineItemDraft {
     name: string;
@@ -92,18 +93,16 @@ export function LineItemsCard({
                         </div>
                         <div className="space-y-1">
                             <label className="text-xs font-medium">Qty</label>
-                            <input
-                                type="number"
-                                min="1"
-                                inputMode="numeric"
+                            <NumberInput
+                                min="0"
                                 value={newItem.quantity}
-                                onChange={(e) => setNewItem({ ...newItem, quantity: parseInt(e.target.value) || 1 })}
+                                onChange={(e) => setNewItem({ ...newItem, quantity: Number(e.target.value) })}
                                 className="w-full rounded-lg border border-border px-3 h-11 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                             />
                         </div>
                         <Button
                             onClick={onAddLineItem}
-                            disabled={!newItem.name}
+                            disabled={!newItem.name || !(newItem.quantity > 0)}
                             className="h-11 w-11 shrink-0"
                             aria-label="Add line item"
                         >

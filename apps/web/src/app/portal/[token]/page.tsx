@@ -2,7 +2,7 @@
 
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { FileText, Briefcase, Clock, CheckCircle2, XCircle, AlertCircle, CreditCard, CalendarClock, Wallet, Phone, Mail, ChevronRight } from "lucide-react";
 import { API_BASE, apiErrorMessage, formatDate, quoteRef, rand, telHref } from "./portal-shared";
 import { JobDetailSheet } from "./job-detail-sheet";
@@ -120,6 +120,9 @@ function PortalSignaturePad({ onChange }: { onChange: (value: string | null) => 
     );
 }
 
+type PortalTab = "jobs" | "invoices" | "estimates";
+const TAB_LABELS: Record<PortalTab, string> = { jobs: "Jobs", invoices: "Invoices", estimates: "Quotes" };
+
 interface PortalData {
     company?: { name: string | null; phone: string | null; email: string | null; logoDataUrl: string | null };
     customer: { id: string; name: string; email: string | null; phone: string | null };
@@ -173,7 +176,9 @@ export default function CustomerPortalPage() {
     const [data, setData] = useState<PortalData | null>(null);
     const [error, setError] = useState<{ message: string; company: { name: string | null; phone: string | null; email: string | null } | null } | null>(null);
     const [jobDetailId, setJobDetailId] = useState<string | null>(null);
-    const [tab, setTab] = useState<"jobs" | "invoices" | "estimates">("jobs");
+    // Links to a quote carry its id, so the customer lands on the quote and not on an empty job list.
+    const linkedQuoteId = useSearchParams().get("quote");
+    const [chosenTab, setTab] = useState<PortalTab | null>(linkedQuoteId ? "estimates" : null);
 
     // Quote approval flow state
     const [approvingId, setApprovingId] = useState<string | null>(null);
@@ -189,6 +194,13 @@ export default function CustomerPortalPage() {
     const [decliningId, setDecliningId] = useState<string | null>(null);
     const [declineReason, setDeclineReason] = useState("");
     const [declineNote, setDeclineNote] = useState("");
+
+    const scrolled = useRef(false);
+    const scrollToLinkedQuote = useCallback((el: HTMLDivElement | null) => {
+        if (!el || scrolled.current) return;
+        scrolled.current = true;
+        el.scrollIntoView({ block: "start" });
+    }, []);
 
     const load = useCallback(() => {
         fetch(`${API_BASE}/public/portal/${token}`)
@@ -295,6 +307,8 @@ export default function CustomerPortalPage() {
         </div>
     );
 
+    const tab: PortalTab =
+        chosenTab ?? (data.jobs.length ? "jobs" : data.estimates.length ? "estimates" : data.invoices.length ? "invoices" : "jobs");
     const companyName = data.company?.name ?? null;
     const companyPhone = data.company?.phone ?? null;
     const companyLogo = data.company?.logoDataUrl ?? null;
@@ -351,8 +365,8 @@ export default function CustomerPortalPage() {
                 <div className="flex gap-1 border-b border-border">
                     {(["jobs", "invoices", "estimates"] as const).map(t => (
                         <button key={t} onClick={() => setTab(t)}
-                            className={`px-4 py-2.5 text-sm font-medium border-b-2 transition capitalize ${tab === t ? "border-slate-900 text-slate-900" : "border-transparent text-muted-foreground"}`}>
-                            {t}
+                            className={`px-4 py-2.5 text-sm font-medium border-b-2 transition ${tab === t ? "border-slate-900 text-slate-900" : "border-transparent text-muted-foreground"}`}>
+                            {TAB_LABELS[t]}
                         </button>
                     ))}
                 </div>
@@ -429,7 +443,11 @@ export default function CustomerPortalPage() {
                 {tab === "estimates" && (
                     <div className="space-y-3">
                         {data.estimates.map(est => (
-                            <div key={est.id} className="bg-white rounded-xl border border-border p-5">
+                            <div
+                                key={est.id}
+                                ref={est.id === linkedQuoteId ? scrollToLinkedQuote : undefined}
+                                className="scroll-mt-4 bg-white rounded-xl border border-border p-5"
+                            >
                                 <div className="flex justify-between items-start gap-3">
                                     <div className="min-w-0">
                                         <p className="font-medium">Quote {quoteRef(est)}</p>

@@ -15,8 +15,8 @@ import { CUSTOMER_TYPES, paymentTermsError, parsePaymentTerms } from "../../../.
 
 const customerSchema = z.object({
     name: z.string().min(2, "Name is required"),
-    email: z.string().email().optional().or(z.literal('')),
-    phone: z.string().optional(),
+    email: z.string().trim().email("Enter a full email address, like name@example.co.za").optional().or(z.literal('')),
+    phone: z.string().trim().refine((v) => !v || v.replace(/\D/g, "").length >= 9, "Enter a full phone number, like 082 123 4567").optional(),
     customerType: z.enum(["RESIDENTIAL", "COMMERCIAL", "BODY_CORPORATE"]),
     contactPerson: z.string().max(200).optional(),
     paymentTermsDays: z.string().optional().refine((v) => !paymentTermsError(v), "Enter whole days from 0 to 365, or leave empty"),
@@ -31,9 +31,9 @@ const customerSchema = z.object({
     billingAddress: z.string().optional(),
     property: z.object({
         addressLine1: z.string().min(3, "Address is required"),
-        city: z.string().min(2),
-        state: z.string().min(2),
-        zip: z.string().min(4),
+        city: z.string().trim().min(2, "City or town is required"),
+        state: z.string().trim(),
+        zip: z.string().trim(),
     }),
 });
 
@@ -70,7 +70,7 @@ export default function NewCustomerPage() {
                 </p>
             </div>
 
-            <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+            <form onSubmit={handleSubmit(onSubmit)} noValidate className="space-y-6">
                 <Card>
                     <CardHeader>
                         <CardTitle>Contact Information</CardTitle>
@@ -103,10 +103,12 @@ export default function NewCustomerPage() {
                             <div className="space-y-2">
                                 <Label htmlFor="email">Email</Label>
                                 <Input id="email" type="email" placeholder="john@example.com" {...register("email")} />
+                                {errors.email && <p className="text-sm text-destructive">{errors.email.message}</p>}
                             </div>
                             <div className="space-y-2">
                                 <Label htmlFor="phone">Phone</Label>
                                 <Input id="phone" placeholder="082 123 4567" {...register("phone")} />
+                                {errors.phone && <p className="text-sm text-destructive">{errors.phone.message}</p>}
                             </div>
                         </div>
                     </CardContent>
@@ -158,9 +160,10 @@ export default function NewCustomerPage() {
                             <div className="space-y-2">
                                 <Label htmlFor="city">City</Label>
                                 <Input id="city" placeholder="Johannesburg" {...register("property.city")} />
+                                {errors.property?.city && <p className="text-sm text-destructive">{errors.property.city.message}</p>}
                             </div>
                             <div className="space-y-2">
-                                <Label htmlFor="state">Province / State</Label>
+                                <Label htmlFor="state">Province</Label>
                                 <Input id="state" placeholder="Gauteng" {...register("property.state")} />
                             </div>
                             <div className="space-y-2">
