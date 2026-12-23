@@ -1,3 +1,4 @@
+import { fieldAccess } from '../jobs/field-access';
 import type { Invoice, Prisma } from '@prisma/client';
 import { prisma } from '@fieldio/database';
 import { invoiceMoney } from '../payments/invoice-money';
@@ -104,7 +105,7 @@ export const resyncDraftInTx = async (
     opts: { forPayment?: boolean } = {}
 ): Promise<Invoice | null> => {
     const { companyId } = invoice;
-    if (invoice.status !== 'DRAFT') {
+    if (invoice.status !== 'DRAFT' || !invoice.jobId) {
         throw new AppError('Only a draft invoice can be refreshed from its job', StatusCodes.CONFLICT);
     }
 
@@ -182,15 +183,19 @@ export const invoiceService = {
             if (job.status === 'CANCELED') {
                 throw new AppError('A cancelled job cannot be invoiced', StatusCodes.BAD_REQUEST);
             }
-            if (job.invoice?.status === 'VOID') {
-                throw new AppError(
-                    "This job's invoice was voided; re-invoicing a voided job isn't supported yet",
-                    StatusCodes.BAD_REQUEST
-                );
+            if (job.invoice && job.invoice.status !== 'VOID') {
+                throw new AppError('Job already invoiced', StatusCodes.BAD_REQUEST);
             }
-            if (job.invoice) throw new AppError('Job already invoiced', StatusCodes.BAD_REQUEST);
             const unpriced = await countUnpricedLines(companyId, job.id, job.lineItems.map((li) => li.id));
             if (unpriced > 0) throw new AppError(`${unpricedMessage(unpriced)} before this job can be invoiced`, StatusCodes.CONFLICT);
+
+            // A job has one live invoice; the voided one steps aside and keeps its number and history.
+            if (job.invoice) {
+                await tx.invoice.updateMany({
+                    where: { id: job.invoice.id, companyId, jobId: job.id, status: 'VOID' },
+                    data: { jobId: null, voidedJobId: job.id },
+                });
+            }
 
             const settings = normalizeCompanySettings(job.company.settings);
             const money = buildInvoiceMoney(job.lineItems, settings.billing);
@@ -273,15 +278,7 @@ export const invoiceService = {
         // A technician may only invoice a job assigned to them (or their van) —
         // mirrors the assignment guard used for field line-item mutations.
         if (actor.role === 'TECHNICIAN' && actor.userId) {
-            const isAssigned = job.techId === actor.userId;
-            let isVanMate = false;
-            if (!isAssigned && job.vanId) {
-                const membership = await prisma.vanMember.findFirst({
-                    where: { userId: actor.userId, van: { id: job.vanId, companyId } },
-                });
-                isVanMate = !!membership;
-            }
-            if (!isAssigned && !isVanMate) {
+            if (!(await fieldAccess(job, companyId, actor.userId))) {
                 throw new AppError('You can only invoice jobs assigned to you or your van', StatusCodes.FORBIDDEN);
             }
         }
@@ -291,6 +288,9 @@ export const invoiceService = {
         const existing = await prisma.invoice.findFirst({
             where: { jobId, companyId, deletedAt: null, status: { not: 'VOID' } },
         });
+        if (!existing && actor.role === 'TECHNICIAN' && (await prisma.invoice.findFirst({ where: { jobId, companyId, status: 'VOID' } }))) {
+            throw new AppError("The office voided this job's invoice. Ask them to make the new one.", StatusCodes.CONFLICT);
+        }
         const alreadyInvoiced = !!existing;
         const invoice = existing ?? (await invoiceService.createFromJob(jobId, companyId));
 
@@ -349,7 +349,7 @@ export const invoiceService = {
             include: { job: { include: { customer: true } } },
         });
         if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
-        if (invoice.status === 'VOID') {
+        if (invoice.status === 'VOID' || !invoice.job) {
             throw new AppError('A void invoice cannot be sent', StatusCodes.CONFLICT);
         }
 
@@ -390,7 +390,7 @@ export const invoiceService = {
                 continue;
             }
             const fail = (error: string) => results.push({ id, invoiceNumber: invoice.invoiceNumber, issued: false, error });
-            if (invoice.status !== 'DRAFT') {
+            if (invoice.status !== 'DRAFT' || !invoice.jobId) {
                 fail(`Only draft invoices can be issued (this one is ${invoice.status.toLowerCase()})`);
                 continue;
             }
@@ -432,6 +432,7 @@ export const invoiceService = {
             where: { id, companyId, deletedAt: null },
             include: {
                 company: { select: { settings: true } },
+                voidedJob: { include: { customer: true } },
                 job: {
                     include: {
                         customer: true,
@@ -473,6 +474,8 @@ export const invoiceService = {
             refundedAt: r.refundedAt,
         }));
 
+        const job = (invoice as any).job ?? (invoice as any).voidedJob;
+
         // Office-only detail payload: everything a detail page needs, incl. the
         // buyer snapshot, heading and whether a public pay link exists.
         return {
@@ -480,7 +483,7 @@ export const invoiceService = {
             invoiceNumber: invoice.invoiceNumber,
             status: invoice.status,
             heading,
-            jobId: invoice.jobId,
+            jobId: invoice.jobId ?? invoice.voidedJobId,
             projectId: invoice.projectId,
             items: items.map((line) => ({
                 name: String(line?.name ?? ''),
@@ -511,10 +514,10 @@ export const invoiceService = {
             createdAt: invoice.createdAt ?? null,
             payments,
             refunds,
-            job: { id: (invoice as any).job?.id ?? invoice.jobId, title: (invoice as any).job?.title ?? null },
+            job: { id: job?.id ?? invoice.jobId ?? invoice.voidedJobId, title: job?.title ?? null },
             customer: {
-                id: (invoice as any).job?.customer?.id ?? null,
-                name: (invoice as any).job?.customer?.name ?? invoice.customerName ?? null,
+                id: job?.customer?.id ?? null,
+                name: job?.customer?.name ?? invoice.customerName ?? null,
             },
             payLink: { hasToken: !!(invoice as any).publicToken },
         };
@@ -601,6 +604,7 @@ export const invoiceService = {
                 { customerName: { contains: q, mode: 'insensitive' } },
                 { job: { is: { title: { contains: q, mode: 'insensitive' } } } },
                 { job: { is: { customer: { is: { name: { contains: q, mode: 'insensitive' } } } } } },
+                { voidedJob: { is: { title: { contains: q, mode: 'insensitive' } } } },
             ];
         }
 
@@ -609,15 +613,19 @@ export const invoiceService = {
                 where,
                 skip,
                 take: limit,
-                include: { job: { include: { customer: { select: { name: true } } } } },
+                include: {
+                    job: { include: { customer: { select: { name: true } } } },
+                    voidedJob: { include: { customer: { select: { name: true } } } },
+                },
                 orderBy: { createdAt: 'desc' },
             }),
             prisma.invoice.count({ where }),
         ]);
 
         // Invoices issued before unitCost was dropped from the snapshot still carry it.
-        const listed = items.map((inv) => ({
+        const listed = items.map(({ voidedJob, ...inv }) => ({
             ...inv,
+            job: inv.job ?? voidedJob,
             items: Array.isArray(inv.items)
                 ? inv.items.map((i: any) => {
                       if (!i || typeof i !== 'object') return i;
@@ -637,7 +645,7 @@ export const invoiceService = {
                 companyId,
                 deletedAt: null,
                 status: 'COMPLETED',
-                invoice: { is: null },
+                OR: [{ invoice: { is: null } }, { invoice: { is: { status: 'VOID' } } }],
             },
             include: {
                 customer: { select: { id: true, name: true } },
@@ -682,7 +690,7 @@ export const invoiceService = {
             include: { job: { include: { customer: true } } },
         });
         if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
-        if (['DRAFT', 'VOID', 'PAID'].includes(invoice.status) || Number(invoice.balance) <= 0) {
+        if (!invoice.job || ['DRAFT', 'VOID', 'PAID'].includes(invoice.status) || Number(invoice.balance) <= 0) {
             throw new AppError(
                 `Nothing to chase: this invoice is ${invoice.status === 'DRAFT' ? 'not sent yet' : invoice.status.toLowerCase()}`,
                 StatusCodes.CONFLICT

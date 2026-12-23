@@ -37,7 +37,7 @@ creditNotesRouter.get('/:id', officeRead, catchAsync(async (req: Request, res: R
     res.status(StatusCodes.OK).json({ status: 'success', data: { note } });
 }));
 
-creditNotesRouter.post('/', restrictTo('ADMIN', 'OFFICE', 'ACCOUNTANT'), catchAsync(async (req: Request, res: Response) => {
+creditNotesRouter.post('/', restrictTo('ADMIN', 'OFFICE', 'ACCOUNTANT'), idempotency, catchAsync(async (req: Request, res: Response) => {
     const note = await creditNotesService.create(req.user!.companyId, req.body);
     res.status(StatusCodes.CREATED).json({ status: 'success', data: { note } });
 }));

@@ -1,3 +1,4 @@
+import { invoiceOfCustomer } from '../invoices/of-customer';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
@@ -36,7 +37,7 @@ const gatherStatement = async (
         select: { total: true },
     });
     const priorPayments = await prisma.payment.findMany({
-        where: { companyId, status: 'SUCCEEDED', createdAt: { lt: start }, invoice: { job: { customerId } } },
+        where: { companyId, status: 'SUCCEEDED', createdAt: { lt: start }, invoice: invoiceOfCustomer(customerId) },
         select: { amount: true },
     });
     const priorCredits = await prisma.creditNote.findMany({
@@ -60,7 +61,7 @@ const gatherStatement = async (
         },
     });
     const payments = await prisma.payment.findMany({
-        where: { companyId, status: 'SUCCEEDED', createdAt: inPeriod, invoice: { job: { customerId } } },
+        where: { companyId, status: 'SUCCEEDED', createdAt: inPeriod, invoice: invoiceOfCustomer(customerId) },
         orderBy: { createdAt: 'asc' },
         select: { id: true, amount: true, method: true, createdAt: true, invoiceId: true },
     });

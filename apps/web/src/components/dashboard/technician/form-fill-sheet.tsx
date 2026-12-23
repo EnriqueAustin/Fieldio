@@ -14,10 +14,13 @@ import {
     getSchema,
     type FormField,
     type FormTemplate,
+    type VoidedForm,
 } from "./use-forms";
 
 interface FormFillSheetProps {
     template: FormTemplate;
+    /** Set when this corrects a voided one: its answers are the starting point. */
+    voided?: VoidedForm;
     jobId: string;
     /** False when the template is a CoC and the tech lacks canIssueCoC. */
     canSubmit: boolean;
@@ -116,6 +119,7 @@ function firstProblem(fields: FormField[], values: Record<string, unknown>): str
 /** Full-screen mobile-first form renderer. Touch targets ≥44px, big Submit. */
 export function FormFillSheet({
     template,
+    voided,
     jobId,
     canSubmit,
     isSubmitting,
@@ -129,7 +133,7 @@ export function FormFillSheet({
     const [values, setValues] = useState<Record<string, unknown>>(() => {
         const init: Record<string, unknown> = {};
         fields.forEach((f, i) => {
-            if (f.type !== "section") init[fieldId(f, i)] = initialValue(f);
+            if (f.type !== "section") init[fieldId(f, i)] = voided?.answers[fieldId(f, i)] ?? initialValue(f);
         });
         return init;
     });
@@ -258,6 +262,13 @@ export function FormFillSheet({
             <div className="flex-1 overflow-y-auto px-4 py-4 pb-28">
                 {template.description && (
                     <p className="mb-4 text-sm text-muted-foreground">{template.description}</p>
+                )}
+
+                {voided && (
+                    <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                        The office voided the last one: {voided.reason ?? "ask them why"}. Its answers are filled in below. Correct what
+                        was wrong, then take the photos and signatures again.
+                    </p>
                 )}
 
                 {restricted && !canSubmit && (

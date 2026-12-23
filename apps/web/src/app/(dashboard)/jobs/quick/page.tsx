@@ -184,6 +184,10 @@ export default function QuickJobPage() {
         }));
     }, [searchParams]);
 
+    const durationOf = (templateId: string) =>
+        (templates.find((t) => t.id === templateId)?.defaultDurationMin || DEFAULT_DURATION_MS / 60_000) * 60_000;
+    const endAfter = (start: string, ms: number) => toLocalInput(new Date(new Date(start).getTime() + ms));
+
     const applyTemplate = (templateId: string) => {
         setSelectedTemplateId(templateId);
         const tpl = templates.find((t) => t.id === templateId);
@@ -193,6 +197,7 @@ export default function QuickJobPage() {
             title: f.title || tpl.name,
             description: f.description || tpl.defaultDescription || "",
             priority: tpl.defaultPriority || f.priority,
+            scheduledEnd: f.scheduledStart ? endAfter(f.scheduledStart, durationOf(templateId)) : f.scheduledEnd,
         }));
     };
 
@@ -260,7 +265,7 @@ export default function QuickJobPage() {
         const end = start
             ? form.scheduledEnd
                 ? new Date(form.scheduledEnd)
-                : new Date(start.getTime() + DEFAULT_DURATION_MS)
+                : new Date(start.getTime() + durationOf(selectedTemplateId))
             : null;
         if (start && end && end <= start) {
             setError("Scheduled end must be after the start.");
@@ -328,12 +333,6 @@ export default function QuickJobPage() {
                     </p>
                 </div>
             </div>
-
-            {error && (
-                <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-                    {error}
-                </div>
-            )}
 
             <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
             <div className="space-y-6">
@@ -610,14 +609,14 @@ export default function QuickJobPage() {
                             onChange={(e) => {
                                 const value = e.target.value;
                                 setForm((prev) => {
-                                    const start = value ? new Date(value) : null;
-                                    const end = prev.scheduledEnd ? new Date(prev.scheduledEnd) : null;
-                                    // Keep the end after the start (default one hour).
-                                    const scheduledEnd =
-                                        start && (!end || end <= start)
-                                            ? toLocalInput(new Date(start.getTime() + DEFAULT_DURATION_MS))
-                                            : prev.scheduledEnd;
-                                    return { ...prev, scheduledStart: value, scheduledEnd: value ? scheduledEnd : "" };
+                                    if (!value) return { ...prev, scheduledStart: "", scheduledEnd: "" };
+                                    // The visit keeps its length when its start moves.
+                                    const length = new Date(prev.scheduledEnd).getTime() - new Date(prev.scheduledStart).getTime();
+                                    return {
+                                        ...prev,
+                                        scheduledStart: value,
+                                        scheduledEnd: endAfter(value, length > 0 ? length : durationOf(selectedTemplateId)),
+                                    };
                                 });
                             }}
                         />
@@ -638,6 +637,12 @@ export default function QuickJobPage() {
 
             </div>
             </div>
+
+            {error && (
+                <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                    {error}
+                </div>
+            )}
 
             <div className="flex items-center gap-3">
                 <Button

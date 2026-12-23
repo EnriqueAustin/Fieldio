@@ -132,14 +132,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
                 mutations: {
                     // Default networkMode: mutations fired offline are paused,
                     // persisted, and resumed automatically on reconnect.
-                    // Keep retrying a field action for as long as the failure is
-                    // transient (network/timeout/5xx/429) — a tech's edit must not
-                    // be dropped after a few misses — but stop immediately on a 4xx
-                    // (the server rejected it; retrying can't fix that).
-                    retry: (_failureCount, error) => isRetryableError(error),
-                    // Capped exponential backoff: 1s, 2s, 4s … up to 60s, so a long
-                    // outage doesn't hammer the API the instant signal flickers.
-                    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 60_000),
+                    // Office saves are not repeated on their own: after a lost reply the first
+                    // one may have gone through, and most of them carry no Idempotency-Key.
+                    // Field actions set their own endless retry in registerOfflineMutationDefaults.
+                    retry: false,
                 },
             },
         });

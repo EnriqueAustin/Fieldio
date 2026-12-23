@@ -5,6 +5,7 @@ import { expensesController } from '../modules/expenses/expenses.controller';
 import { propertyController } from '../modules/properties/properties.controller';
 import { requireUser, restrictTo } from '../middleware/auth';
 import { idempotency } from '../middleware/idempotency';
+import { tapTime } from '../middleware/tap-time';
 import { catchAsync } from '../utils/catchAsync';
 
 export const operationsRouter = Router();
@@ -29,6 +30,7 @@ operationsRouter.post(
     // Field write — offline-queued, so it carries an Idempotency-Key.
     idempotency,
     receiptUpload.single('receipt'),
+    tapTime,
     catchAsync(expensesController.create)
 );
 // Expense amounts are costs; techs submit receipts but don't read the ledger back.

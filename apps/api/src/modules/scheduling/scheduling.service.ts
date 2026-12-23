@@ -20,6 +20,7 @@ import { normalizeCompanySettings } from '../company/company-settings';
 import { latestFixForJob } from '../tracking/job-location';
 import { estimateEtaMinutes, haversineKm, type GeoPoint } from '../../utils/eta';
 import { jobPushLink, jobRemovedPushLink } from '../../utils/push-link';
+import { recordCrewRemoved } from '../jobs/field-access';
 import { previousAssignees } from '../../utils/reassignment';
 
 const createJobSchema = z.object({
@@ -43,8 +44,8 @@ const updateJobScheduleSchema = z.object({
     vanId: z.string().optional().nullable(),
     // Book over a clash. The controller restricts this to office roles.
     allowOverlap: z.boolean().optional().default(false),
-    // Text the customer when the visit time moves; opt-in, ignored for tech-only swaps.
-    notifyCustomer: z.boolean().optional().default(false),
+    // A moved visit is only announced when this is true; a first booking unless it is false.
+    notifyCustomer: z.boolean().optional(),
 });
 
 /** Company-scoped assignee checks shared by create + reschedule. */
@@ -400,6 +401,21 @@ async function notifyCustomerOfReschedule(
     }
 }
 
+const isBooked = (job: AssignmentSnapshot) => !!job.scheduledStart && !!(job.techId || job.vanId);
+
+/** The confirmation Quick Job sends, for a visit that gets its time and person on the board. Best-effort. */
+async function notifyCustomerOfBooking(companyId: string, job: AssignmentSnapshot & { id: string; customerId: string }) {
+    if (!job.scheduledStart || job.scheduledStart.getTime() < Date.now()) return;
+    try {
+        await notificationService.notifyCustomer(job.customerId, companyId, 'APPOINTMENT_REMINDER', {
+            event: 'JOB_BOOKED',
+            when: formatInTimeZone(job.scheduledStart, await getCompanyTimezone(companyId)),
+        });
+    } catch (err) {
+        logger.warn({ jobId: job.id, err: (err as Error).message }, 'Customer booking notification failed');
+    }
+}
+
 // Dispatch-board status → colour, consumed by the web calendar.
 const STATUS_COLORS: Record<string, string> = {
     REQUESTED: '#9ca3af',
@@ -740,7 +756,12 @@ export const schedulingService = {
         });
         await notifyScheduleChange(companyId, updatedJob, job, updatedJob);
         if (overridden.length > 0 && actorUserId) await recordOverride(companyId, jobId, actorUserId, overridden);
-        if (input.notifyCustomer) await notifyCustomerOfReschedule(companyId, job, updatedJob);
+        await recordCrewRemoved(companyId, jobId, job, updatedJob, actorUserId);
+        if (!isBooked(job) && isBooked(updatedJob)) {
+            if (input.notifyCustomer !== false) await notifyCustomerOfBooking(companyId, updatedJob);
+        } else if (input.notifyCustomer) {
+            await notifyCustomerOfReschedule(companyId, job, updatedJob);
+        }
         return updatedJob;
     },
 

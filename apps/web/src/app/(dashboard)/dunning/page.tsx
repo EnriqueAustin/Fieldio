@@ -7,6 +7,7 @@ import { AlertTriangle, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/use-toast";
+import { NumberInput } from "../../../components/ui/number-input";
 
 type Rule = {
   id: string;
@@ -364,8 +365,7 @@ export default function DunningPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-sm space-y-1">
               <span>Days overdue</span>
-              <input
-                type="number"
+              <NumberInput
                 min={1}
                 max={365}
                 className="w-full rounded-md border px-3 py-2"

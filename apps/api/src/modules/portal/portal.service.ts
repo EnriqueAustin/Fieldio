@@ -112,13 +112,24 @@ interface PortalOptionRow {
     accepted: boolean;
 }
 
+/** Identifies exactly what the customer is looking at, so a signature can't land on a quote that has since changed. */
+function quoteRevision(shown: { items: unknown; options: Array<{ id: string; name: string; description: string | null; items: unknown; total: unknown }> }) {
+    const { total, subtotal, tax } = shown as { total?: unknown; subtotal?: unknown; tax?: unknown };
+    const options = shown.options.map((o) => [o.id, o.name, o.description, o.items, String(o.total)]);
+    const terms = JSON.stringify([String(total), String(subtotal), String(tax), shown.items, options]);
+    return crypto.createHash('sha256').update(terms).digest('hex').slice(0, 32);
+}
+
+const QUOTE_CHANGED = 'This quote was just updated. Please reload it to see the latest prices.';
+
 function toPortalEstimate<T extends { items: unknown; EstimateOption?: PortalOptionRow[] }>(estimate: T) {
     const { EstimateOption, ...rest } = estimate;
-    return {
+    const shown = {
         ...rest,
         items: customerQuoteLines(rest.items),
         options: (EstimateOption ?? []).map((o) => ({ ...o, items: customerQuoteLines(o.items) })),
     };
+    return { ...shown, revision: quoteRevision(shown) };
 }
 
 const PORTAL_FINANCING_APPLICATION_SELECT = {
@@ -150,7 +161,8 @@ const toPortalMessaging = (c: { messagingOptOutAt: Date | null; emailOptOutAt: D
 });
 
 export const portalService = {
-    generatePortalLink: async (customerId: string, companyId: string) => {
+    /** With a quote id, the link opens straight on that quote. */
+    generatePortalLink: async (customerId: string, companyId: string, estimateId?: string) => {
         const customer = await prisma.customer.findFirst({
             where: { id: customerId, companyId, deletedAt: null },
         });
@@ -163,7 +175,8 @@ export const portalService = {
             data: { companyId, customerId, token, expiresAt },
         });
 
-        return { url: `${config.WEB_URL}/portal/${token}`, token, expiresAt };
+        const url = `${config.WEB_URL}/portal/${token}${estimateId ? `?quote=${estimateId}` : ''}`;
+        return { url, token, expiresAt };
     },
 
     /** Ends every live link for this customer; opening one then shows the "expired" page with contact details. */
@@ -589,11 +602,12 @@ export const portalService = {
         }
     },
 
-    approveEstimateViaPortal: async (token: string, estimateId: string, signerName: string, signatureUrl: string) => {
+    approveEstimateViaPortal: async (token: string, estimateId: string, signerName: string, signatureUrl: string, revision?: string) => {
         const { customerId, companyId, customer } = await portalService.validateToken(token);
 
         const estimate = await prisma.estimate.findFirst({
             where: { id: estimateId, customerId, companyId },
+            select: { ...PORTAL_ESTIMATE_SELECT, updatedAt: true },
         });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
         if (isQuoteExpired(estimate)) {
@@ -602,11 +616,14 @@ export const portalService = {
         if (estimate.status !== 'SENT') {
             throw new AppError('Estimate cannot be approved', StatusCodes.BAD_REQUEST);
         }
+        if (revision && revision !== toPortalEstimate(estimate).revision) {
+            throw new AppError(QUOTE_CHANGED, StatusCodes.CONFLICT);
+        }
 
         // Conditional: if the office re-priced it (back to DRAFT) since the page
         // loaded, the customer must not sign the new prices unseen.
         const written = await prisma.estimate.updateMany({
-            where: { id: estimateId, companyId, status: 'SENT' },
+            where: { id: estimateId, companyId, status: 'SENT', updatedAt: estimate.updatedAt },
             data: {
                 status: 'APPROVED',
                 signerName,
@@ -616,7 +633,7 @@ export const portalService = {
             },
         });
         if (written.count === 0) {
-            throw new AppError('This quote was just updated. Please reload it to see the latest prices.', StatusCodes.CONFLICT);
+            throw new AppError(QUOTE_CHANGED, StatusCodes.CONFLICT);
         }
         await estimateService.createJobOnApproval(estimateId, companyId, { notifyStaffIfManual: true, customerName: customer.name });
         const updated = await prisma.estimate.findFirst({

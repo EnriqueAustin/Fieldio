@@ -6,7 +6,7 @@ import { AppError } from '../../middleware/error';
 import { storageService, isStorageConfigured } from '../../services/storage.service';
 import { signPhotoList, signPhotoUrls } from '../../services/photo-urls';
 import { socketService } from '../../services/socket.service';
-import { isAssignedToJob } from '../tracking/job-location';
+import { fieldAccess } from './field-access';
 import { markupSchema, photoTagSchema, renderMarkup } from './photo-markup';
 import { readAnswers } from '../digital-forms/submission-meta';
 
@@ -26,9 +26,9 @@ function validateImageMagicBytes(buffer: Buffer): boolean {
 }
 
 /** Office roles may work on any job's photos; a technician only on jobs they are assigned to. */
-async function assertCanWorkOnJob(req: Request, job: { companyId: string; techId: string | null; vanId: string | null }) {
+async function assertCanWorkOnJob(req: Request, job: { id: string; companyId: string; techId: string | null; vanId: string | null }) {
     if (req.user!.role !== 'TECHNICIAN') return;
-    if (!(await isAssignedToJob(job, req.user!.userId))) {
+    if (!(await fieldAccess(job, job.companyId, req.user!.userId))) {
         throw new AppError('This job is no longer assigned to you', StatusCodes.FORBIDDEN);
     }
 }

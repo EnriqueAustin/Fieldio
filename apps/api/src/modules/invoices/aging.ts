@@ -116,11 +116,11 @@ export async function getAgedDebtors(companyId: string, now = new Date()) {
     },
   });
   return summarizeAging(
-    invoices.map((i) => ({
+    invoices.flatMap((i) => i.job ? [{
       balance: Number(i.balance),
       dueDate: i.dueDate,
       customer: i.job.customer,
-    })),
+    }] : []),
     now,
   );
 }

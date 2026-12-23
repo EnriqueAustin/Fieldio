@@ -110,6 +110,22 @@
       "env": {
         "NEXT_DIST_DIR": ".next-qa"
       }
+    },
+    {
+      "name": "qa-full-week",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["scripts/qa-full-week/stack.mjs", "0"],
+      "port": 3030,
+      "autoPort": false,
+      "cwd": "apps/web"
+    },
+    {
+      "name": "qa-full-week-lanes",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["scripts/qa-full-week/stack.mjs", "4", "6"],
+      "port": 3034,
+      "autoPort": false,
+      "cwd": "apps/web"
     }
   ]
 }

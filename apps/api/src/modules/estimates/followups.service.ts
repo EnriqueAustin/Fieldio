@@ -2,7 +2,7 @@ import { writableCompany } from '../plans/plan';
 import { prisma } from '@fieldio/database';
 import { logger } from '../../utils/logger';
 import { notificationService } from '../../services/notifications/notification.service';
-import { config } from '../../config/env';
+import { portalService } from '../portal/portal.service';
 import { expireStaleQuotes } from './quote-expiry';
 import { quoteRef } from '../../utils/doc-numbers';
 
@@ -33,8 +33,7 @@ export const estimateFollowupsService = {
             if (daysSinceLast < nextThreshold) continue;
 
             try {
-                const token = est.publicToken;
-                const viewUrl = token ? `${config.WEB_URL}/estimate/${token}` : `${config.WEB_URL}/estimates/${est.id}`;
+                const { url: viewUrl } = await portalService.generatePortalLink(est.customerId, est.companyId, est.id);
                 await notificationService.notifyCustomer(est.customerId, est.companyId, 'ESTIMATE_SENT', {
                     estimateId: est.id,
                     quoteNumber: quoteRef(est),

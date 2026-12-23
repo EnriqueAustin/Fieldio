@@ -144,7 +144,7 @@ describe('POST /finance/jobs/:jobId/field-invoice', () => {
             .post('/finance/jobs/job_1/field-invoice')
             .set('Authorization', authHeader({ role: 'TECHNICIAN', userId: TECH }))
             .send({});
-        expect(res.status).toBe(400);
+        expect(res.status).toBe(409);
         expect(res.body.message ?? res.body.error?.message).toMatch(/voided/);
     });
 

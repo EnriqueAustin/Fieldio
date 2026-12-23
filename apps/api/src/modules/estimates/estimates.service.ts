@@ -1,11 +1,11 @@
+import { fieldAccess } from '../jobs/field-access';
 import { prisma } from '@fieldio/database';
-import { isAssignedToJob } from '../tracking/job-location';
 import { assertSignatureSource } from '../../services/stored-file';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 import { portalService } from '../portal/portal.service';
-import { notificationService } from '../../services/notifications/notification.service';
+import { notificationService, type CustomerDelivery } from '../../services/notifications/notification.service';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { withUnitCosts } from '../jobs/jobs.service';
 import { addTemplateChecklistToJob, findJobTemplateForCompany } from '../job-templates/job-templates.service';
@@ -72,6 +72,23 @@ const createEstimateSchema = z.object({
     templateId: z.string().uuid().nullable().optional(),
 });
 
+const NEGATIVE_LINE = "A quote line can't have a negative price or quantity. Lower the price of the line instead.";
+
+/** Lines are saved as sent on create, so amounts that would add up wrong are refused here. */
+function assertQuoteLines(items: unknown[]) {
+    for (const line of items as { quantity?: unknown; unitPrice?: unknown }[]) {
+        if (Number(line?.quantity ?? 1) < 0 || Number(line?.unitPrice ?? 0) < 0) {
+            throw new AppError(NEGATIVE_LINE, StatusCodes.BAD_REQUEST);
+        }
+    }
+}
+
+const assertNotPast = (validUntil?: string | null) => {
+    if (validUntil && new Date(validUntil).getTime() < Date.now() - 86_400_000) {
+        throw new AppError('Valid-until date is in the past', StatusCodes.BAD_REQUEST);
+    }
+};
+
 const EDITABLE_STATUSES = ['DRAFT', 'SENT', 'EXPIRED'] as const;
 
 /** Lines and prices change only before the customer accepts and before a job exists. */
@@ -90,7 +107,7 @@ const updateEstimateSchema = z.object({
             z.object({
                 name: z.string().trim().min(1).max(200),
                 quantity: z.number().positive().max(100000),
-                unitPrice: z.number().min(0).max(100_000_000),
+                unitPrice: z.number().min(0, NEGATIVE_LINE).max(100_000_000),
                 type: z.enum(['SERVICE', 'MATERIAL', 'LABOR']).default('SERVICE'),
                 priceBookItemId: z.string().nullable().optional(),
             }),
@@ -109,7 +126,7 @@ const fieldEstimateSchema = z.object({
     items: z.array(z.object({
         priceBookItemId: z.string().optional(),
         name: z.string().min(1),
-        quantity: z.number().min(1).default(1),
+        quantity: z.number().positive().default(1),
         type: z.enum(['SERVICE', 'MATERIAL', 'LABOR']).default('SERVICE'),
     })).min(1),
     validUntil: z.string().optional(),
@@ -220,6 +237,8 @@ export const estimateService = {
     create: async (companyId: string, rawInput: z.infer<typeof createEstimateSchema>) => {
         // Validate the body first so a missing customerId is a 400, not a 500.
         const input = createEstimateSchema.parse(rawInput);
+        assertQuoteLines(input.items);
+        assertNotPast(input.validUntil);
         await assertEstimateRefsInCompany(companyId, input);
         if (input.templateId) await findJobTemplateForCompany(prisma, companyId, input.templateId);
         const settings = await loadCompanySettings(companyId);
@@ -257,9 +276,7 @@ export const estimateService = {
         const estimate = await prisma.estimate.findFirst({ where: { id, companyId } });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
         assertQuoteEditable(estimate);
-        if (input.validUntil && new Date(input.validUntil).getTime() < Date.now() - 86_400_000) {
-            throw new AppError('Valid-until date is in the past', StatusCodes.BAD_REQUEST);
-        }
+        assertNotPast(input.validUntil);
         if (input.templateId && input.templateId !== estimate.templateId) {
             await findJobTemplateForCompany(prisma, companyId, input.templateId);
         }
@@ -299,7 +316,7 @@ export const estimateService = {
 
         const job = await prisma.job.findFirst({
             where: { id: parsed.jobId, companyId, deletedAt: null },
-            select: { companyId: true, customerId: true, projectId: true, templateId: true, techId: true, vanId: true },
+            select: { id: true, companyId: true, customerId: true, projectId: true, templateId: true, techId: true, vanId: true },
         });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
@@ -314,7 +331,7 @@ export const estimateService = {
                     StatusCodes.FORBIDDEN
                 );
             }
-            if (!userId || !(await isAssignedToJob(job, userId))) {
+            if (!userId || !(await fieldAccess(job, companyId, userId))) {
                 throw new AppError('You can only quote on jobs assigned to you or your van', StatusCodes.FORBIDDEN);
             }
         }
@@ -368,7 +385,7 @@ export const estimateService = {
 
         // Best-effort: hand the customer a portal link they can approve from.
         try {
-            const link = await portalService.generatePortalLink(job.customerId, companyId);
+            const link = await portalService.generatePortalLink(job.customerId, companyId, estimate.id);
             await notificationService.notifyCustomer(job.customerId, companyId, 'ESTIMATE_SENT', {
                 estimateId: estimate.id,
                 quoteNumber: quoteRef(estimate),
@@ -430,10 +447,11 @@ export const estimateService = {
 
         // Best-effort notification — the quote status change is already persisted.
         let url: string | null = null;
+        let delivery: CustomerDelivery = { channels: [], skipped: 'failed' };
         try {
-            const link = await portalService.generatePortalLink(estimate.customerId, companyId);
+            const link = await portalService.generatePortalLink(estimate.customerId, companyId, estimate.id);
             url = link.url;
-            await notificationService.notifyCustomer(estimate.customerId, companyId, 'ESTIMATE_SENT', {
+            delivery = await notificationService.notifyCustomer(estimate.customerId, companyId, 'ESTIMATE_SENT', {
                 estimateId: estimate.id,
                 quoteNumber: quoteRef(estimate),
                 total: Number(estimate.total),
@@ -443,7 +461,7 @@ export const estimateService = {
             /* non-blocking */
         }
 
-        return { estimate: updated, url };
+        return { estimate: updated, url, delivery };
     },
 
     decline: async (id: string, companyId: string, why: { reason?: string; note?: string } = {}) => {
@@ -626,6 +644,7 @@ export const estimateService = {
 
     addOption: async (estimateId: string, companyId: string, input: z.infer<typeof createEstimateOptionSchema>) => {
         const parsed = createEstimateOptionSchema.parse(input);
+        assertQuoteLines(parsed.items);
         const estimate = await prisma.estimate.findFirst({ where: { id: estimateId, companyId } });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
         assertQuoteEditable(estimate);

@@ -110,7 +110,7 @@ export function useJobPhotos() {
         await api.post(`/media/jobs/${photo.jobId}/photos`, formData, {
             // Phone uploads over patchy cellular can exceed the default 20s.
             timeout: 120000,
-            headers: idempotencyHeaders(id),
+            headers: idempotencyHeaders(id, photo.createdAt),
         });
         await delPhotoBlob(id);
     }, []);

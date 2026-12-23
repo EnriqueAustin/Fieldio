@@ -38,6 +38,10 @@ export interface CertificateModel {
     title: string;
     isRecord: boolean;
     certificateNumber: string | null;
+    /** Set when the office withdrew it: the document must never pass for a valid one. */
+    voided: { on: string; reason: string } | null;
+    /** What this one takes the place of, when an earlier one was voided. */
+    replaces: string | null;
     company: { name: string; lines: string[]; logo?: Buffer | null };
     details: Array<{ label: string; value: string }>;
     sections: CertificateSection[];
@@ -53,7 +57,11 @@ export interface CertificateSource {
         createdAt: Date | string;
         data: unknown;
         signatureUrl?: string | null;
+        voidedAt?: Date | string | null;
+        voidReason?: string | null;
     };
+    /** The voided submission this one was issued in place of. */
+    replaced?: { createdAt: Date | string; data: unknown } | null;
     templateName: string;
     /** Live template schema; the submission's snapshot wins when present. */
     liveSchema: unknown;
@@ -186,6 +194,15 @@ export function buildCertificateModel(src: CertificateSource, images: ImageMap):
         title: schema.certificateTitle || templateName,
         isRecord: schema.kind === 'record' || Boolean(schema.requiresCoc),
         certificateNumber: answerForRole(schema, answers, 'certificateNumber'),
+        voided: src.submission.voidedAt
+            ? { on: formatDateInTimeZone(src.submission.voidedAt, tz, locale), reason: src.submission.voidReason ?? '' }
+            : null,
+        replaces: src.replaced
+            ? [
+                  answerForRole(schemaForSubmission(src.replaced.data, src.liveSchema), readAnswers(src.replaced.data), 'certificateNumber'),
+                  `issued ${formatDateInTimeZone(src.replaced.createdAt, tz, locale)}`,
+              ].filter(Boolean).join(', ')
+            : null,
         company: { name: src.company.name, lines: companyLines, logo: logoBuffer(settings) },
         details,
         sections,
@@ -348,6 +365,16 @@ export function renderCertificatePdf(model: CertificateModel): Promise<Buffer> {
         doc.y += 12;
 
         // --- Title ---
+        if (model.voided) {
+            const text = pdfText(`Withdrawn on ${model.voided.on} and no longer valid. Reason: ${model.voided.reason}`);
+            doc.font('Helvetica').fontSize(9.5);
+            const h = doc.heightOfString(text, { width: WIDTH - 20 }) + 38;
+            const y = doc.y;
+            doc.rect(LEFT, y, WIDTH, h).fillAndStroke('#fef2f2', '#b91c1c');
+            doc.font('Helvetica-Bold').fontSize(15).fillColor('#b91c1c').text('VOID', LEFT + 10, y + 9, { width: WIDTH - 20 });
+            doc.font('Helvetica').fontSize(9.5).text(text, LEFT + 10, y + 28, { width: WIDTH - 20 });
+            doc.y = y + h + 12;
+        }
         doc.font('Helvetica-Bold').fontSize(15).fillColor(INK).text(pdfText(model.title), LEFT, doc.y, { width: WIDTH });
         if (model.isRecord) {
             doc.moveDown(0.2);
@@ -356,6 +383,10 @@ export function renderCertificatePdf(model: CertificateModel): Promise<Buffer> {
                     'certificate is identified by the certificate number above.',
                 { width: WIDTH },
             );
+        }
+        if (model.replaces) {
+            doc.moveDown(0.2);
+            doc.font('Helvetica').fontSize(9.5).fillColor(INK).text(pdfText(`Replaces the voided certificate: ${model.replaces}`), LEFT, doc.y, { width: WIDTH });
         }
         doc.moveDown(0.8);
 
@@ -554,7 +585,7 @@ export function renderCertificatePdf(model: CertificateModel): Promise<Buffer> {
             const bottom = doc.page.margins.bottom;
             doc.page.margins.bottom = 0; // writing below the margin must not add a page
             doc.font('Helvetica').fontSize(7.5).fillColor('#94a3b8').text(
-                pdfText(`${model.footer} · Page ${i - range.start + 1} of ${range.count}`),
+                pdfText(`${model.voided ? 'VOID · ' : ''}${model.footer} · Page ${i - range.start + 1} of ${range.count}`),
                 LEFT,
                 805,
                 { width: WIDTH, align: 'center', lineBreak: false },
@@ -590,6 +621,9 @@ export async function loadCertificateSource(submissionId: string, companyId: str
         }),
     ]);
 
+    const replaced = submission.replacesId
+        ? await prisma.digitalFormSubmission.findFirst({ where: { id: submission.replacesId, companyId }, select: { createdAt: true, data: true } })
+        : null;
     const customerId = submission.customerId ?? job?.customerId ?? null;
     const [customer, property] = await Promise.all([
         customerId
@@ -605,6 +639,7 @@ export async function loadCertificateSource(submissionId: string, companyId: str
 
     const source: CertificateSource = {
         submission,
+        replaced,
         templateName: template?.name ?? 'Form',
         liveSchema: template?.schema ?? {},
         company: { name: company?.name ?? '', settings: company?.settings ?? null },
@@ -623,6 +658,6 @@ export async function generateCertificatePdf(source: CertificateSource) {
     const images = await loadCertificateImages(source.submission, source.liveSchema);
     const model = buildCertificateModel(source, images);
     const buffer = await renderCertificatePdf(model);
-    const fileName = `${safeFileName(model.certificateNumber ? `CoC-${model.certificateNumber}` : `certificate-${source.submission.id.slice(0, 8)}`)}.pdf`;
+    const fileName = `${model.voided ? 'VOID-' : ''}${safeFileName(model.certificateNumber ? `CoC-${model.certificateNumber}` : `certificate-${source.submission.id.slice(0, 8)}`)}.pdf`;
     return { buffer, fileName, model };
 }

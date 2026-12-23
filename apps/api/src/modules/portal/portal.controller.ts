@@ -49,6 +49,7 @@ export const portalController = {
       .object({
         signerName: z.string().min(1).max(200),
         signatureUrl: signatureUrlSchema,
+        revision: z.string().max(64).optional(),
       })
       .parse(req.body);
 
@@ -57,6 +58,7 @@ export const portalController = {
       req.params.estimateId,
       body.signerName,
       body.signatureUrl,
+      body.revision,
     );
     res.status(StatusCodes.OK).json({ status: "success", data: { estimate } });
   },

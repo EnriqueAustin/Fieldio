@@ -85,6 +85,7 @@ export function FormsCard({ jobId }: FormsCardProps) {
                         const schema = getSchema(t);
                         const submission = forms.submissionByTemplate.get(t.id);
                         const submitted = !!submission;
+                        const voided = submitted ? undefined : forms.voidedByTemplate.get(t.id);
                         // A queued (offline) submission exists but hasn't synced — block
                         // re-submit so a second tap can't create a duplicate CoC.
                         const queued = Boolean(submission?.pending);
@@ -103,7 +104,7 @@ export function FormsCard({ jobId }: FormsCardProps) {
                                     disabled={queued}
                                     onClick={queued ? undefined : () => openTemplate(t)}
                                     className={`flex min-h-[56px] w-full items-center gap-3 rounded-xl border p-3.5 text-left transition active:scale-[0.99] disabled:cursor-default disabled:opacity-90 ${
-                                        gatingPending ? "border-amber-300 bg-amber-50" : "hover:bg-slate-50"
+                                        gatingPending || voided ? "border-amber-300 bg-amber-50" : "hover:bg-slate-50"
                                     }`}
                                 >
                                     <span className="shrink-0">
@@ -136,6 +137,8 @@ export function FormsCard({ jobId }: FormsCardProps) {
                                                 ? "Saved — will send when online"
                                                 : submitted && submission
                                                 ? `Submitted ${format(new Date(submission.createdAt), "d MMM yyyy, HH:mm")}`
+                                                : voided
+                                                ? `The office voided the last one: ${voided.reason ?? "ask them why"}. Fill it in again.`
                                                 : locked
                                                 ? "Restricted — tap to see who can issue it"
                                                 : requiredForCompletion
@@ -188,6 +191,7 @@ export function FormsCard({ jobId }: FormsCardProps) {
             {active && (
                 <FormFillSheet
                     template={active}
+                    voided={forms.voidedByTemplate.get(active.id)}
                     jobId={jobId}
                     canSubmit={canSubmitTemplate(active)}
                     isSubmitting={forms.isSubmitting}

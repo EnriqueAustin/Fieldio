@@ -1,6 +1,7 @@
 import { StatusCodes } from 'http-status-codes';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@fieldio/database';
+import { config } from '../../config/env';
 import { AppError } from '../../middleware/error';
 import { PLANS, isReadOnly } from './plan';
 
@@ -32,6 +33,7 @@ export const plansService = {
         if (!includePlan) return { readOnly };
         return {
             readOnly,
+            contact: { email: config.FIELDIO_CONTACT_EMAIL ?? null, phone: config.FIELDIO_CONTACT_PHONE ?? null },
             status: company.billingStatus,
             planName: company.plan ? PLANS[company.plan].name : null,
             trialEndsAt: company.billingStatus === 'TRIAL' ? company.trialEndsAt : null,

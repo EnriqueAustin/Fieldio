@@ -887,9 +887,9 @@ export default function JobDetailPage() {
                                                         <Label>Quantity</Label>
                                                         <Input
                                                             type="number"
-                                                            min="1"
+                                                            min="0"
                                                             value={newLineItem.quantity}
-                                                            onChange={(e) => setNewLineItem({ ...newLineItem, quantity: parseInt(e.target.value) || 1 })}
+                                                            onChange={(e) => setNewLineItem({ ...newLineItem, quantity: Number(e.target.value) })}
                                                         />
                                                     </div>
                                                     <div className="space-y-2">
@@ -1020,7 +1020,7 @@ export default function JobDetailPage() {
                         </TabsContent>
 
                         <TabsContent value="finance" className="mt-4">
-                            {job.invoice ? (
+                            {job.invoice && job.invoice.status !== "VOID" ? (
                                 <div className="surface-card overflow-hidden">
                                     <div className="bg-gradient-to-br from-slate-900 to-slate-700 text-white p-6">
                                         <div className="flex items-start justify-between gap-4">
@@ -1092,11 +1092,13 @@ export default function JobDetailPage() {
                                     <div className="mx-auto h-12 w-12 rounded-full bg-emerald-50 flex items-center justify-center text-emerald-600">
                                         <DollarSign className="h-5 w-5" />
                                     </div>
-                                    <h3 className="mt-3 font-semibold">No invoice yet</h3>
+                                    <h3 className="mt-3 font-semibold">{job.invoice ? "The last invoice was voided" : "No invoice yet"}</h3>
                                     {job.status === "COMPLETED" ? (
                                         <>
                                             <p className="text-sm text-muted-foreground mt-1">
-                                                Generate one from this job's line items.
+                                                {job.invoice
+                                                    ? "Fix the line items if you need to, then make a new invoice. It gets its own number and the voided one stays on record."
+                                                    : "Generate one from this job's line items."}
                                             </p>
                                             <Button onClick={generateInvoice} className="mt-4 gap-2">
                                                 <FileText className="h-4 w-4" /> Generate invoice

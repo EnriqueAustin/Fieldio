@@ -2,7 +2,7 @@
 
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { FileText, Briefcase, Clock, CheckCircle2, XCircle, AlertCircle, CreditCard, CalendarClock, Wallet, Phone, Mail, ChevronRight } from "lucide-react";
 import { API_BASE, apiErrorMessage, formatDate, quoteRef, rand, telHref } from "./portal-shared";
 import { JobDetailSheet } from "./job-detail-sheet";
@@ -120,6 +120,9 @@ function PortalSignaturePad({ onChange }: { onChange: (value: string | null) => 
     );
 }
 
+type PortalTab = "jobs" | "invoices" | "estimates";
+const TAB_LABELS: Record<PortalTab, string> = { jobs: "Jobs", invoices: "Invoices", estimates: "Quotes" };
+
 interface PortalData {
     company?: { name: string | null; phone: string | null; email: string | null; logoDataUrl: string | null };
     customer: { id: string; name: string; email: string | null; phone: string | null };
@@ -133,7 +136,7 @@ interface PortalData {
     estimates: Array<{
         id: string; number?: number | null; status: string;
         subtotal: string | null; tax: string | null; taxRate: string | null; taxLabel: string | null;
-        total: string; validUntil: string | null; createdAt: string;
+        total: string; revision?: string; validUntil: string | null; createdAt: string;
         items: QuoteLine[];
         options: Array<{ id: string; name: string; description: string | null; total: string; accepted: boolean; items: QuoteLine[] }>;
         financingOffers?: FinancingOffer[];
@@ -173,10 +176,15 @@ export default function CustomerPortalPage() {
     const [data, setData] = useState<PortalData | null>(null);
     const [error, setError] = useState<{ message: string; company: { name: string | null; phone: string | null; email: string | null } | null } | null>(null);
     const [jobDetailId, setJobDetailId] = useState<string | null>(null);
-    const [tab, setTab] = useState<"jobs" | "invoices" | "estimates">("jobs");
+    // Links to a quote carry its id, so the customer lands on the quote and not on an empty job list.
+    const linkedQuoteId = useSearchParams().get("quote");
+    const [chosenTab, setTab] = useState<PortalTab | null>(linkedQuoteId ? "estimates" : null);
 
     // Quote approval flow state
     const [approvingId, setApprovingId] = useState<string | null>(null);
+    // What the quote said when the customer opened the signing sheet, sent along so an edit in between can't be signed unseen.
+    const [approvingRevision, setApprovingRevision] = useState<string | undefined>();
+    const [quoteChangedId, setQuoteChangedId] = useState<string | null>(null);
     const [signerName, setSignerName] = useState("");
     const [signatureDataUrl, setSignatureDataUrl] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
@@ -189,6 +197,13 @@ export default function CustomerPortalPage() {
     const [decliningId, setDecliningId] = useState<string | null>(null);
     const [declineReason, setDeclineReason] = useState("");
     const [declineNote, setDeclineNote] = useState("");
+
+    const scrolled = useRef(false);
+    const scrollToLinkedQuote = useCallback((el: HTMLDivElement | null) => {
+        if (!el || scrolled.current) return;
+        scrolled.current = true;
+        el.scrollIntoView({ block: "start" });
+    }, []);
 
     const load = useCallback(() => {
         fetch(`${API_BASE}/public/portal/${token}`)
@@ -223,9 +238,16 @@ export default function CustomerPortalPage() {
             const r = await fetch(`${API_BASE}/public/portal/${token}/estimates/${approvingId}/approve`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ signerName: signerName.trim(), signatureUrl: signatureDataUrl }),
+                body: JSON.stringify({ signerName: signerName.trim(), signatureUrl: signatureDataUrl, revision: approvingRevision }),
             });
+            if (r.status === 409) {
+                closeApproval();
+                setQuoteChangedId(approvingId);
+                load();
+                return;
+            }
             if (!r.ok) throw new Error(apiErrorMessage(await r.json().catch(() => null), "Could not approve quote"));
+            setQuoteChangedId(null);
             closeApproval();
             load();
         } catch (e: any) {
@@ -295,6 +317,8 @@ export default function CustomerPortalPage() {
         </div>
     );
 
+    const tab: PortalTab =
+        chosenTab ?? (data.jobs.length ? "jobs" : data.estimates.length ? "estimates" : data.invoices.length ? "invoices" : "jobs");
     const companyName = data.company?.name ?? null;
     const companyPhone = data.company?.phone ?? null;
     const companyLogo = data.company?.logoDataUrl ?? null;
@@ -351,8 +375,8 @@ export default function CustomerPortalPage() {
                 <div className="flex gap-1 border-b border-border">
                     {(["jobs", "invoices", "estimates"] as const).map(t => (
                         <button key={t} onClick={() => setTab(t)}
-                            className={`px-4 py-2.5 text-sm font-medium border-b-2 transition capitalize ${tab === t ? "border-slate-900 text-slate-900" : "border-transparent text-muted-foreground"}`}>
-                            {t}
+                            className={`px-4 py-2.5 text-sm font-medium border-b-2 transition ${tab === t ? "border-slate-900 text-slate-900" : "border-transparent text-muted-foreground"}`}>
+                            {TAB_LABELS[t]}
                         </button>
                     ))}
                 </div>
@@ -429,7 +453,11 @@ export default function CustomerPortalPage() {
                 {tab === "estimates" && (
                     <div className="space-y-3">
                         {data.estimates.map(est => (
-                            <div key={est.id} className="bg-white rounded-xl border border-border p-5">
+                            <div
+                                key={est.id}
+                                ref={est.id === linkedQuoteId ? scrollToLinkedQuote : undefined}
+                                className="scroll-mt-4 bg-white rounded-xl border border-border p-5"
+                            >
                                 <div className="flex justify-between items-start gap-3">
                                     <div className="min-w-0">
                                         <p className="font-medium">Quote {quoteRef(est)}</p>
@@ -437,6 +465,12 @@ export default function CustomerPortalPage() {
                                     </div>
                                     <span className={`inline-flex shrink-0 px-2.5 py-1 rounded-full text-xs font-medium ${statusColors[est.status] || ""}`}>{est.status}</span>
                                 </div>
+
+                                {est.id === quoteChangedId && est.status === "SENT" && (
+                                    <p role="alert" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+                                        This quote changed while you were signing, so nothing was approved. Please check it again below, then approve.
+                                    </p>
+                                )}
 
                                 {est.items.length > 0 && (
                                     <div className="mt-3 border-t border-border pt-1">
@@ -499,7 +533,7 @@ export default function CustomerPortalPage() {
                                 {est.status === "SENT" && (
                                     <div className="flex gap-2 mt-4 pt-4 border-t border-border">
                                         <button
-                                            onClick={() => { setApprovingId(est.id); setSignerName(data.customer.name); }}
+                                            onClick={() => { setApprovingId(est.id); setApprovingRevision(est.revision); setSignerName(data.customer.name); }}
                                             className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-700 transition"
                                         >
                                             <CheckCircle2 className="h-4 w-4" /> Approve quote

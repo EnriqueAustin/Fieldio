@@ -13,6 +13,7 @@ import {
     DialogDescription,
 } from "../ui/dialog";
 import { parseStatementText, type StatementLine } from "./statement-parser";
+import { createRequestKeys } from "../../lib/request-key";
 import { formatZAR } from "../../lib/utils";
 
 interface InvoiceCandidate {
@@ -60,6 +61,7 @@ const fmt = formatZAR;
 export function EftBatchDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
     const qc = useQueryClient();
     const fileRef = useRef<HTMLInputElement>(null);
+    const requestKeys = useRef(createRequestKeys());
     const [text, setText] = useState("");
     const [skipped, setSkipped] = useState(0);
     const [result, setResult] = useState<MatchResult | null>(null);
@@ -98,12 +100,20 @@ export function EftBatchDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
     const record = useMutation({
         mutationFn: (matches: { invoiceId: string; amount: number; reference?: string }[]) =>
-            api.post("/finance/payments/bulk-record", { matches }).then((r) => r.data.data),
+            api
+                .post("/finance/payments/bulk-record", { matches }, { headers: { "Idempotency-Key": requestKeys.current.keyFor(matches) } })
+                .then((r) => r.data.data),
         onSuccess: (data: { recorded: number; failed: number }) => {
+            requestKeys.current.done();
             setDone(data);
             qc.invalidateQueries({ queryKey: ["invoices"] });
         },
-        onError: (e: any) => setError(e?.response?.data?.message ?? "Could not record payments"),
+        onError: (e: any) =>
+            setError(
+                e?.response
+                    ? e.response.data?.message ?? "Could not record payments"
+                    : "No reply from Fieldio. Press Record again: payments already saved won't be recorded twice.",
+            ),
     });
 
     const runMatch = () => {

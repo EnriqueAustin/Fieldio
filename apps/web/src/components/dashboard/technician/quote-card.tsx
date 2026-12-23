@@ -5,6 +5,7 @@ import { FileText, Package, Plus, Search, Send, Trash2, Wrench } from "lucide-re
 import { Card, CardContent, CardHeader, CardTitle } from "../../ui/card";
 import { Button } from "../../ui/button";
 import type { PriceBookItem, QuoteDraftItem, TechnicianJob } from "./types";
+import { NumberInput } from "../../../components/ui/number-input";
 
 interface QuoteCardProps {
     job: TechnicianJob;
@@ -90,12 +91,11 @@ export function QuoteCard({
                                     <span className="font-medium text-sm truncate">{q.name}</span>
                                 </div>
                                 <div className="flex items-center gap-2">
-                                    <input
-                                        type="number"
-                                        min="1"
+                                    <NumberInput
+                                        min="0"
                                         value={q.quantity}
                                         onChange={(e) => {
-                                            const quantity = parseInt(e.target.value) || 1;
+                                            const quantity = Number(e.target.value);
                                             setQuoteItems((prev) => prev.map((p, i) => i === idx ? { ...p, quantity } : p));
                                         }}
                                         className="w-16 rounded-lg border border-border px-2 py-1.5 text-sm text-center focus:outline-none focus:ring-2 focus:ring-ring"
@@ -115,7 +115,7 @@ export function QuoteCard({
                 <div className="flex justify-end">
                     <Button
                         onClick={onSendQuote}
-                        disabled={quoteItems.length === 0 || isSending}
+                        disabled={quoteItems.length === 0 || quoteItems.some((q) => !(q.quantity > 0)) || isSending}
                     >
                         <Send className="mr-2 h-4 w-4" />
                         {isSending ? "Sending…" : "Send quote to customer"}

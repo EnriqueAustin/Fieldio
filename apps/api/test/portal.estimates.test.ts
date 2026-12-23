@@ -52,6 +52,28 @@ describe('POST /public/portal/:token/estimates/:id/approve', () => {
         expect(res.body.data.estimate.signerName).toBe('Alice');
     });
 
+    it('refuses a signature on a price the customer has not seen', async () => {
+        const quote = fakePrisma.estimate.rows.find((e: any) => e.id === 'estA_sent');
+        const shown = async () => {
+            const res = await request(app).get('/public/portal/valid-token-A');
+            return res.body.data.estimates.find((e: any) => e.id === 'estA_sent').revision;
+        };
+        const approve = (revision: string) =>
+            request(app).post('/public/portal/valid-token-A/estimates/estA_sent/approve').send({ ...sig, revision });
+
+        const before = await shown();
+        Object.assign(quote, { total: 750, items: [{ name: 'Geyser', quantity: 1, unitPrice: 750, total: 750 }] });
+
+        const stale = await approve(before);
+        expect(stale.status).toBe(409);
+        expect(quote.status).toBe('SENT');
+        expect(quote.signerName).toBeUndefined();
+
+        const fresh = await approve(await shown());
+        expect(fresh.status).toBe(200);
+        expect(quote.status).toBe('APPROVED');
+    });
+
     it('rejects an invalid/unknown token', async () => {
         const res = await request(app)
             .post('/public/portal/nope/estimates/estA_sent/approve')

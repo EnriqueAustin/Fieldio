@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createRequestKeys } from "@/lib/request-key";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "../../../lib/api";
 import { FileText, Plus, Trash2, X } from "lucide-react";
 import { formatZAR } from "../../../lib/utils";
+import { NumberInput } from "../../../components/ui/number-input";
 
 type LineItem = { name: string; description?: string; quantity: number; unitPrice: number };
 
@@ -87,9 +89,10 @@ function NewCreditNoteDialog({
     const tax = (subtotal * (Number(taxRate) || 0)) / 100;
     const total = subtotal + tax;
 
+    const requestKeys = useRef(createRequestKeys());
     const save = useMutation({
-        mutationFn: () =>
-            api.post("/credit-notes", {
+        mutationFn: () => {
+            const body = {
                 customerId,
                 invoiceId: invoiceId || undefined,
                 reason: reason || undefined,
@@ -103,8 +106,11 @@ function NewCreditNoteDialog({
                         quantity: Number(i.quantity) || 0,
                         unitPrice: Number(i.unitPrice) || 0,
                     })),
-            }),
+            };
+            return api.post("/credit-notes", body, { headers: { "Idempotency-Key": requestKeys.current.keyFor(body) } });
+        },
         onSuccess: () => {
+            requestKeys.current.done();
             qc.invalidateQueries({ queryKey: ["credit-notes"] });
             onClose();
         },
@@ -202,8 +208,7 @@ function NewCreditNoteDialog({
                                         />
                                     </td>
                                     <td className="px-2 py-2 text-right">
-                                        <input
-                                            type="number"
+                                        <NumberInput
                                             min={0}
                                             value={it.quantity}
                                             onChange={(e) => updateItem(idx, { quantity: Number(e.target.value) })}
@@ -211,8 +216,7 @@ function NewCreditNoteDialog({
                                         />
                                     </td>
                                     <td className="px-2 py-2 text-right">
-                                        <input
-                                            type="number"
+                                        <NumberInput
                                             min={0}
                                             step="0.01"
                                             value={it.unitPrice}
@@ -263,8 +267,7 @@ function NewCreditNoteDialog({
                         <div className="flex justify-between items-center">
                             <span className="text-slate-500 flex items-center gap-1">
                                 {taxLabel}
-                                <input
-                                    type="number"
+                                <NumberInput
                                     min={0}
                                     max={100}
                                     value={taxRate}

@@ -210,10 +210,11 @@ const ensureToken = async (invoiceId: string) => {
  * imports this module, so a top-level import would be circular.
  */
 async function sendPaymentReceipt(
-    invoice: { id: string; companyId: string; jobId: string; invoiceNumber: string | null; balance: unknown },
+    invoice: { id: string; companyId: string; jobId: string | null; invoiceNumber: string | null; balance: unknown },
     amount: number,
     paymentId?: string
 ) {
+    if (!invoice.jobId) return;
     try {
         const job = await prisma.job.findFirst({
             where: { id: invoice.jobId, companyId: invoice.companyId },
@@ -280,7 +281,7 @@ export const paymentsService = {
             where: { publicToken: token },
             include: { job: { include: { customer: true } }, company: true },
         });
-        if (!invoice || !isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+        if (!invoice?.job || !isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
         if (invoice.status === 'PAID') {
             throw new AppError('Invoice already paid', StatusCodes.BAD_REQUEST);
         }
@@ -312,7 +313,7 @@ export const paymentsService = {
             where: { publicToken: token },
             include: { job: { include: { customer: true } }, company: true },
         });
-        if (!invoice || !isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+        if (!invoice?.job || !isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
         if (invoice.status === 'PAID') {
             throw new AppError('Invoice already paid', StatusCodes.BAD_REQUEST);
         }
@@ -486,7 +487,7 @@ export const paymentsService = {
                     if (invoice.status === 'DRAFT' && params.resyncDraftBy) {
                         const fresh = await resyncDraftInTx(tx, invoice, params.resyncDraftBy, { forPayment: true });
                         if (!fresh) throw new BalanceConflictError();
-                        const unpriced = await countUnpricedLines(fresh.companyId, fresh.jobId, snapshotLineIds(fresh.items));
+                        const unpriced = fresh.jobId ? await countUnpricedLines(fresh.companyId, fresh.jobId, snapshotLineIds(fresh.items)) : 0;
                         if (unpriced > 0) {
                             throw new AppError(`${unpricedMessage(unpriced)} before a payment can be recorded — ask the office`, StatusCodes.CONFLICT);
                         }

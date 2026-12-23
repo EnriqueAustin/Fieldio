@@ -1,3 +1,4 @@
+import { invoiceOfCustomer } from '../invoices/of-customer';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
@@ -81,12 +82,12 @@ export const customerNoteService = {
                 select: { id: true, status: true, total: true, createdAt: true, approvedAt: true },
             }),
             prisma.invoice.findMany({
-                where: { companyId, deletedAt: null, job: { customerId } },
+                where: { companyId, deletedAt: null, ...invoiceOfCustomer(customerId) },
                 orderBy: { createdAt: 'desc' },
                 select: { id: true, invoiceNumber: true, status: true, total: true, balance: true, createdAt: true, paidAt: true },
             }),
             prisma.payment.findMany({
-                where: { companyId, invoice: { job: { customerId } } },
+                where: { companyId, invoice: invoiceOfCustomer(customerId) },
                 orderBy: { createdAt: 'desc' },
                 select: { id: true, amount: true, method: true, status: true, createdAt: true },
             }),

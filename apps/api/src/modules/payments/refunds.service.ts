@@ -1,3 +1,4 @@
+import { invoiceOfCustomer } from '../invoices/of-customer';
 import { StatusCodes } from 'http-status-codes';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@fieldio/database';
@@ -132,7 +133,7 @@ export const refundsService = {
                 include: { job: { select: { customerId: true } } },
             });
             if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
-            if (invoice.status === 'VOID') {
+            if (invoice.status === 'VOID' || !invoice.job) {
                 throw new AppError('This invoice is void and cannot take a refund', StatusCodes.CONFLICT);
             }
 
@@ -202,7 +203,7 @@ export const refundsService = {
 /** Everything this customer has paid us, less everything handed back. */
 async function customerNetPaidCents(tx: Prisma.TransactionClient, companyId: string, customerId: string) {
     const payments = await tx.payment.findMany({
-        where: { companyId, status: 'SUCCEEDED', invoice: { job: { customerId } } },
+        where: { companyId, status: 'SUCCEEDED', invoice: invoiceOfCustomer(customerId) },
         select: { amount: true },
     });
     const paid = payments.reduce((sum, p) => sum + toCents(p.amount), 0);

@@ -41,9 +41,17 @@ export interface FormSubmissionLite {
     pending?: boolean;
 }
 
+/** A submission the office voided and nobody has filled in again yet. */
+export interface VoidedForm {
+    templateId: string;
+    reason: string | null;
+    answers: Record<string, unknown>;
+}
+
 interface JobFormsResponse {
     templates: FormTemplate[];
     submissions: FormSubmissionLite[];
+    voided?: VoidedForm[];
     canIssueCoC: boolean;
     /** Names of people who can issue a CoC, sent only when the caller cannot. */
     cocIssuers?: string[];
@@ -149,12 +157,18 @@ export function useJobForms(jobId: string | null | undefined) {
         [templates, submissionByTemplate]
     );
 
+    const voidedByTemplate = useMemo(
+        () => new Map((query.data?.voided ?? []).map((v) => [v.templateId, v])),
+        [query.data?.voided]
+    );
+
     const hasForms = templates.length > 0;
 
     return {
         query,
         templates,
         submissionByTemplate,
+        voidedByTemplate,
         canIssueCoC,
         cocIssuers,
         requiredPending,
