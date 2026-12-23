@@ -46,6 +46,21 @@ export function viewCertificatePdf(submissionId: string) {
     });
 }
 
+/** Office: withdraw a wrong certificate or form, so the technician can fill in a corrected one. */
+export function useVoidCertificate() {
+    const qc = useQueryClient();
+    return useMutation<unknown, any, { submissionId: string; reason: string }>({
+        mutationFn: ({ submissionId, reason }) => api.post(`/digital-forms/submissions/${submissionId}/void`, { reason }),
+        onSuccess: () => toast({ title: "Voided", description: "The technician can now fill in a corrected one." }),
+        onError: (err: any) =>
+            toast({ title: "Not voided", description: err?.response?.data?.message ?? "Please try again.", variant: "destructive" }),
+        onSettled: () => {
+            void qc.invalidateQueries({ queryKey: ["form-submissions"] });
+            void qc.invalidateQueries({ queryKey: ["job-certificates"] });
+        },
+    });
+}
+
 export interface SendCertificateResult {
     sentAt: string;
     channels: string[];

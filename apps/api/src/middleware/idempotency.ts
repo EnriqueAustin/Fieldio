@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { prisma } from '@fieldio/database';
 import { AppError } from './error';
+import { tapTime } from './tap-time';
 import { logger } from '../utils/logger';
 
 // Offline-first idempotency for field writes.
@@ -161,7 +162,7 @@ async function handle(req: Request, res: Response, next: NextFunction) {
 }
 
 export const idempotency = (req: Request, res: Response, next: NextFunction) => {
-    handle(req, res, next).catch(next);
+    tapTime(req, res, () => void handle(req, res, next).catch(next));
 };
 
 /**

@@ -2,6 +2,7 @@
 
 import { CalendarClock, Lock } from "lucide-react";
 import { useCompanyPlan } from "../../lib/use-company-plan";
+import { PlanContact } from "./plan-contact";
 import { cn, formatDate } from "../../lib/utils";
 import { useAuthStore } from "../../store/auth";
 
@@ -17,14 +18,24 @@ export function PlanBanner() {
     const endingSoon = !plan.readOnly && !!endsAt && endsAt.getTime() - Date.now() < WARN_DAYS * DAY_MS;
     if (!plan.readOnly && !endingSoon) return null;
 
-    let message: string;
+    let message: React.ReactNode;
     if (isTech) {
         message = "Your company's account is read-only. What you record is saved on this phone and sends once the account is active.";
     } else if (plan.readOnly) {
         const why = plan.status === "TRIAL" ? "Your trial has ended" : "Your subscription is unpaid";
-        message = `${why}, so this account is read-only. You can still see everything and nothing has been deleted. Contact Fieldio to carry on.`;
+        message = (
+            <>
+                {why}, so this account is read-only. You can still see everything and nothing has been deleted.{" "}
+                <PlanContact contact={plan.contact} /> to carry on.
+            </>
+        );
     } else {
-        message = `Your trial ends on ${formatDate(endsAt!)}. Contact Fieldio to choose a plan. If you don't, you can still see everything but not change it.`;
+        message = (
+            <>
+                Your trial ends on {formatDate(endsAt!)}. <PlanContact contact={plan.contact} /> to choose a plan. If you don&apos;t, you can
+                still see everything but not change it.
+            </>
+        );
     }
     const Icon = plan.readOnly ? Lock : CalendarClock;
 
@@ -37,7 +48,7 @@ export function PlanBanner() {
             )}
         >
             <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-            <span>{message}</span>
+            <span className="min-w-0 break-words">{message}</span>
         </div>
     );
 }

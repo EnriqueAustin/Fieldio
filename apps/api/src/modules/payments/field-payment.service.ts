@@ -1,3 +1,4 @@
+import { fieldAccess } from '../jobs/field-access';
 import { prisma } from '@fieldio/database';
 import { StatusCodes } from 'http-status-codes';
 import { AppError } from '../../middleware/error';
@@ -31,13 +32,7 @@ export async function recordFieldPayment(params: {
     if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
     if (actor.role === 'TECHNICIAN') {
-        let allowed = job.techId === actor.userId;
-        if (!allowed && job.vanId) {
-            allowed = !!(await prisma.vanMember.findFirst({
-                where: { userId: actor.userId, van: { id: job.vanId, companyId } },
-            }));
-        }
-        if (!allowed) {
+        if (!(await fieldAccess(job, companyId, actor.userId))) {
             throw new AppError('You can only record payments on jobs assigned to you or your van', StatusCodes.FORBIDDEN);
         }
     }

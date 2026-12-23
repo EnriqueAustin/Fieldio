@@ -7,7 +7,7 @@ import { ChevronRight, FileCheck2, ShieldCheck } from "lucide-react";
 import api from "../../lib/api";
 import { useAuthStore } from "../../store/auth";
 import { submissionTitle, submitterName, type FormSubmissionView } from "./form-schema";
-import { CertificateActions, SubmissionDetailDialog, sentLabel } from "./submission-detail-dialog";
+import { CertificateActions, SubmissionDetailDialog, SubmissionState } from "./submission-detail-dialog";
 
 /** Roles allowed to read every submission (mirrors the API's SUBMISSION_READ_ROLES). */
 export const CERTIFICATE_OFFICE_ROLES = ["ADMIN", "OFFICE", "DISPATCHER"];
@@ -67,9 +67,7 @@ export function CertificatesSection({ jobId }: { jobId: string }) {
                                                 {s.certificateNumber ? `No. ${s.certificateNumber} · ` : ""}
                                                 {submitterName(s)} · {format(new Date(s.createdAt), "d MMM, HH:mm")}
                                             </p>
-                                            <p className={`text-xs ${s.sentAt ? "text-emerald-700" : "text-amber-700"}`}>
-                                                {sentLabel(s) ?? "Not sent to the customer"}
-                                            </p>
+                                            <SubmissionState submission={s} unsent="Not sent to the customer" />
                                         </div>
                                     </button>
                                     <CertificateActions submission={s} canSend={!!s.customerId} />

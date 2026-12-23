@@ -3,6 +3,7 @@ import multer from 'multer';
 import { jobPhotosController } from '../modules/jobs/photos.controller';
 import { requireUser, restrictTo } from '../middleware/auth';
 import { idempotency } from '../middleware/idempotency';
+import { tapTime } from '../middleware/tap-time';
 import { catchAsync } from '../utils/catchAsync';
 
 const upload = multer({
@@ -20,6 +21,7 @@ jobPhotosRouter.post(
     // before multer so a replay skips re-parsing the upload.
     idempotency,
     upload.single('photo'),
+    tapTime,
     catchAsync(jobPhotosController.upload)
 );
 jobPhotosRouter.patch('/photos/:photoId', catchAsync(jobPhotosController.setTag));

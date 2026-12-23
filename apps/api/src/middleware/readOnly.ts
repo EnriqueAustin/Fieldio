@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { prisma } from '@fieldio/database';
 import { isReadOnly } from '../modules/plans/plan';
+import { config } from '../config/env';
 import { AppError } from './error';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -10,7 +11,11 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const ALWAYS_ALLOWED = ['/auth', '/push', '/notifications', '/finance/export'];
 
 const READ_ONLY_MESSAGE =
-    'This Fieldio account is read-only because the trial or subscription has ended. Nothing has been deleted. Contact Fieldio to switch it back on.';
+    'This Fieldio account is read-only because the trial or subscription has ended. Nothing has been deleted. Contact Fieldio';
+const howToReachUs = () => {
+    const ways = [config.FIELDIO_CONTACT_EMAIL, config.FIELDIO_CONTACT_PHONE].filter(Boolean);
+    return ways.length ? ` (${ways.join(' or ')})` : '';
+};
 const READ_ONLY_FIELD_MESSAGE = "Your company's Fieldio account is read-only right now. Please tell your office.";
 
 /**
@@ -28,7 +33,7 @@ export const blockWritesWhenReadOnly = async (req: Request, _res: Response, next
             select: { billingStatus: true, trialEndsAt: true },
         });
         if (company && isReadOnly(company)) {
-            const message = req.user.role === 'TECHNICIAN' ? READ_ONLY_FIELD_MESSAGE : READ_ONLY_MESSAGE;
+            const message = req.user.role === 'TECHNICIAN' ? READ_ONLY_FIELD_MESSAGE : `${READ_ONLY_MESSAGE}${howToReachUs()} to switch it back on.`;
             return next(new AppError(message, StatusCodes.PAYMENT_REQUIRED, true, 'READ_ONLY'));
         }
         next();

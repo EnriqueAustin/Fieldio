@@ -113,8 +113,12 @@ export function newClientMutationId(): string {
 
 /** Header object carrying an idempotency key (empty when absent so spreading it
  *  into an axios config is always safe). Exported for the photo hook. */
-export function idempotencyHeaders(id: string | undefined): Record<string, string> {
-    return id ? { "Idempotency-Key": id } : {};
+export function idempotencyHeaders(id: string | undefined, tappedAt?: string | number): Record<string, string> {
+    return {
+        ...(id ? { "Idempotency-Key": id } : {}),
+        // Lets the server accept work done before a job was given to someone else, however late it arrives.
+        ...(tappedAt ? { "X-Tapped-At": new Date(tappedAt).toISOString() } : {}),
+    };
 }
 
 // Small JSON field writes. On "bars but no data" a request can hang for the full
@@ -124,15 +128,16 @@ export function idempotencyHeaders(id: string | undefined): Record<string, strin
 // longer default.
 const FIELD_REQUEST_TIMEOUT_MS = 15_000;
 
-function fieldRequest(clientMutationId: string | undefined) {
-    return { headers: idempotencyHeaders(clientMutationId), timeout: FIELD_REQUEST_TIMEOUT_MS };
+function fieldRequest(clientMutationId: string | undefined, tappedAt: string | undefined) {
+    return { headers: idempotencyHeaders(clientMutationId, tappedAt), timeout: FIELD_REQUEST_TIMEOUT_MS };
 }
 
-/** Stamp a stable idempotency key onto the variables object if it has none yet.
+/** Stamp a stable idempotency key and the tap time onto the variables object if it has none yet.
  *  Runs in onMutate (once per action, never on a restored/replayed execute), so
  *  the key is written into mutation.state.variables before the mutation is
  *  persisted and is identical on every retry and across reloads. */
-function stampId(variables: { clientMutationId?: string }) {
+function stampId(variables: { clientMutationId?: string; tappedAt?: string }) {
+    if (variables && !variables.tappedAt) variables.tappedAt = new Date().toISOString();
     if (variables && !variables.clientMutationId) variables.clientMutationId = newClientMutationId();
 }
 
@@ -464,7 +469,7 @@ async function resolveFormPhotos(
             if (queued.caption.trim()) formData.append("caption", queued.caption.trim());
             try {
                 const res = await api.post(`/media/jobs/${jobId}/photos`, formData, {
-                    headers: idempotencyHeaders(item.blobId),
+                    headers: idempotencyHeaders(item.blobId, queued.createdAt),
                     timeout: 120000,
                 });
                 const photoId = res.data?.data?.photo?.id;
@@ -536,7 +541,7 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
 
     qc.setMutationDefaults(OFFLINE_KEYS.status, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, status, clientAt, pause, clientMutationId }: { jobId: string; status: string; clientAt?: string; pause?: PauseInput; clientMutationId?: string }) => {
+        mutationFn: async ({ jobId, status, clientAt, pause, clientMutationId, tappedAt }: { jobId: string; status: string; clientAt?: string; pause?: PauseInput; clientMutationId?: string; tappedAt?: string }) => {
             // clientAt = when the tech tapped (not when this replays): the server
             // drives the clock from it and skips the customer SMS if it's stale.
             // "Start route" also carries the current position (taken at send time,
@@ -545,7 +550,7 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
             await api.patch(
                 `/jobs/${jobId}/status`,
                 { status, clientAt, ...(location ? { location } : {}), ...(pause ? { pause } : {}) },
-                fieldRequest(clientMutationId)
+                fieldRequest(clientMutationId, tappedAt)
             );
         },
         onMutate: async (variables: { jobId: string; status: string; clientAt?: string; pause?: PauseInput; clientMutationId?: string }) => {
@@ -569,8 +574,8 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
 
     qc.setMutationDefaults(OFFLINE_KEYS.checklist, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, checkId, isCompleted, clientMutationId }: { jobId: string; checkId: string; isCompleted: boolean; clientMutationId?: string }) => {
-            await api.patch(`/jobs/${jobId}/checklist/${checkId}`, { isCompleted }, fieldRequest(clientMutationId));
+        mutationFn: async ({ jobId, checkId, isCompleted, clientMutationId, tappedAt }: { jobId: string; checkId: string; isCompleted: boolean; clientMutationId?: string; tappedAt?: string }) => {
+            await api.patch(`/jobs/${jobId}/checklist/${checkId}`, { isCompleted }, fieldRequest(clientMutationId, tappedAt));
         },
         onMutate: async (variables: { jobId: string; checkId: string; isCompleted: boolean; clientMutationId?: string }) => {
             stampId(variables);
@@ -589,8 +594,8 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
 
     qc.setMutationDefaults(OFFLINE_KEYS.note, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, message, kind, clientMutationId }: { jobId: string; message: string; kind?: NoteKind; clientMutationId?: string }) => {
-            await api.post(`/jobs/${jobId}/notes`, { message, ...(kind ? { kind } : {}) }, fieldRequest(clientMutationId));
+        mutationFn: async ({ jobId, message, kind, clientMutationId, tappedAt }: { jobId: string; message: string; kind?: NoteKind; clientMutationId?: string; tappedAt?: string }) => {
+            await api.post(`/jobs/${jobId}/notes`, { message, ...(kind ? { kind } : {}) }, fieldRequest(clientMutationId, tappedAt));
         },
         onMutate: async (variables: { jobId: string; message: string; kind?: NoteKind; clientMutationId?: string }) => {
             stampId(variables);
@@ -608,8 +613,8 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
 
     qc.setMutationDefaults(OFFLINE_KEYS.lineItemAdd, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, name, quantity, unitPrice, type, priceBookItemId, clientMutationId }: { jobId: string; name: string; quantity: number; unitPrice: number; type: string; priceBookItemId?: string; tempId?: string; clientMutationId?: string }) => {
-            await api.post(`/jobs/${jobId}/line-items`, { name, quantity, unitPrice, type, priceBookItemId }, fieldRequest(clientMutationId));
+        mutationFn: async ({ jobId, name, quantity, unitPrice, type, priceBookItemId, clientMutationId, tappedAt }: { jobId: string; name: string; quantity: number; unitPrice: number; type: string; priceBookItemId?: string; tempId?: string; clientMutationId?: string; tappedAt?: string }) => {
+            await api.post(`/jobs/${jobId}/line-items`, { name, quantity, unitPrice, type, priceBookItemId }, fieldRequest(clientMutationId, tappedAt));
         },
         onMutate: async (variables: { jobId: string; name: string; quantity: number; unitPrice: number; type: string; tempId?: string; clientMutationId?: string }) => {
             stampId(variables);
@@ -639,8 +644,8 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
 
     qc.setMutationDefaults(OFFLINE_KEYS.lineItemRemove, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, itemId, clientMutationId }: { jobId: string; itemId: string; clientMutationId?: string }) => {
-            await api.delete(`/jobs/${jobId}/line-items/${itemId}`, fieldRequest(clientMutationId));
+        mutationFn: async ({ jobId, itemId, clientMutationId, tappedAt }: { jobId: string; itemId: string; clientMutationId?: string; tappedAt?: string }) => {
+            await api.delete(`/jobs/${jobId}/line-items/${itemId}`, fieldRequest(clientMutationId, tappedAt));
         },
         onMutate: async (variables: { jobId: string; itemId: string; clientMutationId?: string }) => {
             stampId(variables);
@@ -655,8 +660,8 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
 
     qc.setMutationDefaults(OFFLINE_KEYS.lineItemQty, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, itemId, quantity, clientMutationId }: { jobId: string; itemId: string; quantity: number; clientMutationId?: string }) => {
-            await api.patch(`/jobs/${jobId}/line-items/${itemId}/quantity`, { quantity }, fieldRequest(clientMutationId));
+        mutationFn: async ({ jobId, itemId, quantity, clientMutationId, tappedAt }: { jobId: string; itemId: string; quantity: number; clientMutationId?: string; tappedAt?: string }) => {
+            await api.patch(`/jobs/${jobId}/line-items/${itemId}/quantity`, { quantity }, fieldRequest(clientMutationId, tappedAt));
         },
         onMutate: async (variables: { jobId: string; itemId: string; quantity: number; clientMutationId?: string }) => {
             stampId(variables);
@@ -671,8 +676,8 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
 
     qc.setMutationDefaults(OFFLINE_KEYS.signature, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, signerName, signatureDataUrl, clientMutationId }: { jobId: string; signerName: string; signatureDataUrl: string; clientMutationId?: string }) => {
-            await api.post(`/jobs/${jobId}/signatures`, { signerName, signatureDataUrl }, { headers: idempotencyHeaders(clientMutationId) });
+        mutationFn: async ({ jobId, signerName, signatureDataUrl, clientMutationId, tappedAt }: { jobId: string; signerName: string; signatureDataUrl: string; clientMutationId?: string; tappedAt?: string }) => {
+            await api.post(`/jobs/${jobId}/signatures`, { signerName, signatureDataUrl }, { headers: idempotencyHeaders(clientMutationId, tappedAt) });
         },
         onMutate: async (variables: { jobId: string; signerName: string; signatureDataUrl: string; clientMutationId?: string }) => {
             stampId(variables);
@@ -690,19 +695,19 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
 
     qc.setMutationDefaults(OFFLINE_KEYS.expense, {
         scope: EXPENSE_SCOPE,
-        mutationFn: async ({ jobId, description, amount, category, receiptBlobId, clientMutationId }: { jobId: string; description: string; amount: number; category: string; receiptBlobId?: string; clientMutationId?: string }) => {
+        mutationFn: async ({ jobId, description, amount, category, receiptBlobId, clientMutationId, tappedAt }: { jobId: string; description: string; amount: number; category: string; receiptBlobId?: string; clientMutationId?: string; tappedAt?: string }) => {
             const formData = new FormData();
             formData.append("description", description);
             formData.append("amount", String(amount));
             formData.append("category", category);
-            formData.append("date", new Date().toISOString());
+            formData.append("date", tappedAt ?? new Date().toISOString());
             // Receipt bytes live in their own IndexedDB store so the upload
             // survives reload/reconnect and is never swept into the photo gallery.
             if (receiptBlobId) {
                 const queued = await getReceiptBlob(receiptBlobId);
                 if (queued) formData.append("receipt", queued.blob, queued.fileName);
             }
-            await api.post(`/operations/jobs/${jobId}/expenses`, formData, { headers: idempotencyHeaders(clientMutationId) });
+            await api.post(`/operations/jobs/${jobId}/expenses`, formData, { headers: idempotencyHeaders(clientMutationId, tappedAt) });
             if (receiptBlobId) await delReceiptBlob(receiptBlobId);
         },
         onMutate: async (variables: { jobId: string; description: string; amount: number; category: string; receiptBlobId?: string; clientMutationId?: string }) => {
@@ -725,8 +730,8 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
     // patch: the estimate is a separate entity, not part of the assigned-jobs list.
     qc.setMutationDefaults(OFFLINE_KEYS.fieldQuote, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, items, clientMutationId }: { jobId: string; items: Array<{ priceBookItemId?: string; name: string; quantity: number; type: string }>; clientMutationId?: string }) => {
-            await api.post(`/finance/estimates/field`, { jobId, items }, fieldRequest(clientMutationId));
+        mutationFn: async ({ jobId, items, clientMutationId, tappedAt }: { jobId: string; items: Array<{ priceBookItemId?: string; name: string; quantity: number; type: string }>; clientMutationId?: string; tappedAt?: string }) => {
+            await api.post(`/finance/estimates/field`, { jobId, items }, fieldRequest(clientMutationId, tappedAt));
         },
         onMutate: async (variables: { jobId: string; items: Array<{ priceBookItemId?: string; name: string; quantity: number; type: string }>; clientMutationId?: string }) => {
             stampId(variables);
@@ -741,8 +746,8 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
     // is surfaced by the hook that fires this key.
     qc.setMutationDefaults(OFFLINE_KEYS.fieldInvoice, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, clientMutationId }: { jobId: string; clientMutationId?: string }) => {
-            return (await api.post(`/finance/jobs/${jobId}/field-invoice`, {}, fieldRequest(clientMutationId))).data;
+        mutationFn: async ({ jobId, clientMutationId, tappedAt }: { jobId: string; clientMutationId?: string; tappedAt?: string }) => {
+            return (await api.post(`/finance/jobs/${jobId}/field-invoice`, {}, fieldRequest(clientMutationId, tappedAt))).data;
         },
         onMutate: async (variables: { jobId: string; clientMutationId?: string }) => {
             stampId(variables);
@@ -753,8 +758,8 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
     // balance, which the tech never sees) so queued variables carry no invoice figures.
     qc.setMutationDefaults(OFFLINE_KEYS.fieldPayment, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, method, amount, reference, clientMutationId }: { jobId: string; method: string; amount?: number; reference?: string; clientMutationId?: string }) => {
-            return (await api.post(`/payments/jobs/${jobId}/field-payment`, { method, amount, reference }, fieldRequest(clientMutationId))).data;
+        mutationFn: async ({ jobId, method, amount, reference, clientMutationId, tappedAt }: { jobId: string; method: string; amount?: number; reference?: string; clientMutationId?: string; tappedAt?: string }) => {
+            return (await api.post(`/payments/jobs/${jobId}/field-payment`, { method, amount, reference }, fieldRequest(clientMutationId, tappedAt))).data;
         },
         onMutate: async (variables: { jobId: string; method: string; amount?: number; reference?: string; clientMutationId?: string }) => {
             stampId(variables);
@@ -773,15 +778,15 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
     // so the tech can fix the answers and resubmit.
     qc.setMutationDefaults(OFFLINE_KEYS.formSubmit, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, templateId, data, signatureUrl, clientMutationId }: { jobId: string; templateId: string; data: Record<string, unknown>; signatureUrl?: string; clientMutationId?: string; detached?: boolean }) => {
+        mutationFn: async ({ jobId, templateId, data, signatureUrl, clientMutationId, tappedAt }: { jobId: string; templateId: string; data: Record<string, unknown>; signatureUrl?: string; clientMutationId?: string; tappedAt?: string; detached?: boolean }) => {
             const resolved = await resolveFormPhotos(jobId, data);
             await api.post(
                 `/digital-forms/submissions`,
                 { jobId, templateId, data: resolved.data, signatureUrl },
                 // Inline photo fallbacks make a large body; give it the upload timeout.
                 resolved.inline
-                    ? { headers: idempotencyHeaders(clientMutationId), timeout: 120000 }
-                    : fieldRequest(clientMutationId),
+                    ? { headers: idempotencyHeaders(clientMutationId, tappedAt), timeout: 120000 }
+                    : fieldRequest(clientMutationId, tappedAt),
             );
             await deleteFormPhotos(data);
         },
@@ -819,7 +824,7 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
             // paused mutation and the sweeper fire the same blob the server
             // dedupes. Long timeout — photo uploads on patchy signal are slow.
             await api.post(`/media/jobs/${jobId}/photos`, formData, {
-                headers: idempotencyHeaders(blobId),
+                headers: idempotencyHeaders(blobId, queued.createdAt),
                 timeout: 120000,
             });
             await delPhotoBlob(blobId);
@@ -831,11 +836,11 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
     // means a tap on patchy signal isn't lost and never double-sends on retry.
     qc.setMutationDefaults(OFFLINE_KEYS.summary, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, clientMutationId }: { jobId: string; clientMutationId?: string }) =>
+        mutationFn: async ({ jobId, clientMutationId, tappedAt }: { jobId: string; clientMutationId?: string; tappedAt?: string }) =>
             (await api.post(
                 `/jobs/${jobId}/summary-pdf`,
                 { email: true, whatsapp: true },
-                { headers: idempotencyHeaders(clientMutationId) },
+                { headers: idempotencyHeaders(clientMutationId, tappedAt) },
             )).data,
         onMutate: async (variables: { jobId: string; clientMutationId?: string }) => {
             stampId(variables);
@@ -847,8 +852,8 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
     // a stale customer message; Idempotency-Key stops a double text.
     qc.setMutationDefaults(OFFLINE_KEYS.onMyWay, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, clientAt, clientMutationId }: { jobId: string; clientAt?: string; clientMutationId?: string }) => {
-            await api.post(`/schedule/jobs/${jobId}/on-my-way`, { clientAt }, fieldRequest(clientMutationId));
+        mutationFn: async ({ jobId, clientAt, clientMutationId, tappedAt }: { jobId: string; clientAt?: string; clientMutationId?: string; tappedAt?: string }) => {
+            await api.post(`/schedule/jobs/${jobId}/on-my-way`, { clientAt }, fieldRequest(clientMutationId, tappedAt));
         },
         onMutate: async (variables: { jobId: string; clientAt?: string; clientMutationId?: string }) => {
             stampId(variables);
@@ -860,11 +865,11 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
     // makes a replay a no-op so a queued draw can't deduct twice.
     qc.setMutationDefaults(OFFLINE_KEYS.vanStockUse, {
         scope: VAN_STOCK_SCOPE,
-        mutationFn: async ({ vanId, itemId, jobId, quantity, clientMutationId }: { vanId: string; itemId: string; jobId: string; quantity: number; clientMutationId?: string }) => {
+        mutationFn: async ({ vanId, itemId, jobId, quantity, clientMutationId, tappedAt }: { vanId: string; itemId: string; jobId: string; quantity: number; clientMutationId?: string; tappedAt?: string }) => {
             await api.post(
                 `/vans/${vanId}/inventory/${itemId}/use`,
                 { jobId, quantity },
-                fieldRequest(clientMutationId),
+                fieldRequest(clientMutationId, tappedAt),
             );
         },
         onMutate: async (variables: { vanId: string; itemId: string; jobId: string; quantity: number; clientMutationId?: string }) => {
@@ -878,11 +883,11 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
     // other; idempotent on replay.
     qc.setMutationDefaults(OFFLINE_KEYS.vanStockAdjust, {
         scope: VAN_STOCK_SCOPE,
-        mutationFn: async ({ vanId, itemId, delta, reason, clientMutationId }: { vanId: string; itemId: string; delta: number; reason?: string; clientMutationId?: string }) => {
+        mutationFn: async ({ vanId, itemId, delta, reason, clientMutationId, tappedAt }: { vanId: string; itemId: string; delta: number; reason?: string; clientMutationId?: string; tappedAt?: string }) => {
             await api.post(
                 `/vans/${vanId}/inventory/${itemId}/adjust`,
                 { delta, ...(reason ? { reason } : {}) },
-                fieldRequest(clientMutationId),
+                fieldRequest(clientMutationId, tappedAt),
             );
         },
         onMutate: async (variables: { vanId: string; itemId: string; delta: number; reason?: string; clientMutationId?: string }) => {
@@ -895,11 +900,11 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
     // Van stock: request restock. De-duped server-side; idempotent on replay.
     qc.setMutationDefaults(OFFLINE_KEYS.vanRestock, {
         scope: VAN_STOCK_SCOPE,
-        mutationFn: async ({ vanId, itemId, clientMutationId }: { vanId: string; itemId: string; clientMutationId?: string }) => {
+        mutationFn: async ({ vanId, itemId, clientMutationId, tappedAt }: { vanId: string; itemId: string; clientMutationId?: string; tappedAt?: string }) => {
             await api.post(
                 `/vans/${vanId}/inventory/${itemId}/request-restock`,
                 {},
-                fieldRequest(clientMutationId),
+                fieldRequest(clientMutationId, tappedAt),
             );
         },
         onMutate: async (variables: { vanId: string; itemId: string; clientMutationId?: string }) => {

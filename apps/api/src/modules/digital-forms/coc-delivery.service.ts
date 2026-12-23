@@ -106,6 +106,9 @@ export async function sendCertificateToCustomer(submissionId: string, companyId:
     const wantWhatsapp = opts.whatsapp ?? true;
     const { source, submission, customer } = await loadCertificateSource(submissionId, companyId);
 
+    if (submission.voidedAt) {
+        throw new AppError('This has been voided, so it can no longer be sent', StatusCodes.CONFLICT);
+    }
     if (!customer) {
         throw new AppError('This form is not linked to a customer, so there is no one to send it to', StatusCodes.BAD_REQUEST);
     }
@@ -176,7 +179,7 @@ export interface JobCertificateSummary {
  */
 export async function getJobCertificates(jobId: string, companyId: string): Promise<JobCertificateSummary[]> {
     const submissions = await prisma.digitalFormSubmission.findMany({
-        where: { companyId, jobId },
+        where: { companyId, jobId, voidedAt: null },
         include: {
             template: { select: { name: true, schema: true } },
             user: { select: { firstName: true, lastName: true } },

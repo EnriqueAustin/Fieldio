@@ -21,6 +21,12 @@ The main dashboard gives you a snapshot of your business:
 ### Dispatching
 Drag and drop unassigned jobs from the "Unassigned Pool" onto a technician's timeline in the Calendar view.
 
+### Putting mistakes right
+*   **Wrong certificate or form?** Open it on the job, tap **Void this certificate** and say what is wrong. The old one stays on record marked VOID, and the technician can fill in a corrected one from the same answers.
+*   **Wrong invoice?** Void it, fix the job's line items, then make a new invoice from the job's **Finance** tab. It gets its own number.
+*   **Reassigned a job while the technician had no signal?** What they did before you moved it still arrives and is saved on the job. You get an alert to check it before someone else goes out.
+*   **Booking messages:** the customer gets a confirmation when a visit first has a time and a technician, also from the board. Untick **Tell the customer when a visit is booked or moved** to stay quiet.
+
 ### Settings
 *   **Company Profile**: Update your logo and address.
 *   **Team**: Add technicians or office staff.

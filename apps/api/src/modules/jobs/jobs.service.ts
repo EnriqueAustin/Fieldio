@@ -9,6 +9,8 @@ import { socketService } from '../../services/socket.service';
 import { notificationService } from '../../services/notifications/notification.service';
 import { PUBLIC_USER_SELECT } from '../../utils/publicSelects';
 import { closeOpenEntries, timeSplitByJob } from '../time-tracking/timeTracking.service';
+import { fieldAccess, recordCrewRemoved } from './field-access';
+import { tappedAt } from '../../middleware/tap-time';
 import { clockCrewMates, notifyCrewMates } from './crew-clock';
 import { formatInTimeZone, getCompanyTimezone, startOfDayInTimeZone } from '../../utils/timezone';
 import { getMissingRequiredForm } from '../digital-forms/digital-forms.service';
@@ -84,7 +86,7 @@ const addLineItemSchema = z.object({
     description: z.string().optional(),
     quantity: z.number().positive().default(1),
     // Ignored for technicians: they never set prices (see addLineItem).
-    unitPrice: z.number().min(0).default(0),
+    unitPrice: z.number().min(0).optional(),
     type: z.enum(['SERVICE', 'MATERIAL', 'LABOR']).default('SERVICE'),
     priceBookItemId: z.string().uuid().optional(),
 });
@@ -181,26 +183,18 @@ const normaliseStockKey = (v?: string | null) => (v ?? '').trim().replace(/\s+/g
 /**
  * The assigned-or-van-mate gate reused across every technician-facing job
  * mutation (status, notes, signatures, checklist toggle, line items). A tech may
- * only act on a job assigned directly to them or to a van they crew. Office roles
- * never reach this check. Throws 403 otherwise.
+ * only act on a job assigned directly to them or to a van they crew, or finish
+ * sending what they did before it was reassigned. Throws 403 otherwise.
  */
 async function assertTechAssigned(
-    job: { techId: string | null; vanId: string | null },
+    job: { id: string; techId: string | null; vanId: string | null },
     companyId: string,
     userId: string,
     message: string,
 ) {
-    const isAssigned = job.techId === userId;
-    let isVanMate = false;
-    if (!isAssigned && job.vanId) {
-        const membership = await prisma.vanMember.findFirst({
-            where: { userId, van: { id: job.vanId, companyId } },
-        });
-        isVanMate = !!membership;
-    }
-    if (!isAssigned && !isVanMate) {
-        throw new AppError(message, StatusCodes.FORBIDDEN);
-    }
+    const access = await fieldAccess(job, companyId, userId);
+    if (!access) throw new AppError(message, StatusCodes.FORBIDDEN);
+    return access;
 }
 
 /**
@@ -427,12 +421,13 @@ function isInvalidPause(current: string, next: string): boolean {
     return next === 'PAUSED' && (current === 'REQUESTED' || current === 'ASSIGNED' || current === 'EN_ROUTE');
 }
 
-const TRUSTED_TAP_AGE_MS = 24 * 60 * 60 * 1000;
+// As long as the phone keeps unsent work, so a weekend offline or on a lapsed account still books its real hours.
+const TRUSTED_TAP_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * The timestamp a status change should stamp. An offline tap replays later, so
  * the phone sends the real tap time as `clientAt`; we trust it only when it is a
- * valid instant inside [now - 24h, now + 2min] and not earlier than the job's
+ * valid instant inside [now - 7 days, now + 2min] and not earlier than the job's
  * previous stamp. Anything else falls back to server time.
  */
 function resolveEffectiveTime(
@@ -449,6 +444,43 @@ function resolveEffectiveTime(
     const prior = job.actualStart ?? job.createdAt ?? null;
     if (prior && d.getTime() < new Date(prior).getTime()) return now;
     return d;
+}
+
+/**
+ * Books the hours of someone whose status tap arrives after their job was given
+ * to somebody else. Only their own clock moves here, never the job.
+ */
+async function clockLateStatus(
+    job: { id: string; createdAt: Date },
+    companyId: string,
+    userId: string,
+    status: string,
+    clientAt: string | undefined,
+    removedAt: Date,
+): Promise<{ newCrewStarted: boolean; startedAt: Date | null }> {
+    const now = new Date();
+    const at = resolveEffectiveTime(clientAt, { createdAt: job.createdAt }, now);
+    if (at !== now) {
+        const type = status === 'EN_ROUTE' ? 'TRAVEL' : status === 'ON_SITE' ? 'WRENCH' : null;
+        await closeOpenEntries(companyId, userId, at);
+        if (type) {
+            await prisma.timeEntry.create({
+                data: {
+                    companyId, jobId: job.id, userId, type, startTime: at,
+                    description: `Auto-clocked on ${status} (before the job was reassigned)`,
+                },
+            });
+        }
+    }
+    const entries = await prisma.timeEntry.findMany({
+        where: { companyId, jobId: job.id },
+        select: { userId: true, startTime: true },
+    });
+    const own = entries.filter((e) => e.userId === userId).map((e) => e.startTime.getTime());
+    return {
+        newCrewStarted: entries.some((e) => e.userId !== userId && e.startTime >= removedAt),
+        startedAt: own.length ? new Date(Math.min(...own)) : null,
+    };
 }
 
 async function getJobNotes(companyId: string, jobIds: string[]) {
@@ -799,6 +831,8 @@ export const jobsService = {
             include: { customer: true, property: true, tech: { select: PUBLIC_USER_SELECT }, van: true },
         });
 
+        await recordCrewRemoved(companyId, id, job, updated, userId);
+
         // A job given a type (e.g. one made from a quote) picks up that type's checklist.
         if (newJobType && updated.status !== 'COMPLETED' && updated.status !== 'CANCELED') {
             await addTemplateChecklistToJob(prisma, id, newJobType);
@@ -867,17 +901,7 @@ export const jobsService = {
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
         if (userRole === 'TECHNICIAN' && userId) {
-            const isAssigned = job.techId === userId;
-            let isVanMate = false;
-            if (!isAssigned && job.vanId) {
-                const membership = await prisma.vanMember.findFirst({
-                    where: { userId, van: { id: job.vanId, companyId } },
-                });
-                isVanMate = !!membership;
-            }
-            if (!isAssigned && !isVanMate) {
-                throw new AppError('You can only add items to jobs assigned to you or your van', StatusCodes.FORBIDDEN);
-            }
+            await assertTechAssigned(job, companyId, userId, 'You can only add items to jobs assigned to you or your van');
         }
 
         await assertLineItemsEditable(jobId, companyId);
@@ -895,14 +919,16 @@ export const jobsService = {
             });
             if (pbItem) {
                 pbSku = pbItem.sku ?? null;
-                parsed.name = pbItem.name;
-                parsed.unitPrice = Number(pbItem.unitPrice);
+                // The office may charge something else for this job; a technician always gets the book's name and price.
+                if (isTech || parsed.unitPrice === undefined) parsed.unitPrice = Number(pbItem.unitPrice);
+                if (isTech) parsed.name = pbItem.name;
                 pbCost = { unitCost: pbItem.costPrice != null ? Number(pbItem.costPrice) : null, priceBookItemId: pbItem.id };
                 parsed.type = pbItem.type as any;
-                if (pbItem.description) parsed.description = pbItem.description;
+                if (pbItem.description && (isTech || !parsed.description)) parsed.description = pbItem.description;
             }
         }
 
+        const unitPrice = parsed.unitPrice ?? 0;
         const cost = pbCost ?? (await withUnitCosts(prisma, companyId, [{ name: parsed.name }]))[0];
         const item = await prisma.jobLineItem.create({
             data: {
@@ -910,8 +936,8 @@ export const jobsService = {
                 name: parsed.name,
                 description: parsed.description,
                 quantity: parsed.quantity,
-                unitPrice: parsed.unitPrice,
-                total: parsed.quantity * parsed.unitPrice,
+                unitPrice,
+                total: parsed.quantity * unitPrice,
                 type: parsed.type,
                 unitCost: cost.unitCost,
                 priceBookItemId: cost.priceBookItemId,
@@ -1094,17 +1120,7 @@ export const jobsService = {
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
         if (userRole === 'TECHNICIAN' && userId) {
-            const isAssigned = job.techId === userId;
-            let isVanMate = false;
-            if (!isAssigned && job.vanId) {
-                const membership = await prisma.vanMember.findFirst({
-                    where: { userId, van: { id: job.vanId, companyId } },
-                });
-                isVanMate = !!membership;
-            }
-            if (!isAssigned && !isVanMate) {
-                throw new AppError('You can only modify items on jobs assigned to you or your van', StatusCodes.FORBIDDEN);
-            }
+            await assertTechAssigned(job, companyId, userId, 'You can only modify items on jobs assigned to you or your van');
         }
 
         const item = await prisma.jobLineItem.findFirst({ where: { id: itemId, jobId } });
@@ -1123,17 +1139,7 @@ export const jobsService = {
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
         if (userRole === 'TECHNICIAN' && userId) {
-            const isAssigned = job.techId === userId;
-            let isVanMate = false;
-            if (!isAssigned && job.vanId) {
-                const membership = await prisma.vanMember.findFirst({
-                    where: { userId, van: { id: job.vanId, companyId } },
-                });
-                isVanMate = !!membership;
-            }
-            if (!isAssigned && !isVanMate) {
-                throw new AppError('You can only add checklist items to jobs assigned to you or your van', StatusCodes.FORBIDDEN);
-            }
+            await assertTechAssigned(job, companyId, userId, 'You can only add checklist items to jobs assigned to you or your van');
         }
 
         const last = await prisma.jobChecklist.findFirst({
@@ -1497,8 +1503,21 @@ export const jobsService = {
 
         // A technician may only drive the status of a job that is theirs or their
         // van's — the same gate as line items / checklist. Office roles unaffected.
-        if (actorRole === 'TECHNICIAN') {
-            await assertTechAssigned(job, companyId, userId, 'You can only update jobs assigned to you or your van');
+        const access = actorRole === 'TECHNICIAN'
+            ? await assertTechAssigned(job, companyId, userId, 'You can only update jobs assigned to you or your van')
+            : null;
+        const late = access?.removedAt
+            ? await clockLateStatus(job, companyId, userId, status, clientAt, access.removedAt)
+            : null;
+        // The new crew's job is only touched when this work finished it before they began.
+        if (late && (status !== 'COMPLETED' || late.newCrewStarted)) {
+            return prisma.job.findFirst({
+                where: { id, companyId, deletedAt: null },
+                include: {
+                    tech: { select: { id: true, email: true, firstName: true, lastName: true } },
+                    customer: true,
+                },
+            });
         }
 
         // Out-of-order guard: a replayed offline tap that would move the job
@@ -1557,8 +1576,8 @@ export const jobsService = {
         const effective = resolveEffectiveTime(clientAt, job, now);
         // A replayed action whose real tap was long ago must not fire time-sensitive
         // "on my way"/"arrived" customer messages when it finally lands.
-        const tappedAt = clientAt ? Date.parse(clientAt) : NaN;
-        const tapAge = now.getTime() - Math.min(effective.getTime(), Number.isNaN(tappedAt) ? Infinity : tappedAt);
+        const tappedAtMs = clientAt ? Date.parse(clientAt) : NaN;
+        const tapAge = now.getTime() - Math.min(effective.getTime(), Number.isNaN(tappedAtMs) ? Infinity : tappedAtMs);
         const isStale = tapAge > 15 * 60 * 1000;
         // Too old to trust its time, so it was stamped "now": starting a clock would bill hours nobody is working.
         const startsNoClock = tapAge > TRUSTED_TAP_AGE_MS && (status === 'EN_ROUTE' || status === 'ON_SITE');
@@ -1584,6 +1603,7 @@ export const jobsService = {
                 ...(status === 'EN_ROUTE' && !job.actualStart ? { actualStart: effective } : {}),
                 ...(status === 'ON_SITE' && !job.actualStart ? { actualStart: effective } : {}),
                 ...(status === 'COMPLETED' ? { actualEnd: effective } : {}),
+                ...(late?.startedAt && !job.actualStart ? { actualStart: late.startedAt } : {}),
                 ...(trackerToken ? { customerTrackingToken: trackerToken } : {}),
                 // Start of this trip (every move into EN_ROUTE, e.g. again after a
                 // parts run). The public tracker and ETA only use fixes from after
@@ -1605,12 +1625,16 @@ export const jobsService = {
             ? [PAUSE_REASON_LABEL[pause.reason], pause.note?.trim()].filter(Boolean).join(': ')
             : null;
 
+        const tapNote = !Number.isNaN(tappedAtMs) && tapAge > TRUSTED_TAP_AGE_MS
+            ? ` (tapped ${formatInTimeZone(new Date(tappedAtMs), await getCompanyTimezone(companyId))}, sent late: add the hours by hand)`
+            : '';
+
         // Timeline event — stamped at the effective (tap) time, not replay time.
         await prisma.jobTimelineEvent.create({
             data: {
                 companyId, jobId: id,
                 type: 'STATUS_CHANGE',
-                message: `Status: ${job.status} → ${status}${pauseText ? ` (${pauseText})` : ''}`,
+                message: `Status: ${job.status} → ${status}${pauseText ? ` (${pauseText})` : ''}${tapNote}`,
                 actorId: userId,
                 createdAt: effective,
             },
@@ -1734,6 +1758,13 @@ export const jobsService = {
             await notificationService.notifyCustomer(updatedJob.customerId, companyId, 'JOB_STARTED', {
                 techName,
             });
+        }
+
+        if (late && updatedJob.techId) {
+            await notificationService.notifyUser(
+                updatedJob.techId, companyId, 'ALERT',
+                'Job already done', `${updatedJob.title} was finished before it was given to you. Check with the office before you go.`, jobPushLink(id),
+            );
         }
 
         if (status === 'COMPLETED' && updatedJob.customer) {
@@ -1865,6 +1896,7 @@ export const jobsService = {
             data: {
                 jobId,
                 signerName: parsed.signerName,
+                signedAt: tappedAt() ?? new Date(),
                 signatureDataUrl: parsed.signatureDataUrl,
                 signatureUrl: parsed.signatureUrl ? assertSignatureSource(parsed.signatureUrl, companyId) : undefined,
             },

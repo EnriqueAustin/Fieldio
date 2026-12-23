@@ -3,10 +3,13 @@ import { assertSignatureSource } from '../../services/stored-file';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
+import { fieldAccess } from '../jobs/field-access';
+import { isAssignedToJob } from '../tracking/job-location';
 import { assertOwned } from '../../utils/ownership';
 import { z } from 'zod';
 import {
     answerForRole,
+    fieldKey,
     normalizeTemplateSchema,
     readTemplateSchema,
     validateSubmissionData,
@@ -15,6 +18,9 @@ import {
 } from './form-schema';
 import { COC_LIBRARY, findLibraryTemplate } from './coc-library';
 import { readAnswers, readMeta, withMeta } from './submission-meta';
+import { notificationService } from '../../services/notifications/notification.service';
+import { jobPushLink } from '../../utils/push-link';
+import { logger } from '../../utils/logger';
 import { signPhotoUrls } from '../../services/photo-urls';
 import { generateCertificatePdf, loadCertificateSource, schemaForSubmission } from './coc-pdf.service';
 import { autoSendIfEnabled, sendCertificateToCustomer, type SendCertificateOptions } from './coc-delivery.service';
@@ -43,6 +49,8 @@ const submitFormSchema = z.object({
     signatureUrl: z.string().max(400_000).optional(),
 });
 
+const voidSchema = z.object({ reason: z.string().trim().min(3, 'Say why it is being voided').max(500) });
+
 const sendSchema = z.object({
     email: z.boolean().optional(),
     whatsapp: z.boolean().optional(),
@@ -57,19 +65,13 @@ const isOfficeReader = (role: string | undefined) => (SUBMISSION_READ_ROLES as r
  * Mirrors the assignment guard used in jobs.service (line items / status).
  * OFFICE/ADMIN callers are unrestricted. Returns the job so callers can reuse it.
  */
-async function assertJobAccess(companyId: string, userId: string, userRole: string | undefined, jobId: string) {
+async function assertJobAccess(companyId: string, userId: string, userRole: string | undefined, jobId: string, writing = false) {
     const job = await prisma.job.findFirst({ where: { id: jobId, companyId, deletedAt: null } });
     if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
     if (userRole === 'TECHNICIAN') {
-        let hasAccess = job.techId === userId;
-        if (!hasAccess && job.vanId) {
-            const membership = await prisma.vanMember.findFirst({
-                where: { userId, van: { id: job.vanId, companyId } },
-            });
-            hasAccess = !!membership;
-        }
-        if (!hasAccess) {
+        const allowed = writing ? await fieldAccess(job, companyId, userId) : await isAssignedToJob(job, userId);
+        if (!allowed) {
             throw new AppError(
                 'You can only work with forms for jobs assigned to you or your van',
                 StatusCodes.FORBIDDEN
@@ -128,6 +130,16 @@ async function toSignedSubmissionView<T extends SubmissionRow>(s: T, opts: { inc
 }
 
 const DUPLICATE_WINDOW_MS = 10 * 60_000;
+
+/** The newest voided submission per form that nothing has replaced yet. */
+function awaitingReplacement<T extends { id: string; templateId: string; voidedAt: Date | null; replacesId: string | null }>(newestFirst: T[]) {
+    const replaced = new Set(newestFirst.map((s) => s.replacesId));
+    const latest = new Map<string, T>();
+    for (const s of newestFirst) {
+        if (s.voidedAt && !replaced.has(s.id) && !latest.has(s.templateId)) latest.set(s.templateId, s);
+    }
+    return [...latest.values()];
+}
 
 export const digitalFormsService = {
     createTemplate: async (companyId: string, input: z.infer<typeof createTemplateSchema>) => {
@@ -213,6 +225,9 @@ export const digitalFormsService = {
                     userId: true,
                     signatureUrl: true,
                     createdAt: true,
+                    voidedAt: true,
+                    voidReason: true,
+                    replacesId: true,
                     data: true,
                     template: { select: { schema: true } },
                     user: { select: { firstName: true, lastName: true } },
@@ -235,7 +250,7 @@ export const digitalFormsService = {
         // A submitted form reopens read-only on the phone, so ship the answers and
         // the schema they were filled against (photos signed; no delivery state).
         const submissionViews = await Promise.all(
-            submissions.map(async (s) => {
+            submissions.filter((s) => !s.voidedAt).map(async (s) => {
                 const view = await toSignedSubmissionView(s, { includeLink: false });
                 return {
                     id: s.id,
@@ -249,6 +264,15 @@ export const digitalFormsService = {
                 };
             })
         );
+
+        // The phone says why and starts the corrected form from these answers; photos and signatures are taken again.
+        const voided = awaitingReplacement(submissions).map((s) => {
+            const answers = readAnswers(s.data);
+            schemaForSubmission(s.data, s.template?.schema).fields.forEach((f, i) => {
+                if (f.type === 'photo' || f.type === 'signature') delete answers[fieldKey(f, i)];
+            });
+            return { templateId: s.templateId, reason: s.voidReason, answers };
+        });
 
         // Tell a tech without the permission who can issue the CoC, so the locked
         // card can name a person instead of a dead end.
@@ -266,14 +290,14 @@ export const digitalFormsService = {
                 .slice(0, 5);
         }
 
-        return { templates: withGate, submissions: submissionViews, canIssueCoC, cocIssuers };
+        return { templates: withGate, submissions: submissionViews, voided, canIssueCoC, cocIssuers };
     },
 
     submitForm: async (companyId: string, userId: string, input: z.infer<typeof submitFormSchema>, userRole?: string) => {
         const parsed = submitFormSchema.parse(input);
 
         // Technicians may only submit against jobs assigned to them / their van.
-        const job = parsed.jobId ? await assertJobAccess(companyId, userId, userRole, parsed.jobId) : null;
+        const job = parsed.jobId ? await assertJobAccess(companyId, userId, userRole, parsed.jobId, true) : null;
 
         const template = await prisma.digitalFormTemplate.findFirst({
             where: { id: parsed.templateId, companyId, active: true },
@@ -357,6 +381,7 @@ export const digitalFormsService = {
                     companyId,
                     jobId: job.id,
                     templateId: template.id,
+                    voidedAt: null,
                     createdAt: { gte: new Date(Date.now() - DUPLICATE_WINDOW_MS) },
                 },
                 select: { data: true },
@@ -370,8 +395,17 @@ export const digitalFormsService = {
             }
         }
 
+        const earlier = job
+            ? await prisma.digitalFormSubmission.findMany({
+                  where: { companyId, jobId: job.id, templateId: template.id },
+                  select: { id: true, templateId: true, voidedAt: true, replacesId: true },
+                  orderBy: { createdAt: 'desc' },
+              })
+            : [];
+
         const submission = await prisma.digitalFormSubmission.create({
             data: {
+                replacesId: awaitingReplacement(earlier)[0]?.id ?? null,
                 companyId,
                 templateId: parsed.templateId,
                 jobId: parsed.jobId,
@@ -439,6 +473,35 @@ export const digitalFormsService = {
         return generateCertificatePdf(source);
     },
 
+    /** Withdraws a wrong certificate or form. It stays on record, marked VOID, and the form can be filled in again. */
+    voidSubmission: async (id: string, companyId: string, userId: string, input: z.infer<typeof voidSchema>) => {
+        const { reason } = voidSchema.parse(input ?? {});
+        const submission = await prisma.digitalFormSubmission.findFirst({
+            where: { id, companyId },
+            include: { template: { select: { name: true, schema: true } } },
+        });
+        if (!submission) throw new AppError('Form submission not found', StatusCodes.NOT_FOUND);
+
+        const { count } = await prisma.digitalFormSubmission.updateMany({
+            where: { id, companyId, voidedAt: null },
+            data: { voidedAt: new Date(), voidReason: reason, voidedById: userId },
+        });
+        if (count === 0) throw new AppError('This has already been voided', StatusCodes.CONFLICT);
+
+        await prisma.auditLog.create({
+            data: { companyId, userId, action: 'FORM_VOIDED', entityId: id, entityType: 'FORM_SUBMISSION', metadata: { reason } },
+        });
+        if (submission.jobId && submission.userId !== userId) {
+            await notificationService
+                .notifyUser(
+                    submission.userId, companyId, 'ALERT', `${submission.template?.name ?? 'Form'} voided`,
+                    `The office voided it: ${reason}. Open the job to fill it in again.`, jobPushLink(submission.jobId),
+                )
+                .catch((err: Error) => logger.warn({ submissionId: id, err: err.message }, 'Void notice failed'));
+        }
+        return digitalFormsService.getSubmissionDetails(id, companyId);
+    },
+
     sendSubmission: async (id: string, companyId: string, input: SendCertificateOptions) => {
         const opts = sendSchema.parse(input ?? {});
         return sendCertificateToCustomer(id, companyId, opts);
@@ -462,7 +525,7 @@ export async function getMissingRequiredForm(companyId: string, jobId: string): 
     if (required.length === 0) return null;
 
     const submissions = await prisma.digitalFormSubmission.findMany({
-        where: { companyId, jobId },
+        where: { companyId, jobId, voidedAt: null },
         select: { templateId: true },
     });
     const submitted = new Set(submissions.map((s) => s.templateId));

@@ -158,17 +158,40 @@ describe('status clock uses the tap time', () => {
         expect(new Date(job.actualEnd).getTime()).toBe(new Date(clientAt).getTime());
     });
 
-    it('ignores a clientAt older than 24h and falls back to server time', async () => {
+    it('ignores a clientAt older than the phone keeps work and falls back to server time', async () => {
         fakePrisma.job.seed([
             { id: 'job_c3', companyId: COMPANY, customerId: 'cust_1', techId: TECH_ID, title: 'Old', status: 'ASSIGNED', checklist: [], actualStart: null, customer: { id: 'cust_1', name: 'Acme' } },
         ]);
-        const stale = isoAgo(48 * 60 * 60 * 1000); // 48h ago → outside window
+        const stale = isoAgo(8 * 24 * 60 * 60 * 1000);
         const res = await patchStatus('job_c3', { status: 'ON_SITE', clientAt: stale });
         expect(res.status).toBe(200);
         const job = await fakePrisma.job.findFirst({ where: { id: 'job_c3' } });
         expect(new Date(job.actualStart).getTime()).not.toBe(new Date(stale).getTime());
         // Within a few seconds of now (server time).
         expect(Math.abs(new Date(job.actualStart).getTime() - Date.now())).toBeLessThan(10_000);
+    });
+});
+
+// --- Work that waited days on the phone -------------------------------------
+
+describe('work held on the phone over a weekend', () => {
+    it('books the hours really worked, not the time it was sent', async () => {
+        fakePrisma.job.seed([
+            { id: 'job_we', companyId: COMPANY, customerId: 'cust_1', techId: TECH_ID, title: 'Weekend', status: 'ASSIGNED', checklist: [], actualStart: null, signatures: [{ id: 'sig1' }], customer: { id: 'cust_1', name: 'Acme' } },
+        ]);
+        const arrived = isoAgo(50 * 60 * 60 * 1000);
+        const finished = isoAgo(48 * 60 * 60 * 1000);
+        const send = (body: Record<string, unknown>) =>
+            request(app).patch('/jobs/job_we/status').set('Authorization', tech).send(body);
+
+        expect((await send({ status: 'ON_SITE', clientAt: arrived })).status).toBe(200);
+        expect((await send({ status: 'COMPLETED', clientAt: finished })).status).toBe(200);
+
+        const entry = fakePrisma.timeEntry.rows.find((e: any) => e.jobId === 'job_we');
+        expect(new Date(entry.startTime).toISOString()).toBe(arrived);
+        expect(new Date(entry.endTime).toISOString()).toBe(finished);
+        const job = fakePrisma.job.rows.find((j: any) => j.id === 'job_we');
+        expect(new Date(job.actualEnd).toISOString()).toBe(finished);
     });
 });
 
@@ -190,7 +213,7 @@ describe('stale replays skip time-sensitive customer messages', () => {
 
         // Held for days by a read-only account: no message and no clock started now.
         const clocks = fakePrisma.timeEntry.rows.length;
-        expect((await patchStatus('job_days', { status: 'EN_ROUTE', clientAt: isoAgo(3 * 24 * 60 * 60 * 1000) })).status).toBe(200);
+        expect((await patchStatus('job_days', { status: 'EN_ROUTE', clientAt: isoAgo(8 * 24 * 60 * 60 * 1000) })).status).toBe(200);
         expect(notifyCustomer).not.toHaveBeenCalled();
         expect(fakePrisma.timeEntry.rows).toHaveLength(clocks);
 

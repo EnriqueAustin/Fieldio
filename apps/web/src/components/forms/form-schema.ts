@@ -170,6 +170,10 @@ export interface FormSubmissionView {
     templateSnapshot: { id: string; name: string; description: string | null; schema: unknown } | null;
     certificateNumber: string | null;
     requiresCoc: boolean;
+    voidedAt: string | null;
+    voidReason: string | null;
+    /** The voided submission this one was filled in to replace. */
+    replacesId: string | null;
     sentAt: string | null;
     sentChannels: string[];
     sentTo: { email?: string | null; phone?: string | null } | null;

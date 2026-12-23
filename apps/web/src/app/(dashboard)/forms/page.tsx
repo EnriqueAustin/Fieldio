@@ -20,7 +20,7 @@ import { useAuthStore } from "../../../store/auth";
 import { Button } from "../../../components/ui/button";
 import { toast } from "../../../components/ui/use-toast";
 import { TemplateBuilderDialog, type BuilderTemplate } from "../../../components/forms/template-builder-dialog";
-import { SubmissionDetailDialog, sentLabel } from "../../../components/forms/submission-detail-dialog";
+import { SubmissionDetailDialog, SubmissionState } from "../../../components/forms/submission-detail-dialog";
 import { CERTIFICATE_OFFICE_ROLES } from "../../../components/forms/certificates-section";
 import {
     answerableFields,
@@ -299,9 +299,7 @@ export default function DigitalFormsPage() {
                                                 {s.certificateNumber ? `No. ${s.certificateNumber} · ` : ""}
                                                 {submitterName(s)} · {format(new Date(s.createdAt), "d MMM yyyy")}
                                             </p>
-                                            <p className={`text-xs ${s.sentAt ? "text-emerald-700" : "text-muted-foreground"}`}>
-                                                {sentLabel(s) ?? "Not sent"}
-                                            </p>
+                                            <SubmissionState submission={s} unsent="Not sent" />
                                         </div>
                                         <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-blue-600">
                                             <Eye className="h-3.5 w-3.5" /> View

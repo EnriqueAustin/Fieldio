@@ -2,6 +2,7 @@
 
 import { useCompanyPlan } from "../../lib/use-company-plan";
 import { formatDate } from "../../lib/utils";
+import { PlanContact } from "./plan-contact";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card";
 
 export function PlanCard() {
@@ -23,7 +24,7 @@ export function PlanCard() {
         <Card className="surface-card">
             <CardHeader>
                 <CardTitle>Your plan</CardTitle>
-                <CardDescription>Contact Fieldio to change your plan or add more people.</CardDescription>
+                <CardDescription><PlanContact contact={plan.contact} /> to change your plan or add more people.</CardDescription>
             </CardHeader>
             <CardContent>
                 <dl className="grid gap-4 text-sm sm:grid-cols-3">

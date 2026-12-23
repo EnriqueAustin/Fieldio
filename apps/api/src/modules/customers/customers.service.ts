@@ -1,3 +1,4 @@
+import { invoiceOfCustomer } from '../invoices/of-customer';
 import { prisma } from "@fieldio/database";
 import { signPhotoList } from "../../services/photo-urls";
 import { AppError } from "../../middleware/error";
@@ -149,7 +150,7 @@ export async function listMoneyAndActivity(
   for (const id of ids)
     out.set(id, { outstanding: 0, overdue: 0, lastJobAt: null });
   for (const inv of invoices) {
-    const row = out.get(inv.job.customerId);
+    const row = inv.job && out.get(inv.job.customerId);
     if (!row) continue;
     const bal = Number(inv.balance);
     row.outstanding += bal;
@@ -264,7 +265,7 @@ export const customerService = {
     // ever had, not just the page of recent jobs loaded above — otherwise the
     // headline numbers silently under-report as soon as they have history.
     const invoices = await prisma.invoice.findMany({
-      where: { companyId, deletedAt: null, job: { customerId: id } },
+      where: { companyId, deletedAt: null, ...invoiceOfCustomer(id) },
       select: { status: true, total: true, balance: true },
     });
 
@@ -501,7 +502,7 @@ export const customerService = {
           select: { id: true, status: true, items: true, subtotal: true, tax: true, total: true, validUntil: true, sentAt: true, approvedAt: true, createdAt: true },
         }),
         prisma.invoice.findMany({
-          where: { companyId, job: { customerId: id } },
+          where: { companyId, ...invoiceOfCustomer(id) },
           select: {
             id: true, invoiceNumber: true, status: true, items: true, subtotal: true, tax: true, total: true,
             balance: true, dueDate: true, paidAt: true, createdAt: true,

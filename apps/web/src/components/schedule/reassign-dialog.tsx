@@ -72,9 +72,15 @@ export function ReassignDialog({
 
     const [notifyCustomer, setNotifyCustomer] = useNotifyCustomerPreference();
 
-    // Only an existing visit that moves to a different time is worth telling the customer about.
     const timeMoved =
         Boolean(currentStart) && Boolean(scheduledStart) && scheduledStart !== toLocalInput(currentStart);
+
+    const firstBooked =
+        !(currentStart && isAssigned) &&
+        Boolean(scheduledStart) &&
+        ((assignmentType === "tech" && Boolean(techId)) || (assignmentType === "van" && Boolean(vanId))) &&
+        new Date(scheduledStart).getTime() > Date.now();
+    const concernsCustomer = timeMoved || firstBooked;
 
     // The visit keeps its length when its start moves; otherwise an earlier start stretches it over days.
     const moveStart = (value: string) => {
@@ -105,7 +111,7 @@ export function ReassignDialog({
             }
             if (scheduledStart) payload.scheduledStart = new Date(scheduledStart).toISOString();
             if (scheduledEnd) payload.scheduledEnd = new Date(scheduledEnd).toISOString();
-            if (timeMoved && notifyCustomer) payload.notifyCustomer = true;
+            payload.notifyCustomer = notifyCustomer;
             return patchJobSchedule(jobId, payload, confirmOverlap);
         },
         onSuccess: async (result) => {
@@ -115,7 +121,7 @@ export function ReassignDialog({
             const assignmentChanged = newTechId !== (currentTechId ?? null) || newVanId !== (currentVanId ?? null);
             toast({
                 title: !assignmentChanged ? "Job rescheduled" : isAssigned ? "Job re-assigned" : "Job assigned",
-                description: timeMoved ? (notifyCustomer ? "Customer notice sent (SMS, or email if there is no mobile number)." : "Customer was not notified.") : undefined,
+                description: concernsCustomer ? (notifyCustomer ? "Customer notice sent (SMS, or email if there is no mobile number)." : "Customer was not notified.") : undefined,
             });
             await queryClient.invalidateQueries({ queryKey: ["unscheduled-jobs"] });
             onReassigned?.();
@@ -240,7 +246,7 @@ export function ReassignDialog({
                         <p className="text-sm text-rose-600">End time must be after the start time.</p>
                     )}
 
-                    {timeMoved && (
+                    {concernsCustomer && (
                         <label className="flex items-center gap-2 text-sm">
                             <input
                                 type="checkbox"

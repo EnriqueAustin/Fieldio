@@ -171,6 +171,7 @@ export const dunningService = {
         let sent = 0;
         let failed = 0;
         for (const inv of invoices) {
+            if (!inv.job) continue;
             if (inv.dunningLastSentAt && now.getTime() - new Date(inv.dunningLastSentAt).getTime() < MIN_DAYS_BETWEEN_REMINDERS * DAY_MS) {
                 continue;
             }

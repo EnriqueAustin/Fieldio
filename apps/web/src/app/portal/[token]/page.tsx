@@ -136,7 +136,7 @@ interface PortalData {
     estimates: Array<{
         id: string; number?: number | null; status: string;
         subtotal: string | null; tax: string | null; taxRate: string | null; taxLabel: string | null;
-        total: string; validUntil: string | null; createdAt: string;
+        total: string; revision?: string; validUntil: string | null; createdAt: string;
         items: QuoteLine[];
         options: Array<{ id: string; name: string; description: string | null; total: string; accepted: boolean; items: QuoteLine[] }>;
         financingOffers?: FinancingOffer[];
@@ -182,6 +182,9 @@ export default function CustomerPortalPage() {
 
     // Quote approval flow state
     const [approvingId, setApprovingId] = useState<string | null>(null);
+    // What the quote said when the customer opened the signing sheet, sent along so an edit in between can't be signed unseen.
+    const [approvingRevision, setApprovingRevision] = useState<string | undefined>();
+    const [quoteChangedId, setQuoteChangedId] = useState<string | null>(null);
     const [signerName, setSignerName] = useState("");
     const [signatureDataUrl, setSignatureDataUrl] = useState<string | null>(null);
     const [submitting, setSubmitting] = useState(false);
@@ -235,9 +238,16 @@ export default function CustomerPortalPage() {
             const r = await fetch(`${API_BASE}/public/portal/${token}/estimates/${approvingId}/approve`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ signerName: signerName.trim(), signatureUrl: signatureDataUrl }),
+                body: JSON.stringify({ signerName: signerName.trim(), signatureUrl: signatureDataUrl, revision: approvingRevision }),
             });
+            if (r.status === 409) {
+                closeApproval();
+                setQuoteChangedId(approvingId);
+                load();
+                return;
+            }
             if (!r.ok) throw new Error(apiErrorMessage(await r.json().catch(() => null), "Could not approve quote"));
+            setQuoteChangedId(null);
             closeApproval();
             load();
         } catch (e: any) {
@@ -456,6 +466,12 @@ export default function CustomerPortalPage() {
                                     <span className={`inline-flex shrink-0 px-2.5 py-1 rounded-full text-xs font-medium ${statusColors[est.status] || ""}`}>{est.status}</span>
                                 </div>
 
+                                {est.id === quoteChangedId && est.status === "SENT" && (
+                                    <p role="alert" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+                                        This quote changed while you were signing, so nothing was approved. Please check it again below, then approve.
+                                    </p>
+                                )}
+
                                 {est.items.length > 0 && (
                                     <div className="mt-3 border-t border-border pt-1">
                                         <QuoteLines items={est.items} />
@@ -517,7 +533,7 @@ export default function CustomerPortalPage() {
                                 {est.status === "SENT" && (
                                     <div className="flex gap-2 mt-4 pt-4 border-t border-border">
                                         <button
-                                            onClick={() => { setApprovingId(est.id); setSignerName(data.customer.name); }}
+                                            onClick={() => { setApprovingId(est.id); setApprovingRevision(est.revision); setSignerName(data.customer.name); }}
                                             className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-700 transition"
                                         >
                                             <CheckCircle2 className="h-4 w-4" /> Approve quote

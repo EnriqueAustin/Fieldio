@@ -1,5 +1,5 @@
+import { fieldAccess } from '../jobs/field-access';
 import { prisma } from '@fieldio/database';
-import { isAssignedToJob } from '../tracking/job-location';
 import { assertSignatureSource } from '../../services/stored-file';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
@@ -316,7 +316,7 @@ export const estimateService = {
 
         const job = await prisma.job.findFirst({
             where: { id: parsed.jobId, companyId, deletedAt: null },
-            select: { companyId: true, customerId: true, projectId: true, templateId: true, techId: true, vanId: true },
+            select: { id: true, companyId: true, customerId: true, projectId: true, templateId: true, techId: true, vanId: true },
         });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
@@ -331,7 +331,7 @@ export const estimateService = {
                     StatusCodes.FORBIDDEN
                 );
             }
-            if (!userId || !(await isAssignedToJob(job, userId))) {
+            if (!userId || !(await fieldAccess(job, companyId, userId))) {
                 throw new AppError('You can only quote on jobs assigned to you or your van', StatusCodes.FORBIDDEN);
             }
         }

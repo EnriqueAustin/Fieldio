@@ -35,4 +35,4 @@ export function useNotifyCustomerPreference(): [boolean, (value: boolean) => voi
     return [value, set];
 }
 
-export const NOTIFY_CUSTOMER_LABEL = "Tell the customer when the time changes";
+export const NOTIFY_CUSTOMER_LABEL = "Tell the customer when a visit is booked or moved";

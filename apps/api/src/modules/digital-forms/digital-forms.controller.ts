@@ -86,6 +86,11 @@ export const digitalFormsController = {
         sendPdf(res, buffer, fileName);
     },
 
+    voidSubmission: async (req: Request, res: Response) => {
+        const submission = await digitalFormsService.voidSubmission(req.params.id, req.user!.companyId, req.user!.userId, req.body);
+        res.status(StatusCodes.OK).json({ status: 'success', data: { submission } });
+    },
+
     sendSubmission: async (req: Request, res: Response) => {
         const result = await digitalFormsService.sendSubmission(req.params.id, req.user!.companyId, req.body);
         res.status(StatusCodes.OK).json({ status: 'success', data: result });

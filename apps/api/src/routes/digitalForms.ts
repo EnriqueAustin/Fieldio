@@ -38,4 +38,5 @@ digitalFormsRouter.get('/submissions/:id', restrictTo(...SUBMISSION_READ_ROLES),
 // Certificate PDF: office roles, or the technician who submitted it (checked in the service).
 digitalFormsRouter.get('/submissions/:id/pdf', catchAsync(digitalFormsController.getSubmissionPdf));
 // Email / WhatsApp the certificate to the customer. Idempotent so a double click can't double-send.
+digitalFormsRouter.post('/submissions/:id/void', restrictTo(...SUBMISSION_READ_ROLES), idempotency, catchAsync(digitalFormsController.voidSubmission));
 digitalFormsRouter.post('/submissions/:id/send', restrictTo(...SUBMISSION_READ_ROLES), idempotency, catchAsync(digitalFormsController.sendSubmission));

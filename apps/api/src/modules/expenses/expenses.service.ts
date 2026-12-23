@@ -4,7 +4,7 @@ import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 import { signStoredUrl } from '../../services/photo-urls';
 import { assertStoredFileUrl } from '../../services/stored-file';
-import { isAssignedToJob } from '../tracking/job-location';
+import { fieldAccess } from '../jobs/field-access';
 
 const withSignedReceipt = async <T extends { companyId: string; receiptUrl: string | null }>(expense: T): Promise<T> =>
     expense.receiptUrl
@@ -25,7 +25,7 @@ export const expensesService = {
     assertCanLog: async (companyId: string, jobId: string, user: { userId: string; role: string }) => {
         const job = await prisma.job.findFirst({ where: { id: jobId, companyId } });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
-        if (user.role === 'TECHNICIAN' && !(await isAssignedToJob(job, user.userId))) {
+        if (user.role === 'TECHNICIAN' && !(await fieldAccess(job, companyId, user.userId))) {
             throw new AppError('You can only log expenses on jobs assigned to you or your van', StatusCodes.FORBIDDEN);
         }
     },

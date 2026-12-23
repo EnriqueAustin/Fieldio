@@ -1,10 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import { format } from "date-fns";
 import { FileDown, Send, ShieldCheck } from "lucide-react";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
-import { useSendCertificate, viewCertificatePdf } from "./certificate-actions";
+import { Label } from "../ui/label";
+import { Textarea } from "../ui/textarea";
+import { useSendCertificate, useVoidCertificate, viewCertificatePdf } from "./certificate-actions";
 import {
     displayAnswer,
     fieldId,
@@ -42,7 +45,7 @@ export function CertificateActions({
             <Button type="button" variant="outline" size={size} className="gap-1.5" onClick={() => viewCertificatePdf(submission.id)}>
                 <FileDown className="h-4 w-4" /> View PDF
             </Button>
-            {canSend && (
+            {canSend && !submission.voidedAt && (
                 <Button
                     type="button"
                     size={size}
@@ -54,6 +57,71 @@ export function CertificateActions({
                     {sending ? "Sending…" : submission.sentAt ? "Send again" : "Send to customer"}
                 </Button>
             )}
+        </div>
+    );
+}
+
+/** One line on where a submission stands: voided, sent, or not sent yet. */
+export function SubmissionState({ submission, unsent }: { submission: FormSubmissionView; unsent: string }) {
+    if (submission.voidedAt) {
+        return (
+            <p className="text-xs font-medium text-rose-700">
+                Voided {format(new Date(submission.voidedAt), "d MMM, HH:mm")}: {submission.voidReason}
+            </p>
+        );
+    }
+    return (
+        <p className={`text-xs ${submission.sentAt ? "text-emerald-700" : "text-amber-700"}`}>
+            {sentLabel(submission) ?? unsent}
+        </p>
+    );
+}
+
+function VoidSubmission({ submission }: { submission: FormSubmissionView }) {
+    const voiding = useVoidCertificate();
+    const [open, setOpen] = useState(false);
+    const [reason, setReason] = useState("");
+    const what = submission.requiresCoc ? "certificate" : "form";
+
+    if (!open) {
+        return (
+            <Button type="button" variant="outline" size="sm" className="text-rose-700" onClick={() => setOpen(true)}>
+                Void this {what}
+            </Button>
+        );
+    }
+    return (
+        <div className="space-y-3 rounded-lg border border-rose-200 bg-rose-50 p-4">
+            <p className="text-sm text-rose-900">
+                This can&apos;t be undone. It stays on record marked VOID, and the technician can fill in a corrected one.
+                {submission.sentAt && " The customer already has a copy, so send them the new one when it is ready."}
+            </p>
+            <div className="space-y-1.5">
+                <Label htmlFor="void-form-reason">What is wrong with it?</Label>
+                <Textarea
+                    id="void-form-reason"
+                    rows={2}
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    placeholder="e.g. Wrong geyser size"
+                    className="bg-background"
+                />
+                <p className="text-xs text-rose-900">The technician sees this, and it is printed on the voided copy.</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+                <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    disabled={reason.trim().length < 3 || voiding.isPending}
+                    onClick={() => voiding.mutate({ submissionId: submission.id, reason: reason.trim() })}
+                >
+                    {voiding.isPending ? "Voiding…" : `Void ${what}`}
+                </Button>
+                <Button type="button" variant="outline" size="sm" disabled={voiding.isPending} onClick={() => setOpen(false)}>
+                    Keep it
+                </Button>
+            </div>
         </div>
     );
 }
@@ -169,7 +237,6 @@ export function SubmissionDetailDialog({
     canSend: boolean;
 }) {
     const fields = submission ? schemaFields(submission.templateSnapshot?.schema ?? submission.template?.schema) : [];
-    const sent = submission ? sentLabel(submission) : null;
 
     return (
         <Dialog open={!!submission} onOpenChange={(open) => !open && onClose()}>
@@ -181,7 +248,7 @@ export function SubmissionDetailDialog({
                     </DialogTitle>
                 </DialogHeader>
                 {submission && (
-                    <div className="space-y-4">
+                    <div className="min-w-0 space-y-4">
                         <div className="space-y-1 text-xs text-muted-foreground">
                             <p>
                                 Completed by {submitterName(submission)} on {format(new Date(submission.createdAt), "d MMM yyyy, HH:mm")}
@@ -191,7 +258,8 @@ export function SubmissionDetailDialog({
                                     Certificate no. <span className="font-semibold text-foreground">{submission.certificateNumber}</span>
                                 </p>
                             )}
-                            <p>{sent ?? "Not sent to the customer yet"}</p>
+                            <SubmissionState submission={submission} unsent="Not sent to the customer yet" />
+                            {submission.replacesId && <p>Replaces an earlier one that was voided</p>}
                         </div>
 
                         <CertificateActions submission={submission} canSend={canSend && !!submission.customerId} />
@@ -243,6 +311,8 @@ export function SubmissionDetailDialog({
                                 )}
                             </dl>
                         )}
+
+                        {canSend && !submission.voidedAt && <VoidSubmission key={submission.id} submission={submission} />}
                     </div>
                 )}
             </DialogContent>

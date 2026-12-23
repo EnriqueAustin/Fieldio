@@ -9,6 +9,7 @@ export interface CompanyPlan {
     // Left out for technicians.
     status?: "TRIAL" | "PAID" | "UNPAID";
     planName?: string | null;
+    contact?: { email: string | null; phone: string | null };
     trialEndsAt?: string | null;
     userLimit?: number | null;
     usersActive?: number;

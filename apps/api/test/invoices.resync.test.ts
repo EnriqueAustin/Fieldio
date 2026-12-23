@@ -186,13 +186,29 @@ describe('POST /finance/invoices/:id/resync-from-job', () => {
 });
 
 describe('createFromJob on a job whose invoice was voided', () => {
-    it('explains that re-invoicing a voided job is not supported yet', async () => {
+    it('makes a new invoice with its own number and keeps the voided one', async () => {
         seedJob([{ name: 'Callout', quantity: 1, unitPrice: 100, total: 100 }]);
-        fakePrisma.job.rows[0].invoice = { id: 'inv_old', status: 'VOID' };
+        const voided = { id: 'inv_old', companyId: COMPANY, jobId: 'job_1', invoiceNumber: 'INV-00001', status: 'VOID', total: 80 };
+        fakePrisma.invoice.seed([voided]);
+        fakePrisma.job.rows[0].invoice = voided;
 
-        await expect(invoiceService.createFromJob('job_1', COMPANY)).rejects.toThrow(
-            /voided; re-invoicing a voided job isn't supported yet/
-        );
+        const created = await invoiceService.createFromJob('job_1', COMPANY);
+
+        expect(created.id).not.toBe('inv_old');
+        expect(created.jobId).toBe('job_1');
+        expect(created.invoiceNumber).not.toBe('INV-00001');
+        const kept = fakePrisma.invoice.rows.find((r: any) => r.id === 'inv_old');
+        expect(kept).toMatchObject({ status: 'VOID', invoiceNumber: 'INV-00001', jobId: null, voidedJobId: 'job_1' });
+    });
+
+    it('still refuses a second invoice while a live one exists', async () => {
+        seedJob([{ name: 'Callout', quantity: 1, unitPrice: 100, total: 100 }]);
+        const live = { id: 'inv_live', companyId: COMPANY, jobId: 'job_1', status: 'SENT', total: 115 };
+        fakePrisma.invoice.seed([live]);
+        fakePrisma.job.rows[0].invoice = live;
+
+        await invoiceService.createFromJob('job_1', COMPANY).catch(() => undefined);
+        expect(fakePrisma.invoice.rows).toHaveLength(1);
     });
 
     it('still says "Job already invoiced" for a live invoice', async () => {

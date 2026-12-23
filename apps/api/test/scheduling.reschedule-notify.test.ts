@@ -102,14 +102,38 @@ describe('PATCH /schedule/jobs/:id customer reschedule notice', () => {
         expect(notifyCustomer).not.toHaveBeenCalled();
     });
 
-    it('does not call a first-time booking a move', async () => {
-        seed();
-        fakePrisma.job.rows[0].scheduledStart = null;
-        fakePrisma.job.rows[0].scheduledEnd = null;
-        const res = await patch({ scheduledStart: NEW_START, scheduledEnd: NEW_END, notifyCustomer: true });
+    describe('a visit booked for the first time', () => {
+        const BOOKING = { scheduledStart: '2099-11-20T12:00:00.000Z', scheduledEnd: '2099-11-20T13:00:00.000Z' };
+        const seedOpen = () => {
+            seed();
+            Object.assign(fakePrisma.job.rows[0], { techId: null, status: 'REQUESTED', scheduledStart: null, scheduledEnd: null });
+        };
+        const sentEvents = () => notifyCustomer.mock.calls.map((c) => (c[3] as { event: string }).event);
 
-        expect(res.status).toBe(200);
-        expect(notifyCustomer).not.toHaveBeenCalled();
+        it('sends the booking confirmation once, when it has both a person and a time', async () => {
+            seedOpen();
+            expect((await patch(BOOKING)).status).toBe(200);
+            expect(notifyCustomer).not.toHaveBeenCalled();
+
+            expect((await patch({ techId: TECH })).status).toBe(200);
+            expect(sentEvents()).toEqual(['JOB_BOOKED']);
+
+            expect((await patch({ techId: OTHER_TECH })).status).toBe(200);
+            expect(sentEvents()).toEqual(['JOB_BOOKED']);
+        });
+
+        it('stays quiet when the office switched messages off', async () => {
+            seedOpen();
+            expect((await patch({ ...BOOKING, techId: TECH, notifyCustomer: false })).status).toBe(200);
+            expect(notifyCustomer).not.toHaveBeenCalled();
+        });
+
+        it('stays quiet for a visit logged after the fact', async () => {
+            seedOpen();
+            const past = { scheduledStart: '2020-01-06T08:00:00.000Z', scheduledEnd: '2020-01-06T09:00:00.000Z' };
+            expect((await patch({ ...past, techId: TECH })).status).toBe(200);
+            expect(notifyCustomer).not.toHaveBeenCalled();
+        });
     });
 
     it('does not text the customer when the move is refused', async () => {

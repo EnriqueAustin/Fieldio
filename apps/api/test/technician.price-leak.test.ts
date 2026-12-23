@@ -239,10 +239,29 @@ describe('job line items', () => {
         const res = await request(app)
             .post('/jobs/job_1/line-items')
             .set('Authorization', office)
-            .send({ name: 'Geyser valve', quantity: 2, priceBookItemId: PB_ID, unitPrice: 0, type: 'SERVICE' });
+            .send({ name: 'Geyser valve', quantity: 2, priceBookItemId: PB_ID, type: 'SERVICE' });
         expect(res.status).toBe(201);
         expect(res.body.data.item.unitPrice).toBe(450);
         expect(res.body.data.item.total).toBe(900);
+    });
+
+    it('the office can charge its own price and name for a price-book item', async () => {
+        const res = await request(app)
+            .post('/jobs/job_1/line-items')
+            .set('Authorization', office)
+            .send({ name: 'Geyser valve, after hours', quantity: 2, priceBookItemId: PB_ID, unitPrice: 600, type: 'SERVICE' });
+        expect(res.status).toBe(201);
+        expect(res.body.data.item).toMatchObject({ name: 'Geyser valve, after hours', unitPrice: 600, total: 1200 });
+    });
+
+    it('a technician sending a price still gets the book price', async () => {
+        const res = await request(app)
+            .post('/jobs/job_1/line-items')
+            .set('Authorization', tech)
+            .send({ name: 'Cheap valve', quantity: 1, priceBookItemId: PB_ID, unitPrice: 1, type: 'SERVICE' });
+        expect(res.status).toBe(201);
+        expect(res.body.data.item.name).toBe('Geyser valve');
+        expect(Number(fakePrisma.jobLineItem.rows.at(-1).unitPrice)).toBe(450);
     });
 });
 

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createRequestKeys } from "@/lib/request-key";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "../../../lib/api";
@@ -88,9 +89,10 @@ function NewCreditNoteDialog({
     const tax = (subtotal * (Number(taxRate) || 0)) / 100;
     const total = subtotal + tax;
 
+    const requestKeys = useRef(createRequestKeys());
     const save = useMutation({
-        mutationFn: () =>
-            api.post("/credit-notes", {
+        mutationFn: () => {
+            const body = {
                 customerId,
                 invoiceId: invoiceId || undefined,
                 reason: reason || undefined,
@@ -104,8 +106,11 @@ function NewCreditNoteDialog({
                         quantity: Number(i.quantity) || 0,
                         unitPrice: Number(i.unitPrice) || 0,
                     })),
-            }),
+            };
+            return api.post("/credit-notes", body, { headers: { "Idempotency-Key": requestKeys.current.keyFor(body) } });
+        },
         onSuccess: () => {
+            requestKeys.current.done();
             qc.invalidateQueries({ queryKey: ["credit-notes"] });
             onClose();
         },

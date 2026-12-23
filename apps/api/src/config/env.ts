@@ -127,6 +127,10 @@ export const envSchema = z.object({
     // Losing or changing it makes those already saved unreadable.
     DATA_ENCRYPTION_KEY: z.preprocess(blankToUndefined, z.string().min(32).optional()),
 
+    // Where an account owner is told to go to choose or pay for a plan.
+    FIELDIO_CONTACT_EMAIL: z.preprocess(blankToUndefined, z.string().email().default('legal@fieldio.app')),
+    FIELDIO_CONTACT_PHONE: z.preprocess(blankToUndefined, z.string().optional()),
+
     // Maps
     MAPBOX_TOKEN: z.string().optional(),
 

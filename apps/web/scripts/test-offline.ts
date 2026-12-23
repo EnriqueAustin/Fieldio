@@ -11,7 +11,7 @@ import {
     registerOfflineMutationDefaults,
 } from '../src/lib/offline-mutations';
 
-type Call = { url: string; body: any; key: string };
+type Call = { url: string; body: any; key: string; tappedAt?: string };
 let readOnly = false;
 let sent: Call[] = [];
 let tries = 0;
@@ -20,7 +20,7 @@ api.interceptors.response.clear();
 api.defaults.adapter = async (config: any) => {
     tries += 1;
     if (readOnly) throw { response: { status: 402, data: { message: 'read-only' } } };
-    sent.push({ url: config.url, body: config.data && JSON.parse(config.data), key: config.headers['Idempotency-Key'] });
+    sent.push({ url: config.url, body: config.data && JSON.parse(config.data), key: config.headers['Idempotency-Key'], tappedAt: config.headers['X-Tapped-At'] });
     return { data: {}, status: 200, statusText: 'OK', headers: {}, config };
 };
 
@@ -55,6 +55,20 @@ const run = async (name: string, fn: () => Promise<void>) => {
 };
 
 async function main() {
+    await run('work that waited is sent with the time it was tapped', async () => {
+        const { act } = phone();
+        readOnly = true;
+        const before = Date.now();
+        act(OFFLINE_KEYS.note, { jobId: 'j1', message: 'done' });
+        await wait(150);
+        const after = Date.now();
+        readOnly = false;
+        await wait(700);
+        assert.equal(sent.length, 1);
+        const tapped = Date.parse(sent[0].tappedAt!);
+        assert.ok(tapped >= before && tapped <= after - 100);
+    });
+
     await run('work refused by a read-only account waits, then sends once and in order', async () => {
         const { qc, act, errors } = phone();
         readOnly = true;
