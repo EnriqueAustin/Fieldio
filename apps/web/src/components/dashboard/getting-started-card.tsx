@@ -41,7 +41,10 @@ async function loadSteps(): Promise<Step[]> {
         ),
       api
         .get("/price-book?limit=1")
-        .then((r) => Number(r.data?.data?.count ?? 0)),
+        .then((r) => ({
+          total: Number(r.data?.data?.count ?? 0),
+          guide: Number(r.data?.data?.guidePriceCount ?? 0),
+        })),
       api
         .get("/customers?limit=1&includeArchived=true")
         .then((r) => Number(r.data?.data?.total ?? 0)),
@@ -50,6 +53,7 @@ async function loadSteps(): Promise<Step[]> {
   const settings = settled(company) ?? {};
   const contact = settings.contact ?? {};
   const billing = settings.billing ?? {};
+  const prices = settled(priceBook) ?? { total: 0, guide: 0 };
   const hasCoc = (settled(forms) ?? []).some(
     (f) => f?.schema?.requiresCoc === true,
   );
@@ -93,9 +97,12 @@ async function loadSteps(): Promise<Step[]> {
     {
       key: "priceBook",
       label: "Price book",
-      hint: "Your own parts and labour rates. Starter pack prices are only a guide",
+      hint:
+        prices.guide > 0
+          ? `${prices.guide} ${prices.guide === 1 ? "item still has its" : "items still have their"} starter pack guide price`
+          : "Your own parts and labour rates",
       href: "/settings/price-book",
-      done: (settled(priceBook) ?? 0) > 0,
+      done: prices.total > prices.guide,
     },
     {
       key: "customer",

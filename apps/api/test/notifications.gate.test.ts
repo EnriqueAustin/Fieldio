@@ -220,6 +220,24 @@ describe('notifyCustomer gate — custom templates', () => {
         expect(emailRaw.mock.calls[0][2]).toMatch(/^Due 15 Dec 2026$/);
     });
 
+    it('attaches the invoice PDF, and still emails the link when the PDF cannot be made', async () => {
+        const { invoicePdfService } = await import('../src/modules/invoices/invoice-pdf.service');
+        const render = vi.spyOn(invoicePdfService, 'renderById').mockResolvedValueOnce({ buffer: Buffer.from('%PDF'), invoiceNumber: 'INV/00042' });
+        const send = vi.spyOn(emailService, 'sendInvoice').mockResolvedValue({ ok: true } as never);
+        vi.spyOn(paymentsService, 'getPayLinkForInvoice').mockResolvedValue('https://pay.test/inv1');
+        seed();
+        const notify = () => notificationService.notifyCustomer('cust_1', COMPANY, 'INVOICE_SENT', { invoiceId: 'inv_1', total: 115 });
+
+        await notify();
+        expect(render).toHaveBeenCalledWith('inv_1', COMPANY);
+        expect(send.mock.calls[0][3]?.map((a) => a.filename)).toEqual(['INV-00042.pdf']);
+
+        render.mockRejectedValueOnce(new Error('no fonts'));
+        await notify();
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(send.mock.calls[1][3]).toBeUndefined();
+    });
+
     it('renders the invoice pay link into an edited invoice template', async () => {
         seed(
             templateOverride('INVOICE_SENT', {

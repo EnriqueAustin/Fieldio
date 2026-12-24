@@ -7,6 +7,7 @@ export interface User {
     email: string | null;
     phone?: string | null;
     hasPin?: boolean;
+    passwordIsTemporary?: boolean;
     firstName?: string | null;
     lastName?: string | null;
     name?: string;

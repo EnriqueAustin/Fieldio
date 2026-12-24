@@ -140,6 +140,7 @@ export const userService = {
                 phone: input.phone ?? null,
                 worksInField: !isTech && input.worksInField === true,
                 passwordHash: hashedPassword,
+                passwordIsTemporary: !invite,
                 firstName: input.firstName,
                 lastName: input.lastName,
                 role: input.role,

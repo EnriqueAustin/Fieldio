@@ -122,12 +122,14 @@ enum UserStatus {
 }
 
 model User {
-  id           String  @id @default(uuid())
-  companyId    String
-  branchId     String?
+  id                  String  @id @default(uuid())
+  companyId           String
+  branchId            String?
   // Null for a technician who signs in with a phone number and PIN.
-  email        String? @unique
-  passwordHash String
+  email               String? @unique
+  passwordHash        String
+  // Typed in by an admin, so someone else knows it: the person is asked to choose their own.
+  passwordIsTemporary Boolean @default(false)
 
   // Sign-in number in international form (+27…); technicians only.
   phone          String?   @unique

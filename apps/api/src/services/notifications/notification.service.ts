@@ -2,7 +2,7 @@ import { prisma } from '@fieldio/database';
 import { canReceiveSms } from '../../utils/phone';
 import { hideAmounts } from '../../utils/hide-amounts';
 import { socketService } from '../socket.service';
-import { emailService } from './email.service';
+import { emailService, type EmailAttachment } from './email.service';
 import { smsService } from './sms.service';
 import { whatsappService } from './whatsapp.service';
 import { paymentsService } from '../../modules/payments/payments.service';
@@ -167,7 +167,8 @@ const deliverCustom = async (
     subject: string,
     body: string,
     waEnabled: boolean,
-    template: string
+    template: string,
+    emailAttachments?: () => Promise<EmailAttachment[] | undefined>
 ): Promise<DeliveryChannel | null> => {
     const viaPhone = async (): Promise<DeliveryChannel | null> => {
         if (!customer.phone) return null;
@@ -182,7 +183,8 @@ const deliverCustom = async (
     const viaEmail = async (): Promise<DeliveryChannel | null> => {
         if (!customer.email) return null;
         const r = await emailService.sendRaw(
-            customer.email, subject || `Update from ${companyName}`, body, companyId, companyName
+            customer.email, subject || `Update from ${companyName}`, body, companyId, companyName,
+            undefined, await emailAttachments?.()
         );
         return r?.ok ? 'EMAIL' : null;
     };
@@ -196,6 +198,19 @@ const DECLINE_LABELS: Record<string, string> = {
     NOT_NEEDED: 'no longer needed',
     TIMING: 'bad timing',
 };
+
+/** The email still goes out with its pay link when the PDF can't be made. */
+async function invoicePdfAttachment(invoiceId: string, companyId: string): Promise<EmailAttachment[] | undefined> {
+    try {
+        // Loaded here because the invoice modules import this service.
+        const { invoicePdfService } = await import('../../modules/invoices/invoice-pdf.service');
+        const { buffer, invoiceNumber } = await invoicePdfService.renderById(invoiceId, companyId);
+        return [{ filename: `${invoiceNumber.replace(/[^\w-]+/g, '-')}.pdf`, content: buffer, contentType: 'application/pdf' }];
+    } catch (err) {
+        logger.warn({ invoiceId, err: (err as Error).message }, 'Invoice PDF not attached');
+        return undefined;
+    }
+}
 
 export const notificationService = {
     /**
@@ -422,7 +437,10 @@ export const notificationService = {
                     : rendered.body;
             const channel = await deliverCustom(
                 customer, companyId, company.name, rendered.channel, rendered.subject, body, waEnabled,
-                `custom_${gate.event.toLowerCase()}`
+                `custom_${gate.event.toLowerCase()}`,
+                type === 'INVOICE_SENT' && payload.invoiceId
+                    ? () => invoicePdfAttachment(payload.invoiceId, companyId)
+                    : undefined
             );
             if (channel) delivered.add(channel);
             return result(delivered.size ? undefined : undeliveredReason());
@@ -474,11 +492,13 @@ export const notificationService = {
                 const total = formatMoney(payload.total);
                 // Money taken on site can settle an invoice before it is sent.
                 const paid = Number(payload.total) <= 0;
+                const pdf = customer.email ? await invoicePdfAttachment(payload.invoiceId, companyId) : undefined;
                 await viaEmail(() =>
                     emailService.sendInvoice(
                         customer.email!,
                         { id: payload.invoiceId, total: payload.total ?? 0, payUrl, invoiceNumber, companyName: company.name, paid },
-                        companyId
+                        companyId,
+                        pdf
                     )
                 );
                 await viaPhone(

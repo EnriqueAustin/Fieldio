@@ -37,3 +37,18 @@ describe('adding a person whose login is taken', () => {
         expect(fakePrisma.user.rows).toHaveLength(2);
     });
 });
+
+describe('a password typed in by an admin', () => {
+    it('is marked temporary until the person chooses their own', async () => {
+        const res = await add({ email: 'new@example.test', password: 'Welcome123' });
+        expect(res.status).toBe(201);
+        const user = () => fakePrisma.user.rows.find((u: any) => u.email === 'new@example.test');
+        expect(user().passwordIsTemporary).toBe(true);
+        expect(JSON.stringify(res.body)).not.toContain(user().passwordHash);
+
+        const { authService } = await import('../src/modules/auth/auth.service');
+        vi.spyOn(authService, 'restartSessions').mockResolvedValue({} as never);
+        await authService.changePassword(user().id, { currentPassword: 'Welcome123', newPassword: 'MyOwn4567' });
+        expect(user().passwordIsTemporary).toBe(false);
+    });
+});

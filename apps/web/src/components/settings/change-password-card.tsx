@@ -51,7 +51,7 @@ export function ChangePasswordCard() {
                 newPassword: data.newPassword,
             });
             const accessToken = res.data?.data?.accessToken;
-            if (user && accessToken) useAuthStore.getState().hydrateSession(user, accessToken);
+            if (user && accessToken) useAuthStore.getState().hydrateSession({ ...user, passwordIsTemporary: false }, accessToken);
             reset();
             setSaved(true);
         } catch (err: any) {

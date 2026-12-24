@@ -129,8 +129,10 @@ export const emailService = {
     companyId?: string,
     companyName?: string,
     template = "raw",
+    attachments?: EmailAttachment[],
   ) =>
     send({
+      attachments,
       to,
       subject,
       template,
@@ -233,8 +235,10 @@ export const emailService = {
       paid?: boolean;
     },
     companyId?: string,
+    attachments?: EmailAttachment[],
   ) =>
     send({
+      attachments,
       to: email,
       subject: `Invoice ${invoice.invoiceNumber || invoice.id.slice(0, 8)}${invoice.companyName ? ` from ${invoice.companyName}` : ""} — ${invoice.paid ? "paid" : money(invoice.total)}`,
       template: "invoice_sent",
