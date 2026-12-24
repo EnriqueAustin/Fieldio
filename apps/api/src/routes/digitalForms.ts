@@ -35,6 +35,8 @@ digitalFormsRouter.post('/submissions', idempotency, catchAsync(digitalFormsCont
 // (Techs see their own job's submissions via GET /digital-forms/jobs/:jobId/forms.)
 digitalFormsRouter.get('/submissions', restrictTo(...SUBMISSION_READ_ROLES), catchAsync(digitalFormsController.getSubmissions));
 digitalFormsRouter.get('/submissions/:id', restrictTo(...SUBMISSION_READ_ROLES), catchAsync(digitalFormsController.getSubmissionDetails));
+digitalFormsRouter.get('/certificates', restrictTo('ADMIN', 'OFFICE'), catchAsync(digitalFormsController.listCertificates));
+digitalFormsRouter.get('/certificates/filters', restrictTo('ADMIN', 'OFFICE'), catchAsync(digitalFormsController.certificateFilters));
 // Certificate PDF: office roles, or the technician who submitted it (checked in the service).
 digitalFormsRouter.get('/submissions/:id/pdf', catchAsync(digitalFormsController.getSubmissionPdf));
 // Email / WhatsApp the certificate to the customer. Idempotent so a double click can't double-send.

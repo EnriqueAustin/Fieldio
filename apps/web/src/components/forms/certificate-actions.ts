@@ -5,6 +5,15 @@ import api from "../../lib/api";
 import { idempotencyHeaders, newClientMutationId } from "../../lib/offline-mutations";
 import { toast } from "../ui/use-toast";
 
+function saveBlobUrl(url: string, disposition: string | undefined, fallbackName: string) {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = disposition?.match(/filename="?([^"]+)"?/)?.[1] ?? fallbackName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+}
+
 /**
  * Open a certificate PDF in a new tab. The API needs the Bearer token, so the
  * PDF is fetched as a blob through the shared client. The tab is opened up
@@ -19,13 +28,7 @@ export async function openCertificatePdf(submissionId: string, fallbackName = "c
         if (win) {
             win.location.href = url;
         } else {
-            const disposition = res.headers?.["content-disposition"] as string | undefined;
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = disposition?.match(/filename="?([^"]+)"?/)?.[1] ?? fallbackName;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
+            saveBlobUrl(url, res.headers?.["content-disposition"], fallbackName);
         }
         // Give the new tab time to load the blob before releasing it.
         window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
@@ -33,6 +36,14 @@ export async function openCertificatePdf(submissionId: string, fallbackName = "c
         win?.close();
         throw err;
     }
+}
+
+/** Save a certificate PDF to the device. */
+export async function downloadCertificatePdf(submissionId: string, fallbackName = "certificate.pdf"): Promise<void> {
+    const res = await api.get(`/digital-forms/submissions/${submissionId}/pdf`, { responseType: "blob" });
+    const url = URL.createObjectURL(new Blob([res.data], { type: "application/pdf" }));
+    saveBlobUrl(url, res.headers?.["content-disposition"], fallbackName);
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 /** Wraps openCertificatePdf with an error toast, for click handlers. */

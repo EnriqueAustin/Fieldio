@@ -39,6 +39,8 @@ const SWEEP: Array<{ group: string; path: string; office: Parameters<typeof auth
     { group: 'schedule', path: '/schedule/unscheduled', office: 'DISPATCHER' },
     { group: 'operations properties', path: '/operations/properties', office: 'OFFICE' },
     { group: 'digital-forms submissions', path: '/digital-forms/submissions', office: 'OFFICE' },
+    { group: 'certificate register', path: '/digital-forms/certificates', office: 'OFFICE' },
+    { group: 'certificate register filters', path: '/digital-forms/certificates/filters', office: 'OFFICE' },
 ];
 
 describe('RBAC sweep — technicians cannot read office data', () => {

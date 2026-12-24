@@ -27,6 +27,10 @@ Drag and drop unassigned jobs from the "Unassigned Pool" onto a technician's tim
 *   **Reassigned a job while the technician had no signal?** What they did before you moved it still arrives and is saved on the job. You get an alert to check it before someone else goes out.
 *   **Booking messages:** the customer gets a confirmation when a visit first has a time and a technician, also from the board. Untick **Tell the customer when a visit is booked or moved** to stay quiet.
 
+### Finding a certificate
+*   Open **CoC Register** in the menu to see every certificate across all jobs. Search by number, customer or address, or filter by type, technician, date and status.
+*   Open or download the PDF from the list. **Export** saves every match as a spreadsheet file. Only the owner and the office can see the register.
+
 ### Settings
 *   **Company Profile**: Update your logo and address.
 *   **Team**: Add technicians or office staff.
