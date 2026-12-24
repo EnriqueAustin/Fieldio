@@ -50,7 +50,7 @@ export function checkSeedTarget(env: SeedGuardEnv): SeedGuardResult {
 
 // Prisma reads .env itself when the client starts, so DATABASE_URL may not be
 // in process.env yet. Mirror its lookup so the guard sees the same URL.
-function readDatabaseUrlFromEnvFiles(): string | undefined {
+export function resolveDatabaseUrl(): string | undefined {
     const candidates = [
         path.resolve(process.cwd(), '.env'),
         path.join(__dirname, '.env'),
@@ -72,7 +72,7 @@ function readDatabaseUrlFromEnvFiles(): string | undefined {
 export function assertSafeToSeed(scriptName: string, env: NodeJS.ProcessEnv = process.env): void {
     const result = checkSeedTarget({
         NODE_ENV: env.NODE_ENV,
-        DATABASE_URL: env.DATABASE_URL || readDatabaseUrlFromEnvFiles(),
+        DATABASE_URL: env.DATABASE_URL || resolveDatabaseUrl(),
         ALLOW_DESTRUCTIVE_SEED: env.ALLOW_DESTRUCTIVE_SEED,
     });
     if ('reason' in result) {
