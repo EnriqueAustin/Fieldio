@@ -1,6 +1,6 @@
 # Fieldio laptop go-live runbook
 
-2026-12-19 · Austin · updated 2026-12-20 for the laptop files now in the repo
+2026-12-19 · Austin · updated 2026-12-24 after a rehearsal of sections 8, 9 and 13 on a PC
 
 Fieldio’s first paying firms can run on one always-on Ubuntu laptop behind a Cloudflare Tunnel, with photos in Cloudflare R2 and encrypted nightly backups in Backblaze B2, for about R15 a month plus a once-off mini UPS of about R790. Work top to bottom and tick each box as you go. Every step is based on the Fieldio repo: `deploy/docker-compose.prod.yml`, `deploy/docker-compose.laptop.yml`, `deploy/fieldio.sh`, `deploy/.env.prod.example`, `deploy/backup.sh` and `DEPLOY.md`. This copy lives in the repo at `docs/deploy/laptop-runbook.md`, so it changes with the code.
 
@@ -201,6 +201,9 @@ Fieldio has no local-disk fallback. Without object storage, uploading a job phot
 | ACME_EMAIL | Any address. Only Caddy used it, and Caddy is off |
 | POSTGRES_PASSWORD | Output of `openssl rand -hex 24` |
 | JWT_SECRET, JWT_REFRESH_SECRET | Two different outputs of `openssl rand -hex 32`. The API refuses to start with placeholders or two equal values |
+| DATA_ENCRYPTION_KEY | Another output of `openssl rand -hex 32`. Encrypts payment keys and two-step sign-in secrets in the database. Without it they are stored readable; if it is lost they must be entered again |
+| BACKUP_PASSPHRASE | Another output of `openssl rand -hex 32`. Encrypts the nightly dumps. Without it they are written readable; if it is lost they can’t be restored |
+| FIELDIO_CONTACT_EMAIL, FIELDIO_CONTACT_PHONE | Your own contact details, shown to owners when a trial is ending. The phone is optional |
 | ALLOW_PUBLIC_REGISTRATION | false. You create each company by hand |
 | S3_ENDPOINT | `https://ACCOUNT_ID.r2.cloudflarestorage.com` |
 | S3_REGION | auto |
@@ -236,8 +239,10 @@ Postgres and the API should show healthy. The API applies database migrations it
 - [ ] Create a test company. It prints a temporary password once.
 
 ```bash
-fieldio exec api node dist/create-company.js --company "Test Plumbing" --email you@yourdomain.co.za --first Enrique --last Austin
+fieldio exec api node dist/create-company.js --company "Test Plumbing" --email you@yourdomain.co.za --first Enrique --last Austin --plan team --trade plumbing
 ```
+
+`--plan` is solo, team or crew, `--trade` is plumbing or electrical and loads that trade’s starter pack, and `--trial-days` changes the 14-day trial.
 
 - [ ] Upload one job photo and check it shows. That proves R2 works.
 - [ ] Do the real-phone test in DEPLOY.md section 7: install to the home screen, get a job alert with the app closed, work a job in airplane mode with a photo and a signature, then check it syncs.
@@ -255,7 +260,7 @@ The repo already has a `backup` container. It writes `deploy/backups/fieldio-YYY
    - `r2`: type s3, provider Cloudflare, the fieldio-backup-read keys, and the R2 endpoint.
    - `b2`: type b2, with the B2 key ID and key.
    - `offsite`: type crypt, remote `b2:fieldio-offsite`, filename encryption standard, directory name encryption false (so the lifecycle prefixes still match), and let rclone generate both passwords.
-- [ ] If you set `BACKUP_PASSPHRASE`, put it in your password manager too: encrypted dumps can't be restored without it.
+- [ ] Check the dumps are encrypted: `ls /opt/fieldio/app/deploy/backups` shows names ending in `.sql.gz.enc`. Put `BACKUP_PASSPHRASE` in your password manager too: encrypted dumps can’t be restored without it.
 - [ ] Put both crypt passwords in your password manager now. Without them nobody, you included, can read the backups.
 - [ ] Check both ends: `sudo rclone ls r2:fieldio-files | head` lists files once you’ve uploaded a photo, and `sudo rclone lsd b2:fieldio-offsite` answers without an error.
 - [ ] Save this as `/opt/fieldio/bin/offsite-backup.sh`, paste in your backup check’s ping URL, and run `sudo chmod 700` on it:
@@ -320,6 +325,7 @@ sudo systemctl restart cron
 
 The power-guard line needs the script from section 11; until it exists, cron just logs a missing-file error each minute.
 
+- [ ] Run `fieldio restart backup` first. The dump made at the very first start is empty (about 400 bytes), because it runs before the API has made the tables, and the script rejects it as too small.
 - [ ] Run the backup once by hand with `sudo /opt/fieldio/bin/offsite-backup.sh`, then check `sudo rclone ls offsite:db/daily/` shows the dump and Healthchecks shows a green ping.
 
 ## 11. When power or fibre drops
@@ -352,7 +358,7 @@ fi
 
 ## 12. Uptime monitoring and the monthly check
 
-- [ ] UptimeRobot’s free plan allows business use, with 50 monitors checked every 5 minutes. Add two monitors and send alerts to your email:
+- [ ] UptimeRobot’s free plan allows business use, with 50 monitors checked every 5 minutes. Add three monitors and send alerts to your email:
 
 | Monitor | URL | Type |
 |---|---|---|
@@ -384,26 +390,32 @@ case "$f" in *.enc)
   openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$f" -out "${f%.enc}" && f="${f%.enc}" ;;
 esac
 docker run -d --name restore-pg -e POSTGRES_PASSWORD=test postgres:16-alpine
-sleep 10
-gunzip -c "$f" | docker exec -i restore-pg psql -U postgres -q
+until docker exec restore-pg pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done
+gunzip -c "$f" | docker exec -i restore-pg psql -U postgres -q -v ON_ERROR_STOP=1 >/dev/null && echo restored
 docker exec restore-pg psql -U postgres -c 'select count(*) from "Company"' -c 'select count(*) from "Job"' -c 'select count(*) from "Invoice"'
 ```
 
-- [ ] The counts should match what the app shows, or be slightly lower if work came in today.
+- [ ] It must print `restored`. If it stops with an error instead, the dump is not usable: keep it and look into it. The counts should match what the app shows, or be slightly lower if work came in today.
 - [ ] Check a photo: `sudo rclone ls offsite:files/ | head` lists them with readable names. Copy one out with `sudo rclone copy "offsite:files/PATH-FROM-THE-LIST" .` and open it.
 - [ ] Check the settings copy: `sudo rclone cat offsite:config/.env.prod | head -3`.
-- [ ] Clean up: `docker rm -f restore-pg && rm -rf ~/restore-test`.
+- [ ] Clean up: `docker rm -f -v restore-pg && rm -rf ~/restore-test`.
 - [ ] Write down the date and the three counts.
 - [ ] Once, before the first paying firm, rehearse a full rebuild on another PC: install Docker, clone the repo, copy `.env.prod` from B2, start Postgres alone with `fieldio up -d postgres`, restore the dump as below, then start the rest. This is the plan if the laptop dies.
 
 Restoring production for real, only if the live database is lost or damaged. It replaces everything since that dump. If the dump ends in `.enc`, decrypt it first with the `openssl` command from the restore test above.
 
 ```bash
-fieldio stop api web
-fieldio exec -T postgres sh -c 'dropdb -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
-gunzip -c /path/to/fieldio-YYYYmmdd-HHMM.sql.gz | fieldio exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+fieldio stop api web backup
+fieldio exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -c "ALTER DATABASE \"$POSTGRES_DB\" RENAME TO \"${POSTGRES_DB}_before_restore\"" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+gunzip -c /path/to/fieldio-YYYYmmdd-HHMM.sql.gz | fieldio exec -T postgres sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null && echo restored
 fieldio up -d
 ```
+
+Run `fieldio up -d` only after it prints `restored`. The damaged database is kept beside the new one as `fieldio_before_restore` (your database name plus `_before_restore`), so nothing entered since the dump is lost for good. Remove it once you’re sure you don’t need it.
+
+On a rebuilt laptop the database is new and empty, so skip the rename line and restore straight after `fieldio up -d postgres`.
+
+To rehearse any of this on a PC that also runs the development databases, set a different project name first: `export COMPOSE_PROJECT_NAME=fieldio-rehearsal`. Both stacks are called `fieldio`, so without it `fieldio up` replaces the development database container.
 
 ## 14. Deploying updates safely
 
