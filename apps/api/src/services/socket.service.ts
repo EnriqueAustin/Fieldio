@@ -24,6 +24,7 @@ export const roleRoom = (companyId: string, role: string) => `role:${companyId}:
 const OFFICE_ONLY_EVENTS = new Set([
     'invoice:paid',
     'job:site_payment',
+    'estimate:deposit',
     'invoice:dunning_sent',
     'payment:received',
     'inventory:deducted',
@@ -51,6 +52,7 @@ const PRICE_KEYS = new Set([
     'unitPrice', 'unitCost', 'price', 'cost', 'costPrice', 'sellPrice', 'buyPrice',
     'total', 'subtotal', 'subTotal', 'tax', 'taxAmount', 'vat', 'vatAmount', 'discount',
     'discountType', 'discountValue', 'discountLabel', 'discountAmount',
+    'deposit', 'depositRequired', 'depositPercent', 'depositAmount', 'depositPaidAt',
     'amount', 'amountPaid', 'amountDue', 'balance', 'totalAmount', 'lineTotal',
     'margin', 'markup', 'hourlyCost', 'hourlyRate', 'costSummary', 'totalRevenue',
     'totalExpenses', 'materialsCost', 'invoice', 'invoices', 'estimate', 'estimates',

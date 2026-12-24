@@ -20,6 +20,7 @@ import type { User } from "../../store/auth";
 import { cn, displayName, firstNameOf, formatDayMonth, formatTime } from "../../lib/utils";
 import { EmptyState, StatCard, StatusPill } from "./shared";
 import { CallbacksCard, QuotesWaitingCard, RunningLateCard, TechStatusStrip } from "./today-panels";
+import { DepositsToRefundCard } from "./deposits-to-refund-card";
 import { GettingStartedCard } from "./getting-started-card";
 import { useCompanySettings } from "./technician/use-company-settings";
 import { companyTimeZone } from "../../lib/calendar-locale";
@@ -397,6 +398,8 @@ export function DispatchView({
             </div>
 
             <QuoteRequestsCard />
+
+            {canInvoice && <DepositsToRefundCard />}
 
             <RunningLateCard
                 jobs={[...todaysJobs, ...jobs]}

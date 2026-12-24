@@ -11,6 +11,7 @@ publicPortalRouter.post('/:token/estimates/:estimateId/approve', catchAsync(port
 publicPortalRouter.post('/:token/estimates/:estimateId/decline', catchAsync(portalController.declineEstimate));
 publicPortalRouter.post('/:token/estimates/:estimateId/request-changes', catchAsync(portalController.requestQuoteChanges));
 publicPortalRouter.get('/:token/estimates/:estimateId/pdf', catchAsync(portalController.quotePdf));
+publicPortalRouter.post('/:token/estimates/:estimateId/deposit/:gateway', catchAsync(portalController.payDeposit));
 publicPortalRouter.post('/:token/estimates/:estimateId/financing', catchAsync(portalController.requestFinancing));
 publicPortalRouter.get('/:token/jobs/:jobId/reschedule', catchAsync(portalController.getRescheduleOptions));
 publicPortalRouter.post('/:token/jobs/:jobId/reschedule', catchAsync(portalController.rescheduleJob));

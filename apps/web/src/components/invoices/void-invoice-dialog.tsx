@@ -69,7 +69,7 @@ export function VoidInvoiceDialog({
                     <DialogTitle>Void invoice</DialogTitle>
                     <DialogDescription>
                         Voiding cancels this invoice. This can&apos;t be undone — a new invoice would need to be
-                        raised instead.
+                        raised instead. A deposit on it goes back to the quote.
                     </DialogDescription>
                 </DialogHeader>
 

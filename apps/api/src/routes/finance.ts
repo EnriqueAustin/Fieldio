@@ -28,6 +28,10 @@ financeRouter.post('/estimates/:id/revise', restrictTo('ADMIN', 'OFFICE', 'DISPA
 financeRouter.post('/estimates/:id/approve', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(estimateController.approveWithSignature));
 financeRouter.post('/estimates/:id/convert', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), idempotency, catchAsync(estimateController.convertToJob));
 
+financeRouter.post('/estimates/:id/deposits', restrictTo('ADMIN', 'OFFICE'), idempotency, catchAsync(estimateController.recordDeposit));
+financeRouter.get('/jobs/:jobId/deposit', officeRead, catchAsync(estimateController.jobDeposit));
+financeRouter.get('/deposits/to-refund', officeRead, catchAsync(estimateController.depositsToRefund));
+
 // Estimate Options
 financeRouter.post('/estimates/:id/options', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(estimateController.addOption));
 financeRouter.get('/estimates/:id/options', officeRead, catchAsync(estimateController.getOptions));

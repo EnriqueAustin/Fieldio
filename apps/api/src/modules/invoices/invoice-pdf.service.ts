@@ -97,11 +97,10 @@ const buildInvoicePdf = (invoice: any, settings: any, supplierAddress: string | 
         const tax = Number(invoice.tax ?? 0);
         const total = Number(invoice.total ?? 0);
         const balance = Number(invoice.balance ?? 0);
-        const paid = round2(
-            (Array.isArray(invoice.payments) ? invoice.payments : [])
-                .filter((p: any) => p.status === 'SUCCEEDED')
-                .reduce((s: number, p: any) => s + Number(p.amount ?? 0), 0)
-        );
+        const payments = (Array.isArray(invoice.payments) ? invoice.payments : []).filter((p: any) => p.status === 'SUCCEEDED');
+        const sumOf = (rows: any[]) => round2(rows.reduce((s: number, p: any) => s + Number(p.amount ?? 0), 0));
+        const deposit = sumOf(payments.filter((p: any) => p.estimateId));
+        const paid = sumOf(payments.filter((p: any) => !p.estimateId));
         const refunded = round2(
             (Array.isArray(invoice.refunds) ? invoice.refunds : [])
                 .reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0)
@@ -114,7 +113,8 @@ const buildInvoicePdf = (invoice: any, settings: any, supplierAddress: string | 
         drawSubtotalRows(doc, invoice, money, chargesVat);
         totalsRow(`${taxLabel} (${taxRate}%)`, money(tax));
         totalsRow('Total', money(total), true);
-        totalsRow('Amount paid', money(paid));
+        if (deposit > 0) totalsRow('Deposit paid', money(deposit));
+        if (paid > 0 || deposit === 0) totalsRow('Amount paid', money(paid));
         if (refunded > 0) totalsRow('Refunded', money(refunded));
         if (credited > 0) totalsRow('Credited', money(credited));
         if (creditBalance > 0) totalsRow('Credit in your favour', money(creditBalance));

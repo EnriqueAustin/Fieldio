@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { AppError } from '../middleware/error';
 import { dateInput, toZonedInstant } from '../utils/date-range';
 import { getCompanyTimezone } from '../utils/timezone';
+import { quoteRef } from '../utils/doc-numbers';
 import { localDateString } from '../utils/local-date';
 import { round2, supplierChargesVat } from '../modules/invoices/invoices.service';
 import { loadJobCostings } from '../modules/analytics/job-costing';
@@ -304,6 +305,7 @@ sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Resp
     const paymentSelect = {
         id: true, amount: true, method: true, status: true, paidAt: true, updatedAt: true, metadata: true,
         invoice: { select: { invoiceNumber: true, paymentReference: true, customerName: true, job: { select: { customer: { select: { name: true } } } } } },
+        estimate: { select: { id: true, number: true, customer: { select: { name: true } } } },
     } as const;
     const receipts = await prisma.payment.findMany({
         where: { companyId, status: { in: ['SUCCEEDED', 'REFUNDED'] }, ...(range ? { paidAt: range } : {}) },
@@ -323,6 +325,7 @@ sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Resp
             customer: { select: { name: true } },
             invoice: { select: { invoiceNumber: true, customerName: true } },
             creditNote: { select: { number: true } },
+            payment: { select: { estimate: { select: { id: true, number: true } } } },
         },
         orderBy: { refundedAt: 'asc' },
     });
@@ -333,16 +336,18 @@ sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Resp
         const d = typeof raw === 'string' ? new Date(raw) : null;
         return d && !Number.isNaN(d.getTime()) ? d : p.updatedAt;
     };
-    // The office's bank reference (recorded with the payment) beats the invoice's EFT reference.
+    // The office's bank reference (recorded with the payment) beats the invoice's EFT reference. A deposit
+    // keeps its quote number as the reference after it is credited to an invoice.
     const paymentReference = (p: (typeof receipts)[number]) => {
         const meta = p.metadata as { reference?: unknown } | null;
         const own = typeof meta?.reference === 'string' ? meta.reference.trim() : '';
+        if (p.estimate) return own ? `${quoteRef(p.estimate)} ${own}` : quoteRef(p.estimate);
         return own || (p.invoice?.paymentReference ?? p.invoice?.invoiceNumber ?? '');
     };
     const row = (p: (typeof receipts)[number], type: 'RECEIPT' | 'REVERSAL', date: Date, sign: 1 | -1) => [
         type,
         csvDate(date, tz),
-        csvText(p.invoice?.customerName ?? p.invoice?.job?.customer?.name ?? ''),
+        csvText(p.invoice?.customerName ?? p.invoice?.job?.customer?.name ?? p.estimate?.customer?.name ?? ''),
         csvText(p.invoice?.invoiceNumber),
         csvText(paymentReference(p)),
         p.method,
@@ -359,7 +364,7 @@ sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Resp
             csvDate(r.refundedAt, tz),
             csvText(r.invoice?.customerName ?? r.customer?.name ?? ''),
             csvText(r.invoice?.invoiceNumber),
-            csvText(r.reference ?? r.creditNote?.number ?? r.invoice?.invoiceNumber ?? ''),
+            csvText(r.reference ?? r.creditNote?.number ?? (r.payment?.estimate ? quoteRef(r.payment.estimate) : r.invoice?.invoiceNumber ?? '')),
             r.method,
             money(-Number(r.amount)),
         ].join(',')),
@@ -551,7 +556,7 @@ sageExportRouter.get('/sage/reconciliation', catchAsync(async (req: Request, res
     });
     const lastRecorded = new Map<string, number>();
     for (const p of recorded) {
-        lastRecorded.set(p.invoiceId, Math.max(lastRecorded.get(p.invoiceId) ?? 0, p.createdAt.getTime()));
+        lastRecorded.set(p.invoiceId!, Math.max(lastRecorded.get(p.invoiceId!) ?? 0, p.createdAt.getTime()));
     }
 
     for (const inv of invoices) {

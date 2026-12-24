@@ -75,7 +75,10 @@ describe('POST /statements/build — period boundaries', () => {
             .send({ customerId: 'cust_1', periodStart: '2026-12-01', periodEnd: '2026-12-17' });
         expect(payments).toHaveBeenCalledTimes(2);
         for (const [args] of payments.mock.calls) {
-            expect(args.where).toMatchObject({ companyId: COMPANY, invoice: { status: { not: 'DRAFT' }, OR: expect.any(Array) } });
+            expect(args.where).toMatchObject({
+                companyId: COMPANY,
+                OR: [{ invoice: { status: { not: 'DRAFT' }, OR: expect.any(Array) } }, { estimate: { customerId: 'cust_1' } }],
+            });
         }
         payments.mockRestore();
     });

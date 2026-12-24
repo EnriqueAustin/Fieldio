@@ -598,8 +598,10 @@ model Estimate {
   discountValue      Decimal?
   discountLabel      String?
   discountAmount     Decimal        @default(0)
-  // Deposit required to accept
+  // Deposit asked for once the quote is signed. The amount includes VAT; the percentage is null for a fixed amount.
+  // What was received is worked out from the quote's payments.
   depositRequired    Boolean        @default(false)
+  depositPercent     Decimal?
   depositAmount      Decimal?
   depositPaidAt      DateTime?
   // Public-view token (presentation mode + e-sign)
@@ -632,6 +634,7 @@ model Estimate {
   customer       Customer         @relation(fields: [customerId], references: [id])
   job            Job?             @relation(fields: [jobId], references: [id])
   template       JobTemplate?     @relation(fields: [templateId], references: [id])
+  payments       Payment[]
   EstimateOption EstimateOption[]
 
   @@unique([companyId, number])
@@ -738,7 +741,10 @@ enum PaymentStatus {
 model Payment {
   id                    String        @id @default(uuid())
   companyId             String
-  invoiceId             String
+  // Null while a deposit waits for its job to be invoiced.
+  invoiceId             String?
+  // Set on a deposit for good: the same row moves onto the invoice, so it is only ever counted once.
+  estimateId            String?
   amount                Decimal
   tipAmount             Decimal       @default(0)
   method                PaymentMethod @default(CARD)
@@ -753,11 +759,13 @@ model Payment {
   updatedAt             DateTime      @updatedAt
 
   company     Company      @relation(fields: [companyId], references: [id])
-  invoice     Invoice      @relation(fields: [invoiceId], references: [id])
+  invoice     Invoice?     @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  estimate    Estimate?    @relation(fields: [estimateId], references: [id], onDelete: Restrict)
   refunds     Refund[]
   sitePayment SitePayment?
 
   @@index([invoiceId])
+  @@index([estimateId])
   @@index([companyId, paidAt])
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import api from "../../lib/api";
@@ -43,6 +44,8 @@ interface AmbiguousRow {
 interface UnmatchedRow {
     index: number;
     line: StatementLine;
+    /** The reference names a quote that asks for a deposit. */
+    depositQuote?: { id: string; number: string };
 }
 
 interface MatchResult {
@@ -319,6 +322,15 @@ export function EftBatchDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                                         <div key={u.index} className="px-3 py-2 text-sm text-muted-foreground">
                                             {fmt(u.line.amount)} · {u.line.reference || "no reference"}
                                             {u.line.date ? ` · ${u.line.date}` : ""}
+                                            {u.depositQuote && (
+                                                <Link
+                                                    href={`/estimates/${u.depositQuote.id}`}
+                                                    target="_blank"
+                                                    className="block font-medium text-blue-600 hover:underline"
+                                                >
+                                                    Record it as the deposit on quote {u.depositQuote.number}
+                                                </Link>
+                                            )}
                                         </div>
                                     ))}
                                 </div>

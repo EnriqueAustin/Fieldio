@@ -24,20 +24,24 @@ import { formatZAR } from "../../lib/utils";
  * payable (and voidable) again.
  */
 export function ReversePaymentDialog({
-    invoiceId,
+    kind = "invoice",
+    targetId,
     paymentId,
     amount,
     method,
     open,
     onOpenChange,
 }: {
-    invoiceId: string;
+    kind?: "invoice" | "deposit";
+    /** The invoice's id, or the quote's for a deposit still held on it. */
+    targetId: string;
     paymentId: string | null;
     amount: number;
     method: string;
     open: boolean;
     onOpenChange: (v: boolean) => void;
 }) {
+    const isDeposit = kind === "deposit";
     const qc = useQueryClient();
     const { toast } = useToast();
     const [reason, setReason] = useState("");
@@ -61,10 +65,10 @@ export function ReversePaymentDialog({
                 )
                 .then((r) => r.data.data),
         onSuccess: () => {
-            qc.invalidateQueries({ queryKey: ["invoice", invoiceId] });
-            qc.invalidateQueries({ queryKey: ["invoices"] });
+            qc.invalidateQueries({ queryKey: [isDeposit ? "estimate" : "invoice", targetId] });
+            qc.invalidateQueries({ queryKey: [isDeposit ? "estimates" : "invoices"] });
             onOpenChange(false);
-            toast({ title: "Payment reversed", description: "The invoice balance has been restored." });
+            toast({ title: "Payment reversed", description: isDeposit ? "The deposit is due again." : "The invoice balance has been restored." });
         },
         onError: (e: any) =>
             toast({
@@ -80,15 +84,15 @@ export function ReversePaymentDialog({
                 <DialogHeader>
                     <DialogTitle>Reverse payment</DialogTitle>
                     <DialogDescription>
-                        Reverse the {method.toLowerCase()} payment of {formatZAR(amount)}. The amount is
-                        added back to the invoice balance.
+                        Reverse the {method.toLowerCase()} payment of {formatZAR(amount)}.{" "}
+                        {isDeposit ? "It no longer counts towards the deposit." : "The amount is added back to the invoice balance."}
                     </DialogDescription>
                 </DialogHeader>
 
                 <div className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
                     <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                     <span>
-                        Use this for a mis-keyed payment or one recorded against the wrong invoice. The payment is
+                        Use this for a mis-keyed payment or one recorded against the wrong {isDeposit ? "quote" : "invoice"}. The payment is
                         kept on record as reversed.
                     </span>
                 </div>
@@ -100,7 +104,7 @@ export function ReversePaymentDialog({
                         rows={3}
                         value={reason}
                         onChange={(e) => setReason(e.target.value)}
-                        placeholder="e.g. Recorded against the wrong invoice"
+                        placeholder={`e.g. Recorded against the wrong ${isDeposit ? "quote" : "invoice"}`}
                     />
                 </div>
 

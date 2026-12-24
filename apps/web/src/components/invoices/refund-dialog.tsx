@@ -64,7 +64,7 @@ export function RefundDialog({ target, onClose }: { target: RefundTarget | null;
                 { headers: { "Idempotency-Key": idemKey } }
             ),
         onSuccess: () => {
-            for (const key of ["invoice", "invoices", "credit-notes", "customer-timeline"]) {
+            for (const key of ["invoice", "invoices", "credit-notes", "customer-timeline", "deposits-to-refund"]) {
                 qc.invalidateQueries({ queryKey: [key] });
             }
             onClose();

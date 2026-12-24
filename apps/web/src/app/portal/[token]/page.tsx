@@ -13,6 +13,7 @@ import { FinancingSheet, FinancingStatusNote, lowestMonthly } from "./financing-
 import type { FinancingApplicationSummary, FinancingOffer } from "./financing-sheet";
 import { RescheduleSheet, formatWindow } from "./reschedule-sheet";
 import { RequestChangeSheet } from "./request-change-sheet";
+import { DepositPanel, type DepositReturn, type PortalDeposit } from "./deposit-panel";
 import { MessagingPreferences, type PortalMessaging } from "./messaging-preferences";
 import { LegalLinks } from '@/components/public/legal-links';
 
@@ -24,6 +25,7 @@ const DECLINE_REASONS = [
     { value: "OTHER", label: "Other reason" },
 ];
 
+const DEPOSIT_WAIT_MS = 120_000;
 const SIGNATURE_EXPORT_WIDTH = 400;
 const SIGNATURE_MAX_CHARS = 200_000;
 
@@ -139,6 +141,7 @@ interface PortalData {
         id: string; number?: number | null; status: string;
         subtotal: string | null; tax: string | null; taxRate: string | null; taxLabel: string | null;
         discountType?: "PERCENT" | "AMOUNT" | null; discountValue?: string | null; discountLabel?: string | null; discountAmount?: string;
+        deposit?: PortalDeposit | null;
         total: string; revision?: string; validUntil: string | null; createdAt: string;
         changesRequestedAt?: string | null; changeRequestNote?: string | null;
         items: QuoteLine[];
@@ -181,7 +184,12 @@ export default function CustomerPortalPage() {
     const [error, setError] = useState<{ message: string; company: { name: string | null; phone: string | null; email: string | null } | null } | null>(null);
     const [jobDetailId, setJobDetailId] = useState<string | null>(null);
     // Links to a quote carry its id, so the customer lands on the quote and not on an empty job list.
-    const linkedQuoteId = useSearchParams().get("quote");
+    const search = useSearchParams();
+    const linkedQuoteId = search.get("quote");
+    const depositParam = search.get("deposit");
+    const [depositReturn, setDepositReturn] = useState<DepositReturn | null>(
+        depositParam === "success" || depositParam === "cancel" ? depositParam : null,
+    );
     const [chosenTab, setTab] = useState<PortalTab | null>(linkedQuoteId ? "estimates" : null);
 
     // Quote approval flow state
@@ -227,6 +235,19 @@ export default function CustomerPortalPage() {
     }, [token]);
 
     useEffect(() => { load(); }, [load]);
+
+    // The gateway tells us about the payment on its own, usually within seconds of the customer coming back.
+    const awaitingDeposit =
+        depositReturn === "success" && !!data?.estimates.some(e => e.id === linkedQuoteId && e.deposit?.payable && e.deposit.due > 0);
+    useEffect(() => {
+        if (!awaitingDeposit) return;
+        const timer = setInterval(load, 5000);
+        const giveUp = setTimeout(() => setDepositReturn("unconfirmed"), DEPOSIT_WAIT_MS);
+        return () => {
+            clearInterval(timer);
+            clearTimeout(giveUp);
+        };
+    }, [awaitingDeposit, load]);
 
     const closeApproval = () => {
         setApprovingId(null);
@@ -518,6 +539,12 @@ export default function CustomerPortalPage() {
                                         </div>
                                     </div>
                                 )}
+                                {est.status === "SENT" && !!est.deposit?.amount && (
+                                    <div className="mt-1 flex items-center justify-between gap-4 text-sm text-slate-900">
+                                        <span>Deposit due once you approve{est.deposit.percent != null ? ` (${est.deposit.percent}%)` : ""}</span>
+                                        <span className="shrink-0 font-medium tabular-nums">{rand(est.deposit.amount)}</span>
+                                    </div>
+                                )}
 
                                 {est.options.length > 0 && (
                                     <div className="mt-4">
@@ -593,8 +620,16 @@ export default function CustomerPortalPage() {
                                 )}
                                 {est.status === "APPROVED" && (
                                     <p className="mt-3 text-xs text-emerald-700 flex items-center gap-1.5">
-                                        <CheckCircle2 className="h-3.5 w-3.5" /> You approved this quote. The team will be in touch.
+                                        <CheckCircle2 className="h-3.5 w-3.5" /> You approved this quote. {est.deposit?.payable && est.deposit.due > 0 && !(awaitingDeposit && est.id === linkedQuoteId) ? "Pay the deposit below to confirm the work." : "The team will be in touch."}
                                     </p>
+                                )}
+                                {est.deposit && est.status !== "SENT" && (
+                                    <DepositPanel
+                                        token={token}
+                                        estimateId={est.id}
+                                        deposit={est.deposit}
+                                        returned={est.id === linkedQuoteId ? depositReturn : null}
+                                    />
                                 )}
                             </div>
                         ))}
@@ -647,6 +682,11 @@ export default function CustomerPortalPage() {
                                 <p className="text-sm font-medium mt-1">Quote {quoteRef(approvingEstimate)} · {rand(Number(approvingEstimate.total))}</p>
                             )}
                             <p className="text-sm text-muted-foreground mt-1">Sign below to accept this quote. This is your authorisation to proceed with the work.</p>
+                            {!!approvingEstimate?.deposit?.due && (
+                                <p className="mt-2 text-sm">
+                                    A deposit of <span className="font-medium">{rand(approvingEstimate.deposit.due)}</span> is due after you sign. You will see how to pay it next.
+                                </p>
+                            )}
                         </div>
                         <div className="space-y-2">
                             <label htmlFor="signer-name" className="text-sm font-medium">Your name</label>

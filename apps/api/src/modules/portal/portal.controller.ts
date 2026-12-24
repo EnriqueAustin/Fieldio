@@ -44,6 +44,16 @@ export const portalController = {
     res.status(StatusCodes.OK).json({ status: "success", data: { job } });
   },
 
+  payDeposit: async (req: Request, res: Response) => {
+    const gateway = z.enum(["payfast", "card"]).parse(req.params.gateway);
+    const session = await portalService.payDeposit(
+      req.params.token,
+      req.params.estimateId,
+      gateway,
+    );
+    res.status(StatusCodes.OK).json({ status: "success", data: { session } });
+  },
+
   approveEstimate: async (req: Request, res: Response) => {
     const body = z
       .object({
