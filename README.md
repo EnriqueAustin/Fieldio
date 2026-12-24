@@ -53,6 +53,12 @@ npm run db:migrate
 npm run db:seed
 ```
 
+`db:seed` wipes the database first. To add a made-up plumbing firm (jobs, CoCs, quotes and invoices) without touching what is already there:
+```bash
+npm run seed:demo-firm --workspace=api
+```
+It only runs on a local database and prints the sign-in details once.
+
 ### 4. Run Development Server
 Start both the Frontend (localhost:3000) and Backend (localhost:3001):
 ```bash

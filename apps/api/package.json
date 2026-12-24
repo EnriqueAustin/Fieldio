@@ -9,6 +9,7 @@
         "test": "vitest run",
         "test:watch": "vitest",
         "test:legacy": "node --experimental-strip-types scripts/test.ts",
+        "seed:demo-firm": "tsx scripts/seed-demo-firm.ts",
         "start": "node --enable-source-maps dist/server.js"
     },
     "dependencies": {
