@@ -17,6 +17,7 @@ import { filterNavGroups, getNavGroupsForRole } from "../../lib/nav-config";
 import { useCompanySettings } from "../dashboard/technician/use-company-settings";
 import { OfflineBanner } from "../offline/offline-banner";
 import { InstallPrompt } from "../offline/install-prompt";
+import { TemporaryPasswordBanner } from "../auth/temporary-password-banner";
 import { PlanBanner } from "../plan/plan-banner";
 import { useCompanyPlan } from "../../lib/use-company-plan";
 import { NavProgress } from "./nav-progress";
@@ -361,6 +362,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 </header>
 
                 <PlanBanner />
+                <TemporaryPasswordBanner />
                 {user?.role === "TECHNICIAN" && <OfflineBanner />}
 
                 <main className="page-shell">{children}</main>

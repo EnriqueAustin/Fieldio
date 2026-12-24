@@ -166,3 +166,19 @@ describe('bulk import', () => {
         expect(res.status).toBe(400);
     });
 });
+
+describe('starter pack guide prices', () => {
+    it('counts only items still at the guide price, for the owner', async () => {
+        const row = (id: string, name: string, unitPrice: number, companyId = COMPANY) =>
+            ({ id, companyId, name, unitPrice, type: 'SERVICE', active: true, costPrice: null });
+        fakePrisma.priceBookItem.seed([
+            row('g1', 'Call-out fee', 650),
+            row('g2', 'Plumber, per hour', 700),
+            row('g3', 'Plumbing CoC', 650, 'company_2'),
+        ]);
+        const get = (role: string) => request(app).get('/price-book').set('Authorization', authHeader({ role: role as never, companyId: COMPANY }));
+
+        expect((await get('ADMIN')).body.data.guidePriceCount).toBe(1);
+        expect((await get('TECHNICIAN')).body.data).not.toHaveProperty('guidePriceCount');
+    });
+});

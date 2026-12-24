@@ -1,4 +1,5 @@
 import { prisma } from '@fieldio/database';
+import { STARTER_PACKS } from '../starter-pack/starter-packs';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
@@ -72,6 +73,19 @@ function hidePricesForTech<T extends { unitPrice?: unknown; costPrice?: unknown 
     return items;
 }
 
+const GUIDE_PRICES = new Map(
+    Object.values(STARTER_PACKS).flatMap((pack) => pack.priceBook.map((i) => [i.name, i.unitPrice] as const)),
+);
+
+/** Starter-pack items the company has not priced for itself yet. */
+async function countGuidePrices(companyId: string) {
+    const items = await prisma.priceBookItem.findMany({
+        where: { companyId, active: true, name: { in: [...GUIDE_PRICES.keys()] } },
+        select: { name: true, unitPrice: true },
+    });
+    return items.filter((i) => Number(i.unitPrice) === GUIDE_PRICES.get(i.name)).length;
+}
+
 export const priceBookService = {
     getAll: async (companyId: string, opts: ListOptions = {}, role?: string) => {
         const where: any = { companyId };
@@ -108,6 +122,7 @@ export const priceBookService = {
         return {
             items: hidePricesForTech(items, role),
             missingCostCount,
+            ...(role === 'ADMIN' ? { guidePriceCount: await countGuidePrices(companyId) } : {}),
             // Named `count` (not `total`) so a row count is never mistaken for a
             // money field by the technician price-leak guards.
             count: total,

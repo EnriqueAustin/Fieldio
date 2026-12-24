@@ -19,6 +19,7 @@ const toSessionUser = (user: {
     phone?: string | null;
     pinHash?: string | null;
     worksInField?: boolean;
+    passwordIsTemporary?: boolean;
     firstName?: string | null;
     lastName?: string | null;
     role: string;
@@ -29,6 +30,7 @@ const toSessionUser = (user: {
     email: user.email,
     phone: user.phone ?? null,
     hasPin: Boolean(user.pinHash),
+    passwordIsTemporary: Boolean(user.passwordIsTemporary),
     firstName: user.firstName,
     lastName: user.lastName,
     name: [user.firstName, user.lastName].filter(Boolean).join(' ') || user.email?.split('@')[0] || 'Technician',

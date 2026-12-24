@@ -385,7 +385,7 @@ export const authService = {
         await prisma.$transaction([
             prisma.user.update({
                 where: { id: stored.userId },
-                data: { passwordHash },
+                data: { passwordHash, passwordIsTemporary: false },
             }),
             prisma.passwordResetToken.update({
                 where: { id: stored.id },
@@ -498,7 +498,7 @@ export const authService = {
         }
 
         const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
-        await prisma.user.update({ where: { id: userId }, data: { passwordHash } });
+        await prisma.user.update({ where: { id: userId }, data: { passwordHash, passwordIsTemporary: false } });
         return authService.restartSessions({ ...user, passwordHash }, role);
     },
 };
