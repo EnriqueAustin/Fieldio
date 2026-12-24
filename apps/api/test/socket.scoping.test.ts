@@ -53,7 +53,7 @@ const job = {
     title: 'Burst geyser',
     techId: 'tech_assigned',
     vanId: 'van_1',
-    customer: { name: 'Thabo Dlamini', phone: '+27821112222' },
+    customer: { name: 'Thabo Dlamini', phone: '+27821112222', notes: 'CRM remark' },
     lineItems: [{ description: 'Geyser element', quantity: 1, unitPrice: 850, total: 850 }],
     total: 850,
 };
@@ -84,6 +84,7 @@ describe('socket scoping of job events', () => {
             const [e] = deliveredTo(role(r), 'job:updated');
             expect(e.data.total).toBe(850);
         }
+        expect(JSON.stringify(deliveredTo(user('tech_crew'), 'job:updated'))).not.toContain('CRM remark');
         // Assigned tech and van crew get it on their user rooms.
         expect(deliveredTo(user('tech_assigned'), 'job:updated')).toHaveLength(1);
         // The technician role room (every tech) never gets it, nor does another tech.

@@ -30,6 +30,11 @@ export const customerController = {
     res.status(StatusCodes.OK).json({ status: "success", data: { customer } });
   },
 
+  findDuplicates: async (req: Request, res: Response) => {
+    const customers = await customerService.findDuplicates(req.user!.companyId, req.body);
+    res.status(StatusCodes.OK).json({ status: "success", data: { customers } });
+  },
+
   create: async (req: Request, res: Response) => {
     const customer = await customerService.create(
       req.user!.companyId,

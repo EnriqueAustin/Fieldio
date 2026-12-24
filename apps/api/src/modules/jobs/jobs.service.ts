@@ -1,4 +1,5 @@
 import { FIELD_STAFF } from '../../utils/field-staff';
+import { fieldCustomer } from '../../utils/field-customer';
 import { personName } from '../../utils/person-name';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@fieldio/database';
@@ -1410,6 +1411,7 @@ export const jobsService = {
             const { invoice, estimate, discount: _discount, expenses, purchaseOrders, summaryPdfUrl: _pdf, ...rest } = job;
             return {
                 ...rest,
+                customer: fieldCustomer(job.customer),
                 lineItems: job.lineItems.map(({ unitPrice, total, unitCost, ...item }) => item),
                 // Supplier orders carry buy prices — the tech sees what was
                 // ordered and whether it landed, never what it cost.

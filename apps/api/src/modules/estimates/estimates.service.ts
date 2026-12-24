@@ -594,7 +594,7 @@ export const estimateService = {
         const estimate = await prisma.estimate.findFirst({ where: { id, companyId } });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
         if (estimate.status === 'DECLINED') {
-            throw new AppError('Estimate cannot be approved', StatusCodes.BAD_REQUEST);
+            throw new AppError('This quote was declined. Revise it to send a new one.', StatusCodes.BAD_REQUEST);
         }
         if (isQuoteExpired(estimate)) throw new AppError(expiredMessage(estimate), StatusCodes.CONFLICT);
 

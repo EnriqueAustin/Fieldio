@@ -153,7 +153,7 @@ export default function ReportsPage() {
                 { header: "Technician", value: (t) => t.tech.name },
                 { header: "Jobs", value: (t) => t.jobCount },
                 { header: "Revenue", value: (t) => csvMoney(t.totalRevenue) },
-                { header: "Labor value", value: (t) => csvMoney(t.totalLaborValue) },
+                { header: "Labour value", value: (t) => csvMoney(t.totalLaborValue) },
             ];
             downloadCsv(`tech-earnings${rangeSuffix}.csv`, cols, earningsData.technicians);
         }
@@ -349,7 +349,7 @@ export default function ReportsPage() {
                                 <th className="px-6 py-3 text-left text-[11px] font-semibold uppercase text-muted-foreground">Technician</th>
                                 <th className="px-6 py-3 text-right text-[11px] font-semibold uppercase text-muted-foreground">Jobs</th>
                                 <th className="px-6 py-3 text-right text-[11px] font-semibold uppercase text-muted-foreground">Revenue</th>
-                                <th className="px-6 py-3 text-right text-[11px] font-semibold uppercase text-muted-foreground">Labor value</th>
+                                <th className="px-6 py-3 text-right text-[11px] font-semibold uppercase text-muted-foreground">Labour value</th>
                             </tr></thead>
                             <tbody className="divide-y divide-border/60">
                                 {earningsData.technicians.map(t => (

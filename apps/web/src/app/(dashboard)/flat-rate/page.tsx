@@ -129,7 +129,7 @@ export default function FlatRatePage() {
                                     <Input type="number" value={form.flatPrice} onChange={(e) => setForm({ ...form, flatPrice: e.target.value })} />
                                 </div>
                                 <div className="space-y-1.5">
-                                    <Label>Est. Labor (minutes)</Label>
+                                    <Label>Est. labour (minutes)</Label>
                                     <Input type="number" value={form.laborMinutes} onChange={(e) => setForm({ ...form, laborMinutes: e.target.value })} />
                                 </div>
                             </div>
@@ -145,7 +145,7 @@ export default function FlatRatePage() {
                                             <Input value={item.name} onChange={(e) => updateItem(i, "name", e.target.value)} placeholder="Item name" />
                                             <select className="rounded-lg border border-border px-2 py-2 text-sm w-24" value={item.type} onChange={(e) => updateItem(i, "type", e.target.value)}>
                                                 <option value="MATERIAL">Material</option>
-                                                <option value="LABOR">Labor</option>
+                                                <option value="LABOR">Labour</option>
                                                 <option value="SERVICE">Service</option>
                                             </select>
                                             <Input type="number" className="w-16" value={item.quantity} onChange={(e) => updateItem(i, "quantity", Number(e.target.value))} />

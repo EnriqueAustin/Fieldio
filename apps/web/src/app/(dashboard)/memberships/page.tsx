@@ -185,7 +185,7 @@ export default function MembershipsPage() {
                                     </div>
                                     <div className="grid grid-cols-3 gap-4">
                                         <div className="space-y-1.5">
-                                            <Label>Labor Discount %</Label>
+                                            <Label>Labour discount %</Label>
                                             <Input type="number" value={tierForm.laborDiscountPct} onChange={(e) => setTierForm({ ...tierForm, laborDiscountPct: e.target.value })} />
                                         </div>
                                         <div className="space-y-1.5">

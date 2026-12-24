@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createRequestKeys } from "../../lib/request-key";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { Plus, Trash2, Loader2, Search, Check } from "lucide-react";
@@ -193,6 +194,9 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
 
     const removeLine = (idx: number) => setLines((prev) => prev.filter((_, i) => i !== idx));
 
+    const requestKeys = useRef(createRequestKeys());
+    // isPending only updates on the next render, too late for the second half of a double click.
+    const submitting = useRef(false);
     const create = useMutation({
         mutationFn: () => {
             const items = lines.map((l) => ({
@@ -214,8 +218,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                     })
                     .then((r) => r.data.data.estimate);
             }
-            return api
-                .post("/finance/estimates", {
+            const body = {
                     customerId,
                     items,
                     total: subtotal,
@@ -223,10 +226,16 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                     deposit,
                     validUntil: validUntil || undefined,
                     templateId: templateId || undefined,
-                })
+            };
+            return api
+                .post("/finance/estimates", body, { headers: { "Idempotency-Key": requestKeys.current.keyFor(body) } })
                 .then((r) => r.data.data.estimate);
         },
+        onSettled: () => {
+            submitting.current = false;
+        },
         onSuccess: (estimate) => {
+            requestKeys.current.done();
             onCreated(estimate.id);
             reset();
             onOpenChange(false);
@@ -360,35 +369,39 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                         ) : (
                             <div className="space-y-2">
                                 {lines.map((l, idx) => (
-                                    <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                                    <div key={idx} className="grid grid-cols-12 gap-2 items-center border-b border-border/60 pb-2 sm:border-0 sm:pb-0">
                                         <Input
-                                            className="col-span-5"
+                                            className="col-span-12 sm:col-span-5"
+                                            aria-label="Item name"
                                             placeholder="Item name"
                                             value={l.name}
                                             onChange={(e) => updateLine(idx, "name", e.target.value)}
                                         />
                                         <Input
-                                            className="col-span-2"
+                                            className="col-span-2 px-2 sm:px-3"
+                                            aria-label="Quantity"
                                             type="number"
                                             min={0}
                                             value={l.quantity}
                                             onChange={(e) => updateLine(idx, "quantity", Number(e.target.value))}
                                         />
                                         <Input
-                                            className="col-span-3"
+                                            className="col-span-4 sm:col-span-2"
+                                            aria-label="Unit price"
                                             type="number"
                                             min={0}
                                             value={l.unitPrice}
                                             onChange={(e) => updateLine(idx, "unitPrice", Number(e.target.value))}
                                         />
-                                        <div className="col-span-1 text-right text-xs text-muted-foreground">
+                                        <div className="col-span-4 whitespace-nowrap text-right text-xs tabular-nums sm:col-span-2 text-muted-foreground">
                                             {formatZAR(l.quantity * l.unitPrice)}
                                         </div>
                                         <Button
                                             type="button"
                                             variant="ghost"
                                             size="icon"
-                                            className="col-span-1 h-8 w-8 text-destructive"
+                                            aria-label="Remove line"
+                                            className="col-span-2 h-8 w-8 justify-self-end text-destructive sm:col-span-1"
                                             onClick={() => removeLine(idx)}
                                         >
                                             <Trash2 className="h-3.5 w-3.5" />
@@ -472,7 +485,11 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                     <Button variant="outline" onClick={() => onOpenChange(false)}>
                         Cancel
                     </Button>
-                    <Button disabled={!canSubmit || create.isPending} onClick={() => create.mutate()}>
+                    <Button disabled={!canSubmit || create.isPending} onClick={() => {
+                        if (submitting.current) return;
+                        submitting.current = true;
+                        create.mutate();
+                    }}>
                         {create.isPending ? (
                             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                         ) : (

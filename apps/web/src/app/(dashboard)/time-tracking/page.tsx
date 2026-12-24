@@ -479,17 +479,17 @@ function EditEntryDialog({
                     )}
                     <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1">
-                            <Label className="text-xs">Start</Label>
-                            <Input type="datetime-local" value={start} onChange={e => setStart(e.target.value)} />
+                            <Label htmlFor="edit-hours-start" className="text-xs">Start</Label>
+                            <Input id="edit-hours-start" type="datetime-local" value={start} onChange={e => setStart(e.target.value)} />
                         </div>
                         <div className="space-y-1">
-                            <Label className="text-xs">End</Label>
-                            <Input type="datetime-local" value={end} onChange={e => setEnd(e.target.value)} />
+                            <Label htmlFor="edit-hours-end" className="text-xs">End</Label>
+                            <Input id="edit-hours-end" type="datetime-local" value={end} onChange={e => setEnd(e.target.value)} />
                         </div>
                     </div>
                     <div className="space-y-1">
-                        <Label className="text-xs">Job (optional)</Label>
-                        <select
+                        <Label htmlFor="edit-hours-job-optional" className="text-xs">Job (optional)</Label>
+                        <select id="edit-hours-job-optional"
                             value={jobId}
                             onChange={e => setJobId(e.target.value)}
                             className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm"
@@ -499,8 +499,8 @@ function EditEntryDialog({
                         </select>
                     </div>
                     <div className="space-y-1">
-                        <Label className="text-xs">Reason *</Label>
-                        <Input value={reason} onChange={e => setReason(e.target.value)} placeholder="Why is this being changed?" />
+                        <Label htmlFor="edit-hours-reason" className="text-xs">Reason *</Label>
+                        <Input id="edit-hours-reason" value={reason} onChange={e => setReason(e.target.value)} placeholder="Why is this being changed?" />
                     </div>
                     {error && <p className="text-sm text-destructive">{error}</p>}
                 </div>
@@ -551,8 +551,8 @@ function AddEntryDialog({
                 </DialogHeader>
                 <div className="space-y-3">
                     <div className="space-y-1">
-                        <Label className="text-xs">Technician *</Label>
-                        <select
+                        <Label htmlFor="add-hours-technician" className="text-xs">Technician *</Label>
+                        <select id="add-hours-technician"
                             value={userId}
                             onChange={e => setUserId(e.target.value)}
                             className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm"
@@ -562,8 +562,8 @@ function AddEntryDialog({
                         </select>
                     </div>
                     <div className="space-y-1">
-                        <Label className="text-xs">Job (optional)</Label>
-                        <select
+                        <Label htmlFor="add-hours-job-optional" className="text-xs">Job (optional)</Label>
+                        <select id="add-hours-job-optional"
                             value={jobId}
                             onChange={e => setJobId(e.target.value)}
                             className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm"
@@ -574,17 +574,17 @@ function AddEntryDialog({
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1">
-                            <Label className="text-xs">Start *</Label>
-                            <Input type="datetime-local" value={start} onChange={e => setStart(e.target.value)} />
+                            <Label htmlFor="add-hours-start" className="text-xs">Start *</Label>
+                            <Input id="add-hours-start" type="datetime-local" value={start} onChange={e => setStart(e.target.value)} />
                         </div>
                         <div className="space-y-1">
-                            <Label className="text-xs">End *</Label>
-                            <Input type="datetime-local" value={end} onChange={e => setEnd(e.target.value)} />
+                            <Label htmlFor="add-hours-end" className="text-xs">End *</Label>
+                            <Input id="add-hours-end" type="datetime-local" value={end} onChange={e => setEnd(e.target.value)} />
                         </div>
                     </div>
                     <div className="space-y-1">
-                        <Label className="text-xs">Reason / note *</Label>
-                        <Input value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Forgot to mark arrival on site" />
+                        <Label htmlFor="add-hours-reason-note" className="text-xs">Reason / note *</Label>
+                        <Input id="add-hours-reason-note" value={note} onChange={e => setNote(e.target.value)} placeholder="e.g. Forgot to mark arrival on site" />
                     </div>
                     {error && <p className="text-sm text-destructive">{error}</p>}
                 </div>
@@ -622,8 +622,8 @@ function DeleteEntryDialog({
                     </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-1">
-                    <Label className="text-xs">Reason (optional)</Label>
-                    <Input value={reason} onChange={e => setReason(e.target.value)} placeholder="Why is this being deleted?" />
+                    <Label htmlFor="add-hours-reason-optional" className="text-xs">Reason (optional)</Label>
+                    <Input id="add-hours-reason-optional" value={reason} onChange={e => setReason(e.target.value)} placeholder="Why is this being deleted?" />
                     {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
                 </div>
                 <DialogFooter>

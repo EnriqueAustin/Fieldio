@@ -19,6 +19,12 @@ customerRouter.post(
   restrictTo("ADMIN", "OFFICE", "DISPATCHER", "CSR"),
   catchAsync(customerController.create),
 );
+// A POST so names, numbers and emails stay out of URLs and logs.
+customerRouter.post(
+  "/duplicates",
+  restrictTo("ADMIN", "OFFICE", "DISPATCHER", "CSR"),
+  catchAsync(customerController.findDuplicates),
+);
 customerRouter.post(
   "/import",
   restrictTo("ADMIN", "OFFICE"),

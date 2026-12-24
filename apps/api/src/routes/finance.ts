@@ -15,7 +15,7 @@ financeRouter.use(requireUser);
 const officeRead = restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES', 'ACCOUNTANT');
 
 // Estimates
-financeRouter.post('/estimates', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(estimateController.create));
+financeRouter.post('/estimates', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), idempotency, catchAsync(estimateController.create));
 // Field quoting: technicians (and office) build a price-book-driven quote on site.
 financeRouter.post('/estimates/field', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'TECHNICIAN'), idempotency, catchAsync(estimateController.createFromField));
 financeRouter.get('/estimates', officeRead, catchAsync(estimateController.getAll));

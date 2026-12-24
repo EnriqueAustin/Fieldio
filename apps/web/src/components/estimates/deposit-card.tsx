@@ -68,7 +68,8 @@ export function DepositCard({ estimateId, status, deposit }: Props) {
                 {deposit.toRefund > 0 ? (
                     <span className="text-rose-700">
                         This work is not going ahead. Pay {formatZAR(deposit.toRefund)} back to the customer, then record the
-                        refund here. To keep part of it, reopen the job and invoice a cancellation fee.
+                        refund here. To keep part of it, reopen the job and invoice a cancellation fee. If the
+                        work is going ahead after all, re-send the quote or reopen the job.
                     </span>
                 ) : invoiceId ? (
                     <>

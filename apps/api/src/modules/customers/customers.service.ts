@@ -40,6 +40,12 @@ const phoneSchema = z
     return v === "" || (/^[+(\d][\d\s()./-]*$/.test(v) && digits >= 9 && digits <= 15);
   }, "Enter a full phone number, like 082 123 4567");
 
+const duplicateCheckSchema = z.object({
+  name: z.string().trim().max(200).optional(),
+  email: z.string().trim().max(200).optional(),
+  phone: z.string().trim().max(40).optional(),
+});
+
 const createCustomerSchema = z.object({
   name: z.string().min(2),
   customerType: customerTypeSchema.optional(),
@@ -296,6 +302,26 @@ export const customerService = {
         propertyCount: customer._count.properties,
       },
     };
+  },
+
+  /** Existing customers, archived ones included, that share a phone number, email or exact name. */
+  findDuplicates: async (companyId: string, input: unknown) => {
+    const { name, email, phone } = duplicateCheckSchema.parse(input);
+    const phoneIds = phone && phone.replace(/\D/g, "").length >= 9
+      ? await findCustomerIdsByPhone(companyId, phone)
+      : [];
+    const or = [
+      ...(phoneIds.length ? [{ id: { in: phoneIds } }] : []),
+      ...(email ? [{ email: { equals: email, mode: "insensitive" as const } }] : []),
+      ...(name ? [{ name: { equals: name, mode: "insensitive" as const } }] : []),
+    ];
+    if (or.length === 0) return [];
+    return prisma.customer.findMany({
+      where: { companyId, deletedAt: null, OR: or },
+      select: { id: true, name: true, phone: true, email: true, status: true },
+      orderBy: { updatedAt: "desc" },
+      take: 5,
+    });
   },
 
   create: async (companyId: string, input: unknown) => {
