@@ -1,4 +1,5 @@
 import type PDFDocument from 'pdfkit';
+import { discountText, grossSubtotal } from '../discounts/discount';
 import { PAGE_LEFT, PAGE_RIGHT } from './pdf-letterhead';
 
 type Doc = InstanceType<typeof PDFDocument>;
@@ -44,7 +45,7 @@ export function drawLineTable(doc: Doc, lines: any[], money: (n: number) => stri
         doc.moveDown(0.6);
     }
 
-    keepTogether(doc, 90);
+    keepTogether(doc, 130);
     doc.moveDown(0.3);
     doc.moveTo(320, doc.y).lineTo(PAGE_RIGHT, doc.y).strokeColor('#e2e8f0').stroke();
     doc.moveDown(0.4);
@@ -53,7 +54,23 @@ export function drawLineTable(doc: Doc, lines: any[], money: (n: number) => stri
 export function drawTotalsRow(doc: Doc, label: string, value: string, bold = false) {
     const y = doc.y;
     doc.fontSize(bold ? 12 : 10).fillColor(bold ? '#0f172a' : '#475569');
-    doc.text(label, 320, y, { width: 110, align: 'right' });
+    doc.text(label, PAGE_LEFT, y, { width: 380, align: 'right' });
+    const labelBottom = doc.y;
     doc.text(value, 435, y, { width: 110, align: 'right' });
+    doc.y = Math.max(labelBottom, doc.y);
     doc.moveDown(bold ? 0.6 : 0.4);
+}
+
+/** Subtotal, then any discount. A VAT invoice also has to state the amount the VAT was charged on. */
+export function drawSubtotalRows(
+    doc: Doc,
+    row: { subtotal?: unknown; discountAmount?: unknown; discountType?: string | null; discountValue?: unknown; discountLabel?: string | null },
+    money: (n: number) => string,
+    chargesVat: boolean,
+) {
+    drawTotalsRow(doc, 'Subtotal', money(grossSubtotal(row)));
+    const discount = Number(row.discountAmount ?? 0);
+    if (discount <= 0) return;
+    drawTotalsRow(doc, discountText(row), `-${money(discount)}`);
+    if (chargesVat) drawTotalsRow(doc, 'Total excl. VAT', money(Number(row.subtotal ?? 0)));
 }

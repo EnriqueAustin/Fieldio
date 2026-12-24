@@ -23,6 +23,7 @@ import {
     DialogDescription,
 } from "../../../components/ui/dialog";
 import { formatZAR, formatDate } from "../../../lib/utils";
+import { afterDiscount, linesSubtotal, type DiscountTerms } from "../../../lib/discount";
 
 interface Invoice {
     id: string;
@@ -46,6 +47,7 @@ interface UninvoicedJob {
     title: string;
     customer: { id: string; name: string } | null;
     lineItems: { total: string }[];
+    discount: DiscountTerms | null;
 }
 
 const STATUS_TABS = ["ALL", "DRAFT", "SENT", "PARTIAL", "PAID", "OVERDUE", "VOID"] as const;
@@ -458,7 +460,7 @@ function CreateInvoiceDialog({ open, onOpenChange }: { open: boolean; onOpenChan
                 ) : (
                     <div className="divide-y divide-border/60 rounded-lg border border-border">
                         {jobs.map((job) => {
-                            const subtotal = job.lineItems.reduce((s, li) => s + Number(li.total), 0);
+                            const subtotal = afterDiscount(linesSubtotal(job.lineItems.map((li) => li.total)), job.discount);
                             return (
                                 <div key={job.id} className="flex items-center justify-between gap-3 px-3 py-3">
                                     <div className="min-w-0">

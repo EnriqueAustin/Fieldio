@@ -8,6 +8,7 @@ import api from "../../../lib/api";
 import { FileText, Plus, Trash2, X } from "lucide-react";
 import { formatZAR } from "../../../lib/utils";
 import { NumberInput } from "../../../components/ui/number-input";
+import { discountText } from "../../../lib/discount";
 
 type LineItem = { name: string; description?: string; quantity: number; unitPrice: number };
 
@@ -30,6 +31,7 @@ function NewCreditNoteDialog({
     const [taxRate, setTaxRate] = useState(15);
     const [taxLabel, setTaxLabel] = useState("VAT");
     const [items, setItems] = useState<LineItem[]>([blankLine()]);
+    const [prefilled, setPrefilled] = useState<any>(null);
     const [error, setError] = useState<string | null>(null);
 
     const { data: customers = [] } = useQuery({
@@ -65,6 +67,7 @@ function NewCreditNoteDialog({
             .then((r) => {
                 if (cancelled) return;
                 const inv = r.data.data.invoice;
+                setPrefilled(inv);
                 if (inv.customer?.id) setCustomerId(inv.customer.id);
                 setInvoiceId(inv.id);
                 if (inv.taxRate != null) setTaxRate(Number(inv.taxRate));
@@ -87,9 +90,19 @@ function NewCreditNoteDialog({
         };
     }, [prefillInvoiceId]);
 
+    const linked = prefilled?.id === invoiceId ? prefilled : invoices.find((inv: any) => inv.id === invoiceId);
+    const invoiceDiscount = Number(linked?.discountAmount ?? 0);
+    const named = items.filter((i) => i.name.trim());
+    // Mirrors the API: crediting every line of the invoice credits what was billed, so its discount comes off too.
+    const creditsWholeInvoice =
+        invoiceDiscount > 0 &&
+        Number(linked.taxRate) === (Number(taxRate) || 0) &&
+        linked.items?.length === named.length &&
+        named.every((i, idx) => Number(linked.items[idx].quantity) === Number(i.quantity) && Number(linked.items[idx].unitPrice) === Number(i.unitPrice));
+
     const subtotal = items.reduce((s, i) => s + lineTotal(i), 0);
-    const tax = roundCents((subtotal * (Number(taxRate) || 0)) / 100);
-    const total = subtotal + tax;
+    const tax = creditsWholeInvoice ? Number(linked.tax) : roundCents((subtotal * (Number(taxRate) || 0)) / 100);
+    const total = creditsWholeInvoice ? Number(linked.total) : subtotal + tax;
 
     const requestKeys = useRef(createRequestKeys());
     const save = useMutation({
@@ -251,6 +264,12 @@ function NewCreditNoteDialog({
                     </button>
                 </div>
 
+                {invoiceDiscount > 0 && !creditsWholeInvoice && (
+                    <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                        This invoice had a discount of {money(invoiceDiscount)}. When you credit only part of it, use the price the customer paid after the discount.
+                    </p>
+                )}
+
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                         <label className="text-xs font-medium text-slate-500">Reason (optional)</label>
@@ -266,6 +285,12 @@ function NewCreditNoteDialog({
                             <span className="text-slate-500">Subtotal (excl. {taxLabel})</span>
                             <span>{money(subtotal)}</span>
                         </div>
+                        {creditsWholeInvoice && (
+                            <div className="flex justify-between gap-4">
+                                <span className="min-w-0 break-words text-slate-500">{discountText(linked)}</span>
+                                <span className="shrink-0">-{money(invoiceDiscount)}</span>
+                            </div>
+                        )}
                         <div className="flex justify-between items-center">
                             <span className="text-slate-500 flex items-center gap-1">
                                 {taxLabel}

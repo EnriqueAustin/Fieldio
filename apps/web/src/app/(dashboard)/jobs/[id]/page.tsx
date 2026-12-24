@@ -61,6 +61,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { apiMessage, cn, displayName, formatZAR, initialOf } from "@/lib/utils";
 import { JobLineItemRow } from "@/components/jobs/job-line-item-row";
+import { JobDiscount } from "@/components/jobs/job-discount";
+import { afterDiscount, linesSubtotal, type DiscountTerms } from "@/lib/discount";
 import { useCompanyPlan } from "@/lib/use-company-plan";
 import { toast } from "@/components/ui/use-toast";
 
@@ -94,6 +96,7 @@ interface VanMember {
 
 interface CostSummary {
     totalRevenue: number;
+    discounted?: number;
     credited?: number;
     materialsRevenue?: number;
     laborRevenue: number;
@@ -144,6 +147,7 @@ interface Job {
     property: { addressLine1: string; city: string; state: string; zip: string; latitude?: number | null; longitude?: number | null };
     checklist: { id: string; label: string; isCompleted: boolean; required?: boolean }[];
     lineItems: LineItem[];
+    discount?: DiscountTerms | null;
     tech: { firstName?: string; lastName?: string; email: string } | null;
     van?: { id: string; name: string; registration?: string | null; members: VanMember[] } | null;
     invoice: { id: string; total: string; status: string; balance?: string } | null;
@@ -802,7 +806,7 @@ export default function JobDetailPage() {
                                         <h3 className="font-semibold">Line Items</h3>
                                         {job.lineItems?.length > 0 && (
                                             <p className="text-xs text-muted-foreground mt-0.5">
-                                                Total: {formatZAR(job.lineItems.reduce((sum, i) => sum + Number(i.total), 0))}
+                                                Total: {formatZAR(afterDiscount(linesSubtotal(job.lineItems.map((i) => i.total)), job.discount))}{job.discount ? " after discount" : ""}
                                             </p>
                                         )}
                                         {job.lineItems?.some((i) => i.needsPricing) && (
@@ -950,12 +954,13 @@ export default function JobDetailPage() {
                                                     onChanged={fetchJob}
                                                 />
                                             ))}
-                                            <div className="flex justify-between p-3 pt-4 border-t border-border/60 mt-2">
-                                                <span className="font-semibold text-sm">Subtotal</span>
-                                                <span className="font-semibold">
-                                                    {formatZAR(job.lineItems.reduce((sum, i) => sum + Number(i.total), 0))}
-                                                </span>
-                                            </div>
+                                            <JobDiscount
+                                                jobId={job.id}
+                                                lines={job.lineItems}
+                                                discount={job.discount}
+                                                editable={canEditLines && !linesLocked(job.invoice)}
+                                                onChanged={fetchJob}
+                                            />
                                         </div>
                                     )}
                                 </div>
@@ -1411,7 +1416,7 @@ function JobCostingCard({ cost }: { cost: CostSummary }) {
                 {label}
                 {sub && <span className="ml-1 text-xs">{sub}</span>}
             </span>
-            <span className="tabular-nums">{neg ? `-${zar(value)}` : zar(value)}</span>
+            <span className="shrink-0 tabular-nums">{neg ? `-${zar(value)}` : zar(value)}</span>
         </div>
     );
     return (
@@ -1436,7 +1441,7 @@ function JobCostingCard({ cost }: { cost: CostSummary }) {
                 )}
             </div>
             <div className="mt-3 space-y-2 text-sm">
-                <Row label="Billed" value={cost.totalRevenue + (cost.credited ?? 0)} />
+                <Row label="Billed" sub={cost.discounted ? `after ${zar(cost.discounted)} discount` : undefined} value={cost.totalRevenue + (cost.credited ?? 0)} />
                 {!!cost.credited && <Row label="Credit notes" value={cost.credited} neg />}
                 <div className="space-y-1.5 border-t pt-2">
                     <Row label="Materials" sub="at cost" value={cost.materialsCost} neg />

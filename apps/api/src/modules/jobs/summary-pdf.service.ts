@@ -8,6 +8,7 @@ import { logger } from '../../utils/logger';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { drawLogo, logoBuffer } from '../../utils/pdf-logo';
 import { round2, supplierChargesVat } from '../invoices/invoices.service';
+import { applyDiscount, discountText } from '../discounts/discount';
 import { PUBLIC_USER_SELECT } from '../../utils/publicSelects';
 import { formatDateTimeInTimeZone, resolveTimeZone } from '../../utils/timezone';
 import {
@@ -133,17 +134,21 @@ const generateBuffer = async (
             }
             doc.moveDown(0.3);
             const taxRate = supplierChargesVat(settings.billing?.taxNumber) ? Number(settings.billing?.taxRate ?? 0) : 0;
-            const tax = round2((subtotal * taxRate) / 100);
+            const discount = applyDiscount(round2(subtotal), job.discount);
+            const tax = round2((discount.subtotal * taxRate) / 100);
             const summaryRow = (label: string, value: string, bold = false) => {
                 const y = doc.y;
                 doc.fontSize(bold ? 11 : 10).fillColor(bold ? '#0f172a' : '#475569');
-                doc.text(label, 300, y, { width: 130, align: 'right' });
+                doc.text(label, 50, y, { width: 380, align: 'right' });
+                const labelBottom = doc.y;
                 doc.text(value, 435, y, { width: 110, align: 'right' });
+                doc.y = Math.max(labelBottom, doc.y);
                 doc.moveDown(0.3);
             };
             summaryRow('Subtotal', fmtCurrency(subtotal, currency));
+            if (discount.discountAmount > 0) summaryRow(discountText(discount), `-${fmtCurrency(discount.discountAmount, currency)}`);
             if (taxRate > 0) summaryRow(`${settings.billing?.taxLabel || 'VAT'} (${taxRate}%)`, fmtCurrency(tax, currency));
-            summaryRow('Total', fmtCurrency(round2(subtotal + tax), currency), true);
+            summaryRow('Total', fmtCurrency(round2(discount.subtotal + tax), currency), true);
             doc.moveDown(0.4);
         }
 
@@ -207,6 +212,7 @@ export const jobSummaryService = {
                 tech: { select: PUBLIC_USER_SELECT },
                 checklist: true,
                 lineItems: true,
+                discount: true,
                 photos: { orderBy: { createdAt: 'asc' } },
                 signatures: { orderBy: { signedAt: 'desc' } },
             },

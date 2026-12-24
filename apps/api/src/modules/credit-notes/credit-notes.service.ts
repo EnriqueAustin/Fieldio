@@ -7,6 +7,7 @@ import { round2, supplierChargesVat } from '../invoices/invoices.service';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { fromCents, toCents } from '../payments/invoice-money';
 import { emailService } from '../../services/notifications/email.service';
+import { discountLine } from '../discounts/discount';
 import { moneyFormatter } from '../../services/notifications/notification.service';
 import { creditNotePdfService } from './credit-note-pdf.service';
 
@@ -35,6 +36,7 @@ const ROUNDING_CENTS = 2;
 /** Notes that already count against the invoice in the books, other than this one. */
 const issuedExcept = (id: string): Prisma.CreditNoteWhereInput => ({ id: { not: id }, status: { in: ['ISSUED', 'APPLIED'] } });
 
+type NoteItem = { name: string; description: string | null; quantity: number; unitPrice: number; total: number; type?: string };
 type NoteLine = { quantity: number; unitPrice: number; total: number };
 
 /**
@@ -168,19 +170,23 @@ export const creditNotesService = {
         for (let attempt = 0; ; attempt++) {
             try {
                 return await prisma.$transaction(async (tx) => {
-                    let money = { items, subtotal, tax, total };
+                    let money: { items: NoteItem[]; subtotal: number; tax: number; total: number } = { items, subtotal, tax, total };
                     if (input.invoiceId) {
                         const open = await lockForCredit(tx, companyId, input.invoiceId, { status: { not: 'VOID' } });
                         const wholeInvoice = open.creditedCents === 0 && mirrorsInvoice(items, taxRate, open.invoice);
                         if (!wholeInvoice) await assertWithinInvoice(toCents(total), open);
                         if (wholeInvoice) {
                             const invoiced = round2(Number(open.invoice.subtotal));
+                            const discount = discountLine(open.invoice);
                             money = {
-                                items: absorbRounding(items, invoiced),
+                                items: absorbRounding(discount ? [...items, discount] : items, invoiced),
                                 subtotal: invoiced,
                                 tax: round2(Number(open.invoice.tax)),
                                 total: round2(Number(open.invoice.total)),
                             };
+                            if (!(money.total > 0)) {
+                                throw new AppError('This invoice came to nothing after its discount, so there is nothing to credit', StatusCodes.CONFLICT);
+                            }
                         } else if (toCents(total) > open.openCents) {
                             const capped = fromCents(open.openCents);
                             const cappedTax = round2((capped * taxRate) / (100 + taxRate));

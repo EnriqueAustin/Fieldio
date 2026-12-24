@@ -226,6 +226,11 @@ export const jobsController = {
         res.status(StatusCodes.OK).json({ status: 'success', data: { item } });
     },
 
+    setDiscount: async (req: Request, res: Response) => {
+        const discount = await jobsService.setDiscount(req.params.id, req.user!.companyId, req.user!.userId, req.body);
+        res.status(StatusCodes.OK).json({ status: 'success', data: { discount } });
+    },
+
     setLineItemQuantity: async (req: Request, res: Response) => {
         const { quantity } = z.object({ quantity: z.number() }).parse(req.body);
         const item = await jobsService.setLineItemQuantity(

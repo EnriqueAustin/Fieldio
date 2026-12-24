@@ -4,7 +4,7 @@ import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { drawLetterhead, PAGE_LEFT } from './pdf-letterhead';
-import { drawLineTable, drawTotalsRow } from './pdf-lines';
+import { drawLineTable, drawSubtotalRows, drawTotalsRow } from './pdf-lines';
 import { resolveInvoiceHeading, round2, supplierChargesVat } from './invoices.service';
 import { documentCredits } from '../payments/invoice-money';
 import { formatDateInTimeZone, resolveTimeZone } from '../../utils/timezone';
@@ -94,7 +94,6 @@ const buildInvoicePdf = (invoice: any, settings: any, supplierAddress: string | 
         drawLineTable(doc, Array.isArray(invoice.items) ? invoice.items : [], money);
 
         // --- Totals ---
-        const subtotal = Number(invoice.subtotal ?? 0);
         const tax = Number(invoice.tax ?? 0);
         const total = Number(invoice.total ?? 0);
         const balance = Number(invoice.balance ?? 0);
@@ -112,7 +111,7 @@ const buildInvoicePdf = (invoice: any, settings: any, supplierAddress: string | 
         const taxLabel = invoice.taxLabel || settings.billing?.taxLabel || 'VAT';
 
         const totalsRow = (label: string, value: string, bold = false) => drawTotalsRow(doc, label, value, bold);
-        totalsRow('Subtotal', money(subtotal));
+        drawSubtotalRows(doc, invoice, money, chargesVat);
         totalsRow(`${taxLabel} (${taxRate}%)`, money(tax));
         totalsRow('Total', money(total), true);
         totalsRow('Amount paid', money(paid));

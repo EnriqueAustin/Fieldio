@@ -8,6 +8,7 @@ import { notificationService, type CustomerDelivery } from '../../services/notif
 import { normalizeCompanySettings } from '../company/company-settings';
 import { countUnpricedLines, unpricedMessage } from './unpriced-lines';
 import { attachSitePayments, hasWaitingSitePayments } from '../payments/site-payments';
+import { applyDiscount, type DiscountTerms } from '../discounts/discount';
 
 export const undeliveredText = (delivery: CustomerDelivery, what = 'This message'): string => {
     switch (delivery.skipped) {
@@ -69,17 +70,19 @@ const propertyAddressLine = (property: any): string | null => {
  */
 export const buildInvoiceMoney = (
     lineItems: { total: unknown; unitCost?: unknown }[],
-    billing: { taxNumber?: string | null; taxRate: number; taxLabel: string }
+    billing: { taxNumber?: string | null; taxRate: number; taxLabel: string },
+    discount: DiscountTerms | null | undefined
 ) => {
     const rate = supplierChargesVat(billing.taxNumber) ? billing.taxRate : 0;
     // Jobs priced before lines were rounded can still hold fractions of a cent.
     const items = lineItems.map(({ unitCost: _unitCost, ...item }) => ({ ...item, total: round2(Number(item.total)) }));
-    const subtotal = round2(items.reduce((acc, item) => acc + item.total, 0));
+    const { subtotal, ...discountColumns } = applyDiscount(round2(items.reduce((acc, item) => acc + item.total, 0)), discount);
     const tax = round2((subtotal * rate) / 100);
     const total = round2(subtotal + tax);
     return {
         // The snapshot is shown to customers and office roles; cost stays on the job line.
         items,
+        ...discountColumns,
         subtotal,
         tax,
         total,
@@ -114,11 +117,11 @@ export const resyncDraftInTx = async (
 
     const job = await tx.job.findFirst({
         where: { id: invoice.jobId, companyId, deletedAt: null },
-        include: { lineItems: true, company: true },
+        include: { lineItems: true, discount: true, company: true },
     });
     if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
-    const money = buildInvoiceMoney(job.lineItems, normalizeCompanySettings(job.company.settings).billing);
+    const money = buildInvoiceMoney(job.lineItems, normalizeCompanySettings(job.company.settings).billing, job.discount);
     const previousTotal = Number(invoice.total);
     const sameTotal = round2(previousTotal) === money.total;
 
@@ -141,6 +144,10 @@ export const resyncDraftInTx = async (
         where: { id: invoice.id, status: 'DRAFT', balance: invoice.balance },
         data: {
             items: money.items as any,
+            discountType: money.discountType,
+            discountValue: money.discountValue,
+            discountLabel: money.discountLabel,
+            discountAmount: money.discountAmount,
             subtotal: money.subtotal,
             tax: money.tax,
             total: money.total,
@@ -229,7 +236,7 @@ export const invoiceService = {
         const create = () => prisma.$transaction(async (tx) => {
             const job = await tx.job.findFirst({
                 where: { id: jobId, companyId, deletedAt: null },
-                include: { lineItems: true, invoice: true, customer: true, company: true, property: true },
+                include: { lineItems: true, discount: true, invoice: true, customer: true, company: true, property: true },
             });
 
             if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
@@ -253,7 +260,7 @@ export const invoiceService = {
             }
 
             const settings = normalizeCompanySettings(job.company.settings);
-            const money = buildInvoiceMoney(job.lineItems, settings.billing);
+            const money = buildInvoiceMoney(job.lineItems, settings.billing, job.discount);
 
             // Atomic, gap-free sequential numbering: bump the company counter inside
             // the same transaction so concurrent invoices never collide or reuse a number.
@@ -276,6 +283,10 @@ export const invoiceService = {
                     jobId: job.id,
                     invoiceNumber,
                     items: money.items as any,
+                    discountType: money.discountType,
+                    discountValue: money.discountValue,
+                    discountLabel: money.discountLabel,
+                    discountAmount: money.discountAmount,
                     subtotal: money.subtotal,
                     tax: money.tax,
                     total: money.total,
@@ -552,6 +563,10 @@ export const invoiceService = {
                 total: Number(line?.total ?? 0),
             })),
             subtotal: Number(invoice.subtotal ?? 0),
+            discountType: invoice.discountType,
+            discountValue: invoice.discountValue == null ? null : Number(invoice.discountValue),
+            discountLabel: invoice.discountLabel,
+            discountAmount: Number(invoice.discountAmount ?? 0),
             tax: Number(invoice.tax ?? 0),
             total: Number(invoice.total ?? 0),
             balance: Number(invoice.balance ?? 0),
@@ -710,6 +725,7 @@ export const invoiceService = {
             include: {
                 customer: { select: { id: true, name: true } },
                 lineItems: { select: { total: true } },
+                discount: { select: { type: true, value: true, label: true } },
             },
             orderBy: { actualEnd: 'desc' },
         });

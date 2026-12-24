@@ -13,12 +13,14 @@ import {
     DialogDescription,
 } from "../ui/dialog";
 import { formatZAR } from "../../lib/utils";
+import { afterDiscount, linesSubtotal, type DiscountTerms } from "../../lib/discount";
 
 interface UninvoicedJob {
     id: string;
     title: string;
     customer: { id: string; name: string } | null;
     lineItems: { total: string }[];
+    discount: DiscountTerms | null;
 }
 
 interface BulkResult {
@@ -150,7 +152,7 @@ export function BulkGenerateInvoicesDialog({
                         </label>
                         <div className="divide-y divide-border/60 rounded-lg border border-border">
                             {jobs.map((job) => {
-                                const subtotal = job.lineItems.reduce((s, li) => s + Number(li.total), 0);
+                                const subtotal = afterDiscount(linesSubtotal(job.lineItems.map((li) => li.total)), job.discount);
                                 return (
                                     <label
                                         key={job.id}

@@ -7,7 +7,7 @@ import { resolveTimeZone } from '../../utils/timezone';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { fmtDate, fmtMoney, resolveSupplierAddress } from '../invoices/invoice-pdf.service';
 import { drawLetterhead, PAGE_LEFT } from '../invoices/pdf-letterhead';
-import { drawLineTable, drawTotalsRow } from '../invoices/pdf-lines';
+import { drawLineTable, drawSubtotalRows, drawTotalsRow } from '../invoices/pdf-lines';
 
 const QUOTE_INCLUDE = {
     company: { select: { name: true, settings: true } },
@@ -68,7 +68,7 @@ function buildQuotePdf(quote: any, settings: any, supplierAddress: string | null
 
         drawLineTable(doc, Array.isArray(quote.items) ? quote.items : [], money);
         if (quote.subtotal != null) {
-            drawTotalsRow(doc, 'Subtotal', money(Number(quote.subtotal)));
+            drawSubtotalRows(doc, quote, money, taxRate > 0);
             if (taxRate > 0) drawTotalsRow(doc, `${quote.taxLabel || 'VAT'} (${taxRate}%)`, money(Number(quote.tax ?? 0)));
         }
         drawTotalsRow(doc, 'Total', money(Number(quote.total ?? 0)), true);
@@ -76,7 +76,7 @@ function buildQuotePdf(quote: any, settings: any, supplierAddress: string | null
         const options = quote.EstimateOption ?? [];
         if (options.length > 0) {
             doc.moveDown(1);
-            doc.fontSize(11).fillColor('#0f172a').text('Options we priced', PAGE_LEFT, doc.y);
+            doc.fontSize(11).fillColor('#0f172a').text(Number(quote.discountAmount) > 0 ? 'Options we priced (before the discount)' : 'Options we priced', PAGE_LEFT, doc.y);
             doc.moveDown(0.2);
             doc.fontSize(9).fillColor('#475569');
             for (const o of options) {

@@ -16,6 +16,8 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import api from "../../lib/api";
 import { computeVat } from "../../lib/vat";
+import { afterDiscount, discountOn, draftError, fromDraft, linesSubtotal, NO_DISCOUNT, termsText, toDraft, type DiscountTerms } from "../../lib/discount";
+import { DiscountFields } from "../finance/discount-fields";
 import { JobTypeSelect } from "../jobs/job-type-select";
 import { apiMessage, formatZAR } from "../../lib/utils";
 
@@ -24,6 +26,7 @@ export interface EditableQuote {
     customerId: string;
     customerName: string;
     items: unknown;
+    discount: DiscountTerms | null;
     validUntil: string | null;
     status?: string;
     template?: { id: string; name: string } | null;
@@ -61,6 +64,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
     const [validUntil, setValidUntil] = useState("");
     const [templateId, setTemplateId] = useState("");
     const [lines, setLines] = useState<Line[]>([]);
+    const [discountDraft, setDiscountDraft] = useState(NO_DISCOUNT);
     const [pbSearch, setPbSearch] = useState("");
     const [error, setError] = useState<string | null>(null);
 
@@ -96,9 +100,11 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
         return pbItems.filter((i) => i.name.toLowerCase().includes(q)).slice(0, 8);
     }, [pbItems, pbSearch]);
 
-    const subtotal = lines.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
+    const subtotal = linesSubtotal(lines.map((l) => l.quantity * l.unitPrice));
+    const discountError = draftError(discountDraft, subtotal);
+    const discount = discountError ? null : fromDraft(discountDraft);
     const vat = computeVat(
-        subtotal,
+        afterDiscount(subtotal, discount),
         billing
             ? { taxRate: Number(billing.taxRate ?? 0), taxLabel: billing.taxLabel ?? "VAT", taxNumber: billing.taxNumber }
             : null
@@ -117,6 +123,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
         setCustomerName(editQuote.customerName);
         setValidUntil(editQuote.validUntil ? format(new Date(editQuote.validUntil), "yyyy-MM-dd") : "");
         setTemplateId(editQuote.template?.id ?? "");
+        setDiscountDraft(toDraft(editQuote.discount));
         const items = Array.isArray(editQuote.items) ? (editQuote.items as any[]) : [];
         setLines(
             items.map((i) => ({
@@ -141,6 +148,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
         setValidUntil("");
         setTemplateId("");
         setLines([]);
+        setDiscountDraft(NO_DISCOUNT);
         setPbSearch("");
         setError(null);
     };
@@ -189,6 +197,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                 return api
                     .patch(`/finance/estimates/${editQuote.id}`, {
                         items,
+                        discount,
                         validUntil: validUntil ? new Date(`${validUntil}T00:00:00`).toISOString() : null,
                         templateId: templateId || null,
                     })
@@ -199,6 +208,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                     customerId,
                     items,
                     total: subtotal,
+                    discount,
                     validUntil: validUntil || undefined,
                     templateId: templateId || undefined,
                 })
@@ -214,7 +224,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
         },
     });
 
-    const canSubmit = customerId && lines.length > 0 && lines.every((l) => l.name.trim());
+    const canSubmit = customerId && lines.length > 0 && lines.every((l) => l.name.trim()) && !discountError;
 
     return (
         <Dialog
@@ -377,6 +387,8 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                         )}
                     </div>
 
+                    <DiscountFields idPrefix="quote" draft={discountDraft} onChange={setDiscountDraft} subtotal={subtotal} />
+
                     <div className="space-y-1.5">
                         <Label htmlFor="quote-job-type">Job type</Label>
                         <JobTypeSelect
@@ -391,7 +403,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                         </p>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3 items-end">
+                    <div className="grid gap-3 items-end sm:grid-cols-2">
                         <div className="space-y-1.5">
                             <Label htmlFor="valid-until">Valid until</Label>
                             <Input
@@ -407,8 +419,14 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                         <div className="space-y-1 text-right text-sm">
                             <div className="flex items-center justify-between gap-6">
                                 <span className="text-muted-foreground">Subtotal (excl. VAT)</span>
-                                <span className="font-medium tabular-nums">{formatZAR(vat.subtotal)}</span>
+                                <span className="font-medium tabular-nums">{formatZAR(subtotal)}</span>
                             </div>
+                            {discount && (
+                                <div className="flex items-center justify-between gap-6">
+                                    <span className="min-w-0 break-words text-left text-muted-foreground">{termsText(discount)}</span>
+                                    <span className="shrink-0 font-medium tabular-nums">-{formatZAR(discountOn(subtotal, discount))}</span>
+                                </div>
+                            )}
                             {vat.vatRegistered && (
                                 <div className="flex items-center justify-between gap-6">
                                     <span className="text-muted-foreground">
