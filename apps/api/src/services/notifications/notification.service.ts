@@ -378,6 +378,19 @@ export const notificationService = {
             if (r?.ok) delivered.add('EMAIL');
         };
 
+        if (type === 'ESTIMATE_SENT' && payload.reminder) {
+            const quote = payload.quoteNumber ? `quote ${payload.quoteNumber}` : 'your quote';
+            const body =
+                `Hi ${customer.name}, a reminder from ${company.name}: ${quote} for ${formatMoney(payload.total)} is still waiting for your answer. ` +
+                `View it here: ${payload.viewUrl ?? ''}`;
+            await viaEmail(() => emailService.sendRaw(customer.email!, `Reminder: ${quote} from ${company.name}`, body, companyId, company.name, 'quote_reminder'));
+            await viaPhone(
+                () => whatsappService.sendUpdate(customer.phone!, { companyName: company.name, body, companyId, template: 'quote_reminder' }),
+                () => smsService.sendText(customer.phone!, body, companyId, 'quote_reminder')
+            );
+            return result(delivered.size ? undefined : undeliveredReason());
+        }
+
         // The company edited this template: send their text on their channel.
         if (gate.customized && gate.event && gate.template) {
             let payUrl = '';

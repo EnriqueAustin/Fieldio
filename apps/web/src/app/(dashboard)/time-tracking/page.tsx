@@ -38,7 +38,10 @@ type TimeEntry = {
 };
 type TechTotal = { userId: string; name: string; email: string | null; totalSeconds: number; entryCount: number };
 type TechOption = { id: string; firstName?: string | null; lastName?: string | null; email: string };
-type JobOption = { id: string; title: string };
+type JobOption = { id: string; title: string; customer?: string; date?: string };
+
+const jobLabel = (j: JobOption) =>
+    [j.title, j.customer, j.date && formatDate(j.date)].filter(Boolean).join(' · ');
 
 const TYPE_CONFIG: Record<TimeEntryType, { label: string; icon: any; color: string; bg: string }> = {
     TRAVEL: { label: 'Travel', icon: Car,      color: 'text-blue-700',   bg: 'bg-blue-50 border-blue-200' },
@@ -160,7 +163,12 @@ function OfficeTimesheet() {
         queryKey: ['time-jobs'],
         queryFn: () =>
             api.get('/jobs?limit=100').then(r =>
-                (r.data?.data?.items ?? []).map((j: any) => ({ id: j.id, title: j.title })),
+                (r.data?.data?.items ?? []).map((j: any) => ({
+                    id: j.id,
+                    title: j.title,
+                    customer: j.customer?.name,
+                    date: j.scheduledStart ?? j.createdAt,
+                })),
             ),
     });
 
@@ -495,7 +503,7 @@ function EditEntryDialog({
                             className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm"
                         >
                             <option value="">No job</option>
-                            {jobs.map(j => <option key={j.id} value={j.id}>{j.title}</option>)}
+                            {jobs.map(j => <option key={j.id} value={j.id}>{jobLabel(j)}</option>)}
                         </select>
                     </div>
                     <div className="space-y-1">
@@ -569,7 +577,7 @@ function AddEntryDialog({
                             className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm"
                         >
                             <option value="">No job</option>
-                            {jobs.map(j => <option key={j.id} value={j.id}>{j.title}</option>)}
+                            {jobs.map(j => <option key={j.id} value={j.id}>{jobLabel(j)}</option>)}
                         </select>
                     </div>
                     <div className="grid grid-cols-2 gap-3">

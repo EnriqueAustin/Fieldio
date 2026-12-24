@@ -9,6 +9,7 @@ import { fakePrisma } from './helpers/db';
 import { notificationService } from '../src/services/notifications/notification.service';
 import { smsService } from '../src/services/notifications/sms.service';
 import { whatsappService } from '../src/services/notifications/whatsapp.service';
+import { defaultNotificationTemplates } from '../src/modules/notifications/notification-templates';
 import { emailService } from '../src/services/notifications/email.service';
 
 const COMPANY = 'company_1';
@@ -37,6 +38,30 @@ beforeEach(() => {
 
 afterEach(() => {
     vi.restoreAllMocks();
+});
+
+describe('reminder about an unanswered quote', () => {
+    const payload = { quoteNumber: 'Q-00007', total: 4600, viewUrl: 'https://app.example.test/portal/abc', reminder: true };
+
+    it('says it is a reminder and carries the link', async () => {
+        seed({ phone: '082 555 0100' });
+        const firstQuote = vi.spyOn(emailService, 'sendEstimate');
+        const result = await notificationService.notifyCustomer('cust_1', COMPANY, 'ESTIMATE_SENT', payload);
+
+        expect(firstQuote).not.toHaveBeenCalled();
+        for (const text of [emailRaw.mock.calls[0][2], sendText.mock.calls[0][1]]) {
+            expect(text).toMatch(/reminder from Mthembu Plumbing: quote Q-00007 .* still waiting for your answer/);
+            expect(text).toContain(payload.viewUrl);
+        }
+        expect(result.channels).toEqual(['EMAIL', 'SMS']);
+    });
+
+    it('stays off when the company switched quote messages off', async () => {
+        seed({}, { notifications: { templates: { QUOTE_SENT: { ...defaultNotificationTemplates.QUOTE_SENT, enabled: false } } } });
+        await notificationService.notifyCustomer('cust_1', COMPANY, 'ESTIMATE_SENT', payload);
+        expect(emailRaw).not.toHaveBeenCalled();
+        expect(sendText).not.toHaveBeenCalled();
+    });
 });
 
 describe('visit messages to a customer whose phone is a landline', () => {

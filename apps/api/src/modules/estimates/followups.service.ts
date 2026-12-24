@@ -41,6 +41,7 @@ export const estimateFollowupsService = {
                     quoteNumber: quoteRef(est),
                     total: Number(est.total),
                     viewUrl,
+                    reminder: true,
                 });
                 await prisma.estimate.update({
                     where: { id: est.id },
