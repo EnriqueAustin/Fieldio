@@ -258,7 +258,7 @@ export const analyticsService = {
                     labourCosted: hasLabour,
                     total: costing.totalCost,
                 },
-                // Billed value ex VAT, the same revenue the job page uses.
+                // Billed value ex VAT less credit notes, the same revenue the job page uses.
                 invoiceTotal: costing.totalRevenue,
                 invoiceStatus: job.invoice?.status ?? null,
                 profit: costing.margin,

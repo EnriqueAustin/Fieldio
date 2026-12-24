@@ -256,7 +256,7 @@ export const creditNotesService = {
                 where: { id: invoice.id, balance: invoice.balance },
                 data: {
                     balance: newBalance,
-                    status: fullyPaid ? 'PAID' : invoice.status,
+                    status: fullyPaid && invoice.status !== 'DRAFT' ? 'PAID' : invoice.status,
                     paidAt: fullyPaid ? new Date() : invoice.paidAt,
                 },
             });

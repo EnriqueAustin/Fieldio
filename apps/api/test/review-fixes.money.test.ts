@@ -246,7 +246,7 @@ describe("field payment checks the balance inside the payment transaction", () =
     expect(fakePrisma.payment.rows).toHaveLength(0);
   });
 
-  it("takes a full payment on a DRAFT invoice and settles it", async () => {
+  it("takes a full payment on a DRAFT invoice, which stays a draft until the office sends it", async () => {
     seedVanJob();
     seedInvoice({ status: "DRAFT" });
     const res = await pay(BONGANI, { method: "CASH" });
@@ -254,7 +254,7 @@ describe("field payment checks the balance inside the payment transaction", () =
     const invoice = await fakePrisma.invoice.findFirst({
       where: { id: "inv_1" },
     });
-    expect(invoice.status).toBe("PAID");
+    expect(invoice).toMatchObject({ status: "DRAFT", balance: 0 });
     expect(Number(fakePrisma.payment.rows[0].amount)).toBe(1150);
   });
 
@@ -299,7 +299,7 @@ describe("field payment checks the balance inside the payment transaction", () =
     expect(fakePrisma.payment.rows).toHaveLength(1);
     expect(Number(fakePrisma.payment.rows[0].amount)).toBe(1725);
     const invoice = fakePrisma.invoice.rows[0];
-    expect(invoice).toMatchObject({ status: "PAID", total: 1725, balance: 0, invoiceNumber: "INV-1" });
+    expect(invoice).toMatchObject({ status: "DRAFT", total: 1725, balance: 0, invoiceNumber: "INV-1" });
     expect(invoice.items).toHaveLength(2);
     expect(
       fakePrisma.auditLog.rows.find((r: any) => r.action === "INVOICE_RESYNCED_FROM_JOB"),
@@ -313,7 +313,7 @@ describe("field payment checks the balance inside the payment transaction", () =
     const results = await Promise.all([pay(BONGANI, { method: "CASH" }), pay(LERATO, { method: "CASH" })]);
     expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
     expect(fakePrisma.payment.rows.map((p: any) => Number(p.amount))).toEqual([1725]);
-    expect(fakePrisma.invoice.rows[0]).toMatchObject({ status: "PAID", balance: 0 });
+    expect(fakePrisma.invoice.rows[0]).toMatchObject({ status: "DRAFT", balance: 0 });
   });
 
   it("never rebuilds a draft that was paid after it was read", async () => {
@@ -325,7 +325,7 @@ describe("field payment checks the balance inside the payment transaction", () =
     expect(await resyncDraftInTx(fakePrisma as any, stale as any, LERATO).catch((e) => e.statusCode)).toBe(409);
     fakePrisma.payment.rows = [];
     expect(await resyncDraftInTx(fakePrisma as any, stale as any, LERATO)).toBeNull();
-    expect(fakePrisma.invoice.rows[0]).toMatchObject({ status: "PAID", balance: 0 });
+    expect(fakePrisma.invoice.rows[0]).toMatchObject({ status: "DRAFT", balance: 0 });
   });
 
   it("creates one invoice and one payment when two taps race with no invoice yet", async () => {
@@ -335,7 +335,7 @@ describe("field payment checks the balance inside the payment transaction", () =
     expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
     expect(fakePrisma.invoice.rows).toHaveLength(1);
     expect(fakePrisma.payment.rows.map((p: any) => Number(p.amount))).toEqual([1150]);
-    expect(fakePrisma.invoice.rows[0]).toMatchObject({ status: "PAID", balance: 0 });
+    expect(fakePrisma.invoice.rows[0]).toMatchObject({ status: "DRAFT", balance: 0 });
   });
 
   it("keeps the money on the job while a new line still needs an office price", async () => {

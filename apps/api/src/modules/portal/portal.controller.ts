@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { StatusCodes } from "http-status-codes";
-import { declineBodySchema } from "../estimates/quote-tracking";
+import { changeRequestSchema, declineBodySchema } from "../estimates/quote-tracking";
 import { z } from "zod";
 import { AppError } from "../../middleware/error";
 import { portalService } from "./portal.service";
@@ -71,6 +71,29 @@ export const portalController = {
       why,
     );
     res.status(StatusCodes.OK).json({ status: "success", data: { estimate } });
+  },
+
+  requestQuoteChanges: async (req: Request, res: Response) => {
+    const { note } = changeRequestSchema.parse(req.body);
+    const estimate = await portalService.requestQuoteChanges(
+      req.params.token,
+      req.params.estimateId,
+      note,
+    );
+    res.status(StatusCodes.OK).json({ status: "success", data: { estimate } });
+  },
+
+  quotePdf: async (req: Request, res: Response) => {
+    const { buffer, quoteNumber } = await portalService.quotePdf(
+      req.params.token,
+      req.params.estimateId,
+    );
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader(
+      "Content-Disposition",
+      `inline; filename="${quoteNumber}.pdf"`,
+    );
+    res.status(StatusCodes.OK).send(buffer);
   },
 
   requestFinancing: async (req: Request, res: Response) => {

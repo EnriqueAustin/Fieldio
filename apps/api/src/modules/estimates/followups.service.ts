@@ -17,6 +17,8 @@ export const estimateFollowupsService = {
             where: {
                 status: 'SENT',
                 sentAt: { not: null },
+                // The next move is the office's, so the customer is not nudged.
+                changesRequestedAt: null,
                 company: writableCompany(now),
                 followupCount: { lt: FOLLOWUP_INTERVAL_DAYS.length },
             },

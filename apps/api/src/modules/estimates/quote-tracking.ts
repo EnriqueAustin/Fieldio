@@ -11,6 +11,8 @@ export const declineBodySchema = z
     })
     .default({});
 
+export const changeRequestSchema = z.object({ note: z.string().trim().min(3, 'Tell us what you would like changed').max(1000) });
+
 /** The customer opened a portal that shows these quotes; count it on the ones still awaiting a reply. */
 export async function recordQuoteViews(companyId: string, estimateIds: string[], now = new Date()) {
     if (!estimateIds.length) return;

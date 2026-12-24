@@ -590,6 +590,9 @@ model Estimate {
   declinedAt         DateTime?
   declineReason      String?
   declineNote        String?
+  // The customer asked for something different; cleared when the office sends the quote again.
+  changesRequestedAt DateTime?
+  changeRequestNote  String?
   // Set when the customer opens a portal that shows this quote while it is SENT.
   firstViewedAt      DateTime?
   lastViewedAt       DateTime?

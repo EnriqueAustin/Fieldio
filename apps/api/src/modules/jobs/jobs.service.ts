@@ -32,6 +32,7 @@ import { signPhotoList, signStoredUrl } from '../../services/photo-urls';
 import { LINE_ITEM_NEEDS_PRICING, LINE_ITEM_PRICED, unpricedLineItemIds } from './line-pricing';
 import { addTemplateChecklistToJob, checklistFromTemplate, findJobTemplateForCompany } from '../job-templates/job-templates.service';
 import { jobRef } from '../../utils/doc-numbers';
+import { creditedByJob } from '../analytics/applied-credits';
 import { computeJobCosting, timeEntrySeconds } from '../analytics/job-costing';
 import { round2 } from '../invoices/invoices.service';
 import { findCustomerIdsByPhone } from '../customers/phone-search';
@@ -1321,6 +1322,7 @@ export const jobsService = {
                     seconds: timeEntrySeconds(t, now),
                     hourlyCost: t.user?.hourlyCost ?? null,
                 })),
+                credited: (await creditedByJob(companyId, [job.id])).get(job.id),
             });
         }
 

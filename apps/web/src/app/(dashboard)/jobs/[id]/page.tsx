@@ -94,6 +94,7 @@ interface VanMember {
 
 interface CostSummary {
     totalRevenue: number;
+    credited?: number;
     materialsRevenue?: number;
     laborRevenue: number;
     serviceRevenue: number;
@@ -1402,7 +1403,7 @@ const zar = (v: number) => formatZAR(v);
  *  labour at each person's hourly cost, receipts). Unknown costs are called out
  *  so a margin is never shown as more certain than the data behind it. */
 function JobCostingCard({ cost }: { cost: CostSummary }) {
-    if (cost.totalRevenue <= 0 && cost.totalExpenses <= 0 && !(cost.labourHours ?? 0)) return null;
+    if (cost.totalRevenue <= 0 && !cost.credited && cost.totalExpenses <= 0 && !(cost.labourHours ?? 0)) return null;
     const pct = cost.marginPct;
     const Row = ({ label, value, sub, neg }: { label: string; value: number; sub?: string; neg?: boolean }) => (
         <div className="flex items-baseline justify-between gap-3">
@@ -1435,7 +1436,8 @@ function JobCostingCard({ cost }: { cost: CostSummary }) {
                 )}
             </div>
             <div className="mt-3 space-y-2 text-sm">
-                <Row label="Billed" value={cost.totalRevenue} />
+                <Row label="Billed" value={cost.totalRevenue + (cost.credited ?? 0)} />
+                {!!cost.credited && <Row label="Credit notes" value={cost.credited} neg />}
                 <div className="space-y-1.5 border-t pt-2">
                     <Row label="Materials" sub="at cost" value={cost.materialsCost} neg />
                     {cost.labourCost !== undefined && (

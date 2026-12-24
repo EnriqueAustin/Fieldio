@@ -124,7 +124,10 @@ export function JobNextStep({
     } else if (inv.status === "DRAFT") {
         tone = "amber";
         icon = <FileText className="h-4 w-4" />;
-        text = "Invoice is still a draft. Check it and send it.";
+        text =
+            Number(inv.total) > 0 && Number(inv.balance ?? inv.total) <= 0
+                ? "Paid on site, but the customer has not been sent the invoice yet."
+                : "Invoice is still a draft. Check it and send it.";
         action = (
             <Button asChild size="sm">
                 <Link href={`/invoices/${inv.id}`}>Open invoice</Link>

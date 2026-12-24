@@ -248,7 +248,7 @@ export const notificationService = {
 
     notifyStaffEstimateDecision: async (
         companyId: string,
-        decision: 'APPROVED' | 'DECLINED',
+        decision: 'APPROVED' | 'DECLINED' | 'CHANGES_REQUESTED',
         payload: { estimateId: string; customerName?: string; total?: number; signerName?: string; declineReason?: string }
     ) => {
         const staff = await prisma.user.findMany({
@@ -269,9 +269,11 @@ export const notificationService = {
         const who = payload.customerName ?? 'A customer';
         const amount =
             payload.total != null ? ` (${moneyFormatter("ZAR")(payload.total)})` : '';
-        const title = decision === 'APPROVED' ? 'Quote approved' : 'Quote declined';
+        const title = { APPROVED: 'Quote approved', DECLINED: 'Quote declined', CHANGES_REQUESTED: 'Quote change requested' }[decision];
         const describe = (withAmount: string) =>
-            decision === 'APPROVED'
+            decision === 'CHANGES_REQUESTED'
+                ? `${who} asked for a change to quote ${ref}. Open the quote to read what they want.`
+                : decision === 'APPROVED'
                 ? `${who} approved quote ${ref}${withAmount}${payload.signerName ? `, signed by ${payload.signerName}` : ''}.`
                 : `${who} declined quote ${ref}${withAmount}${payload.declineReason ? ` (${DECLINE_LABELS[payload.declineReason] ?? 'other reason'})` : ''}.`;
         const message = describe(amount);
@@ -455,18 +457,24 @@ export const notificationService = {
                 const payUrl = await paymentsService.getPayLinkForInvoice(payload.invoiceId, companyId);
                 const invoiceNumber = payload.invoiceNumber ?? String(payload.invoiceId).slice(0, 8);
                 const total = formatMoney(payload.total);
+                // Money taken on site can settle an invoice before it is sent.
+                const paid = Number(payload.total) <= 0;
                 await viaEmail(() =>
                     emailService.sendInvoice(
                         customer.email!,
-                        { id: payload.invoiceId, total: payload.total ?? 0, payUrl, invoiceNumber, companyName: company.name },
+                        { id: payload.invoiceId, total: payload.total ?? 0, payUrl, invoiceNumber, companyName: company.name, paid },
                         companyId
                     )
                 );
                 await viaPhone(
-                    () => whatsappService.sendInvoice(customer.phone!, {
-                        invoiceNumber, total, payUrl, companyName: company.name, companyId,
-                    }),
-                    () => smsService.sendInvoice(customer.phone!, { invoiceNumber, total, payUrl, companyName: company.name }, companyId),
+                    () => paid
+                        ? whatsappService.sendUpdate(customer.phone!, {
+                            companyName: company.name, body: `Invoice ${invoiceNumber} is paid in full, thank you. View it: ${payUrl}`, companyId, template: 'invoice_sent',
+                        })
+                        : whatsappService.sendInvoice(customer.phone!, {
+                            invoiceNumber, total, payUrl, companyName: company.name, companyId,
+                        }),
+                    () => smsService.sendInvoice(customer.phone!, { invoiceNumber, total, payUrl, companyName: company.name, paid }, companyId),
                     false
                 );
                 break;

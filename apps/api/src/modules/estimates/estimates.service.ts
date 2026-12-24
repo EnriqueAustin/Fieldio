@@ -449,6 +449,8 @@ export const estimateService = {
             where: { id: estimate.id },
             data: {
                 status: goingOut ? 'SENT' : estimate.status,
+                changesRequestedAt: null,
+                changeRequestNote: null,
                 ...(goingOut
                     ? { sentAt: now, followupCount: 0, followupLastSentAt: null }
                     : { sentAt: estimate.sentAt ?? now }),

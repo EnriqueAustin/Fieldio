@@ -3,7 +3,8 @@ import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { normalizeCompanySettings } from '../company/company-settings';
-import { drawLetterhead, PAGE_LEFT, PAGE_RIGHT } from './pdf-letterhead';
+import { drawLetterhead, PAGE_LEFT } from './pdf-letterhead';
+import { drawLineTable, drawTotalsRow } from './pdf-lines';
 import { resolveInvoiceHeading, round2, supplierChargesVat } from './invoices.service';
 import { documentCredits } from '../payments/invoice-money';
 import { formatDateInTimeZone, resolveTimeZone } from '../../utils/timezone';
@@ -90,36 +91,7 @@ const buildInvoicePdf = (invoice: any, settings: any, supplierAddress: string | 
         if (invoice.customerVatNumber) doc.text(`VAT no: ${invoice.customerVatNumber}`);
         doc.moveDown(1);
 
-        // --- Line items ---
-        const colX = [PAGE_LEFT, 320, 390, 470];
-        const headerY = doc.y;
-        doc.fontSize(9).fillColor('#64748b')
-            .text('Description', colX[0], headerY)
-            .text('Qty', colX[1], headerY, { width: 50, align: 'right' })
-            .text('Unit (excl.)', colX[2], headerY, { width: 70, align: 'right' })
-            .text('Total', colX[3], headerY, { width: 75, align: 'right' });
-        doc.moveDown(0.4);
-        doc.moveTo(PAGE_LEFT, doc.y).lineTo(PAGE_RIGHT, doc.y).strokeColor('#e2e8f0').stroke();
-        doc.moveDown(0.3);
-
-        const lines = Array.isArray(invoice.items) ? invoice.items : [];
-        doc.fontSize(10).fillColor('#0f172a');
-        for (const li of lines) {
-            const rowY = doc.y;
-            doc.fillColor('#0f172a').text(String(li?.name ?? ''), colX[0], rowY, { width: 260 });
-            if (li?.description) {
-                doc.fontSize(8).fillColor('#94a3b8').text(String(li.description), colX[0], doc.y, { width: 260 });
-                doc.fontSize(10).fillColor('#0f172a');
-            }
-            doc.text(String(Number(li?.quantity ?? 0)), colX[1], rowY, { width: 50, align: 'right' });
-            doc.text(money(Number(li?.unitPrice ?? 0)), colX[2], rowY, { width: 70, align: 'right' });
-            doc.text(money(Number(li?.total ?? 0)), colX[3], rowY, { width: 75, align: 'right' });
-            doc.moveDown(0.6);
-        }
-
-        doc.moveDown(0.3);
-        doc.moveTo(320, doc.y).lineTo(PAGE_RIGHT, doc.y).strokeColor('#e2e8f0').stroke();
-        doc.moveDown(0.4);
+        drawLineTable(doc, Array.isArray(invoice.items) ? invoice.items : [], money);
 
         // --- Totals ---
         const subtotal = Number(invoice.subtotal ?? 0);
@@ -139,13 +111,7 @@ const buildInvoicePdf = (invoice: any, settings: any, supplierAddress: string | 
         const taxRate = Number(invoice.taxRate ?? settings.billing?.taxRate ?? 0);
         const taxLabel = invoice.taxLabel || settings.billing?.taxLabel || 'VAT';
 
-        const totalsRow = (label: string, value: string, bold = false) => {
-            const y = doc.y;
-            doc.fontSize(bold ? 12 : 10).fillColor(bold ? '#0f172a' : '#475569');
-            doc.text(label, 320, y, { width: 110, align: 'right' });
-            doc.text(value, 435, y, { width: 110, align: 'right' });
-            doc.moveDown(bold ? 0.6 : 0.4);
-        };
+        const totalsRow = (label: string, value: string, bold = false) => drawTotalsRow(doc, label, value, bold);
         totalsRow('Subtotal', money(subtotal));
         totalsRow(`${taxLabel} (${taxRate}%)`, money(tax));
         totalsRow('Total', money(total), true);

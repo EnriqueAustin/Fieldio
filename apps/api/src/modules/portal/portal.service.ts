@@ -13,6 +13,7 @@ import { normalizeCompanySettings } from '../company/company-settings';
 import { computeMonthlyPayment } from '../financing/financing.service';
 import { isQuoteExpired } from '../estimates/quote-expiry';
 import { recordQuoteViews } from '../estimates/quote-tracking';
+import { estimatePdfService } from '../estimates/estimate-pdf.service';
 import { estimateService } from '../estimates/estimates.service';
 import { signPhotoList, signStoredUrl } from '../../services/photo-urls';
 import { ensurePublicLink, getJobCertificates } from '../digital-forms/coc-delivery.service';
@@ -81,6 +82,8 @@ const PORTAL_ESTIMATE_SELECT = {
     signedAt: true,
     approvedAt: true,
     declinedAt: true,
+    changesRequestedAt: true,
+    changeRequestNote: true,
     EstimateOption: {
         select: { id: true, name: true, description: true, items: true, total: true, accepted: true },
         orderBy: { createdAt: 'asc' },
@@ -668,6 +671,34 @@ export const portalService = {
         }
 
         return updated && toPortalEstimate(updated);
+    },
+
+    /** The quote stays open, so the customer can still accept it as it is. */
+    requestQuoteChanges: async (token: string, estimateId: string, note: string) => {
+        const { customerId, companyId, customer } = await portalService.validateToken(token);
+        const estimate = await prisma.estimate.findFirst({ where: { id: estimateId, customerId, companyId, status: { not: 'DRAFT' } } });
+        if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
+        const written = isQuoteExpired(estimate)
+            ? { count: 0 }
+            : await prisma.estimate.updateMany({
+                  where: { id: estimateId, companyId, status: 'SENT' },
+                  data: { changesRequestedAt: new Date(), changeRequestNote: note },
+              });
+        if (written.count === 0) {
+            throw new AppError('This quote is no longer open for changes. Please contact us.', StatusCodes.CONFLICT);
+        }
+        try {
+            await notificationService.notifyStaffEstimateDecision(companyId, 'CHANGES_REQUESTED', { estimateId, customerName: customer.name });
+        } catch (err) {
+            logger.warn({ estimateId, err: (err as Error).message }, 'Quote change request alert not sent');
+        }
+        const updated = await prisma.estimate.findFirst({ where: { id: estimateId, companyId }, select: PORTAL_ESTIMATE_SELECT });
+        return updated && toPortalEstimate(updated);
+    },
+
+    quotePdf: async (token: string, estimateId: string) => {
+        const { customerId, companyId } = await portalService.validateToken(token);
+        return estimatePdfService.renderForCustomer(estimateId, companyId, customerId);
     },
 
     declineEstimateViaPortal: async (

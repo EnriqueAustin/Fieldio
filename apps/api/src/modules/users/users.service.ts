@@ -91,13 +91,19 @@ const toStaffView = <T extends { pinHash: string | null }>({ pinHash, ...user }:
 
 const badRequest = (message: string) => new AppError(message, StatusCodes.BAD_REQUEST);
 
-async function assertLoginFree(login: { email?: string; phone?: string | null }) {
-    if (login.email && (await prisma.user.findUnique({ where: { email: login.email } }))) {
-        throw new AppError('Email already in use', StatusCodes.CONFLICT);
-    }
-    if (login.phone && (await prisma.user.findUnique({ where: { phone: login.phone } }))) {
-        throw new AppError('That phone number already has a Fieldio login', StatusCodes.CONFLICT);
-    }
+async function assertLoginFree(companyId: string, login: { email?: string; phone?: string | null }) {
+    const refuse = (holder: { companyId: string }, what: string) => {
+        throw new AppError(
+            holder.companyId === companyId
+                ? `Someone in your team already uses this ${what}`
+                : "We couldn't save these login details. Check them, or contact Fieldio support.",
+            StatusCodes.CONFLICT,
+        );
+    };
+    const byEmail = login.email ? await prisma.user.findUnique({ where: { email: login.email } }) : null;
+    if (byEmail) refuse(byEmail, 'email address');
+    const byPhone = login.phone ? await prisma.user.findUnique({ where: { phone: login.phone } }) : null;
+    if (byPhone) refuse(byPhone, 'cellphone number');
 }
 
 export const userService = {
@@ -121,7 +127,7 @@ export const userService = {
         }
         if (!input.email && !input.firstName?.trim()) throw badRequest('Add their first name');
 
-        await assertLoginFree(input);
+        await assertLoginFree(companyId, input);
         await assertOwned(companyId, { branchId: input.branchId });
 
         const invite = !input.password;
@@ -188,7 +194,7 @@ export const userService = {
         }
         if (!email && input.firstName !== undefined && !input.firstName.trim()) throw badRequest('Add their first name');
 
-        await assertLoginFree({
+        await assertLoginFree(companyId, {
             email: user.email ? undefined : input.email,
             phone: phone !== user.phone ? phone : undefined,
         });

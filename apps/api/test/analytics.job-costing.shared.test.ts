@@ -47,6 +47,11 @@ describe('computeJobCosting (shared)', () => {
         expect(c.marginPct).toBe(39);
     });
 
+    it('takes credit notes off what was billed', () => {
+        const c = computeJobCosting({ lineItems: j1LineItems, expenses: j1Expenses, timeEntries: [], credited: 990 });
+        expect(c).toMatchObject({ totalRevenue: 9000, credited: 990, totalCost: 5419.2, margin: 3580.8, marginPct: 39.8 });
+    });
+
     it('is the exact function the job page uses', () => {
         expect(jobPageCosting).toBe(computeJobCosting);
     });
@@ -99,6 +104,22 @@ describe('GET /analytics/job-costing uses the shared calculation', () => {
         expect(job.margin).toBe(39);
         expect(job.tech).toBe('Bakkie 1');
         expect(res.body.data.report.summary.avgMargin).toBe(39);
+    });
+});
+
+describe('credit notes in job profit', () => {
+    it('lowers the report and the Sage export alike, for applied notes of this company only', async () => {
+        seedJ1();
+        const note = (id: string, over: object) => ({ id, companyId: COMPANY, status: 'APPLIED', subtotal: 990, invoice: { jobId: 'j1' }, ...over });
+        fakePrisma.creditNote.seed([note('applied', {}), note('issued', { status: 'ISSUED' }), note('other', { companyId: 'company_2' })]);
+        const res = await request(app).get('/analytics/job-costing').query({ from: '2026-12-01', to: '2026-12-31' }).set('Authorization', as('ADMIN'));
+        const [job] = res.body.data.report.jobs;
+        expect(job.invoiceTotal).toBe(9000);
+        expect(job.profit).toBe(2902.8);
+
+        const csv = await request(app).get('/finance/export/sage/job-costing').set('Authorization', as('OFFICE'));
+        expect(csv.text).toContain('9000.00');
+        expect(csv.text).toContain('2902.80');
     });
 });
 

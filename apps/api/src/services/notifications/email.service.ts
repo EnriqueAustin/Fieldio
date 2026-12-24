@@ -230,12 +230,13 @@ export const emailService = {
       payUrl: string;
       invoiceNumber?: string | null;
       companyName?: string;
+      paid?: boolean;
     },
     companyId?: string,
   ) =>
     send({
       to: email,
-      subject: `Invoice ${invoice.invoiceNumber || invoice.id.slice(0, 8)}${invoice.companyName ? ` from ${invoice.companyName}` : ""} — ${money(invoice.total)}`,
+      subject: `Invoice ${invoice.invoiceNumber || invoice.id.slice(0, 8)}${invoice.companyName ? ` from ${invoice.companyName}` : ""} — ${invoice.paid ? "paid" : money(invoice.total)}`,
       template: "invoice_sent",
       companyId,
       payload: { invoiceId: invoice.id },
@@ -243,7 +244,9 @@ export const emailService = {
         invoice.invoiceNumber
           ? `Invoice ${invoice.invoiceNumber} is ready`
           : "Your invoice is ready",
-        `<p>Total due: <strong>${money(invoice.total)}</strong></p>${payButton(invoice.payUrl, "View & pay invoice")}`,
+        invoice.paid
+          ? `<p>This invoice is paid in full, thank you.</p>${payButton(invoice.payUrl, "View invoice")}`
+          : `<p>Total due: <strong>${money(invoice.total)}</strong></p>${payButton(invoice.payUrl, "View & pay invoice")}`,
         invoice.companyName,
       ),
     }),

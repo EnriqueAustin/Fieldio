@@ -14,6 +14,8 @@ import {
     PenLine,
     Pencil,
     Copy,
+    Download,
+    MessageSquare,
 } from "lucide-react";
 import api from "../../../../lib/api";
 import { Button } from "../../../../components/ui/button";
@@ -32,6 +34,7 @@ import { CreateEstimateDialog } from "../../../../components/estimates/create-es
 import { useToast } from "../../../../hooks/use-toast";
 import { DeclineQuoteDialog, QuoteViewedNote, declineReasonLabel } from "../../../../components/estimates/quote-engagement";
 import { JobTypeSelect } from "../../../../components/jobs/job-type-select";
+import { downloadFile } from "../../../../lib/download";
 import { quoteRef } from "../../../../lib/doc-numbers";
 import { formatZAR, formatDate, formatDateTime } from "../../../../lib/utils";
 
@@ -66,6 +69,8 @@ interface Estimate {
     viewCount: number;
     declineReason: string | null;
     declineNote: string | null;
+    changesRequestedAt: string | null;
+    changeRequestNote: string | null;
     customer: { id: string; name: string; email: string | null; phone: string | null };
 }
 
@@ -190,6 +195,11 @@ export default function EstimateDetailPage() {
             toast({ title: "Could not decline", description: e?.response?.data?.message ?? "", variant: "destructive" }),
     });
 
+    const download = useMutation({
+        mutationFn: () => downloadFile(`/finance/estimates/${id}/pdf`, `${quoteRef(data!)}.pdf`),
+        onError: () => toast({ title: "Could not download the quote", description: "Please try again.", variant: "destructive" }),
+    });
+
     const canEditNow = !!data && !data.jobId && ["DRAFT", "SENT", "EXPIRED"].includes(data.status);
     useEffect(() => {
         if (!openEditor || !canEditNow) return;
@@ -256,6 +266,17 @@ export default function EstimateDetailPage() {
                 </div>
             )}
 
+            {data.changesRequestedAt && !isTerminal && (
+                <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                    <p className="flex items-center gap-1.5 font-medium">
+                        <MessageSquare className="h-4 w-4 shrink-0" />
+                        {data.customer.name} asked for a change on {formatDateTime(data.changesRequestedAt)}
+                    </p>
+                    <p className="mt-1 whitespace-pre-wrap break-words">“{data.changeRequestNote}”</p>
+                    <p className="mt-2 text-xs">Edit the lines and send the quote again. Follow-up messages are paused until you do.</p>
+                </div>
+            )}
+
             <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
                 <div>
                     <div className="flex items-center gap-3">
@@ -280,6 +301,10 @@ export default function EstimateDetailPage() {
                             {isExpired ? "Re-send to renew" : "Send approval link"}
                         </Button>
                     )}
+                    <Button variant="outline" onClick={() => download.mutate()} disabled={download.isPending} className="gap-1.5">
+                        {download.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                        Download PDF
+                    </Button>
                     {(data.status === "DECLINED" || isExpired) && (
                         <Button variant="outline" onClick={() => revise.mutate()} disabled={revise.isPending} className="gap-1.5">
                             {revise.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Copy className="h-4 w-4" />}

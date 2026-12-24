@@ -3,7 +3,7 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
-import { FileText, Briefcase, Clock, CheckCircle2, XCircle, AlertCircle, CreditCard, CalendarClock, Wallet, Phone, Mail, ChevronRight } from "lucide-react";
+import { FileText, Briefcase, Clock, CheckCircle2, XCircle, AlertCircle, CreditCard, CalendarClock, Wallet, Phone, Mail, ChevronRight, Download, MessageSquare } from "lucide-react";
 import { API_BASE, apiErrorMessage, formatDate, quoteRef, rand, telHref } from "./portal-shared";
 import { JobDetailSheet, STATUS_TEXT } from "./job-detail-sheet";
 import { QuoteLines } from "./quote-lines";
@@ -11,6 +11,7 @@ import type { QuoteLine } from "./quote-lines";
 import { FinancingSheet, FinancingStatusNote, lowestMonthly } from "./financing-sheet";
 import type { FinancingApplicationSummary, FinancingOffer } from "./financing-sheet";
 import { RescheduleSheet, formatWindow } from "./reschedule-sheet";
+import { RequestChangeSheet } from "./request-change-sheet";
 import { MessagingPreferences, type PortalMessaging } from "./messaging-preferences";
 import { LegalLinks } from '@/components/public/legal-links';
 
@@ -137,6 +138,7 @@ interface PortalData {
         id: string; number?: number | null; status: string;
         subtotal: string | null; tax: string | null; taxRate: string | null; taxLabel: string | null;
         total: string; revision?: string; validUntil: string | null; createdAt: string;
+        changesRequestedAt?: string | null; changeRequestNote?: string | null;
         items: QuoteLine[];
         options: Array<{ id: string; name: string; description: string | null; total: string; accepted: boolean; items: QuoteLine[] }>;
         financingOffers?: FinancingOffer[];
@@ -194,6 +196,7 @@ export default function CustomerPortalPage() {
     const [financingId, setFinancingId] = useState<string | null>(null);
     const [rescheduleId, setRescheduleId] = useState<string | null>(null);
 
+    const [changingId, setChangingId] = useState<string | null>(null);
     const [decliningId, setDecliningId] = useState<string | null>(null);
     const [declineReason, setDeclineReason] = useState("");
     const [declineNote, setDeclineNote] = useState("");
@@ -327,6 +330,7 @@ export default function CustomerPortalPage() {
     const outstanding = data.invoices.filter(i => i.status !== "PAID").reduce((sum, i) => sum + Number(i.balance), 0);
     const approvingEstimate = approvingId ? data.estimates.find(e => e.id === approvingId) : undefined;
     const jobDetail = jobDetailId ? data.jobs.find(j => j.id === jobDetailId) : undefined;
+    const changingEstimate = changingId ? data.estimates.find(e => e.id === changingId) : undefined;
     const financingEstimate = financingId ? data.estimates.find(e => e.id === financingId) : undefined;
     const rescheduleJob = rescheduleId ? data.jobs.find(j => j.id === rescheduleId) : undefined;
 
@@ -532,8 +536,23 @@ export default function CustomerPortalPage() {
                                     <p className="mt-3 text-sm font-medium text-emerald-700">or from {rand(lowestMonthly(est.financingOffers))}/month</p>
                                 )}
                                 {est.validUntil && <p className="mt-2 text-xs text-muted-foreground">Valid until: {formatDate(est.validUntil)}</p>}
+                                <a
+                                    href={`${API_BASE}/public/portal/${token}/estimates/${est.id}/pdf`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="mt-1 inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-blue-600 hover:underline"
+                                >
+                                    <Download className="h-4 w-4" /> Download PDF
+                                </a>
+                                {est.status === "SENT" && est.changesRequestedAt && (
+                                    <div role="status" className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+                                        <p className="font-medium">You asked for a change on {formatDate(est.changesRequestedAt)}</p>
+                                        <p className="mt-0.5 whitespace-pre-wrap break-words">“{est.changeRequestNote}”</p>
+                                        <p className="mt-1 text-xs">{companyName ?? "The team"} will send you an updated quote.</p>
+                                    </div>
+                                )}
                                 {est.status === "SENT" && (
-                                    <div className="flex gap-2 mt-4 pt-4 border-t border-border">
+                                    <div className="flex flex-wrap gap-2 mt-4 pt-4 border-t border-border">
                                         <button
                                             onClick={() => { setApprovingId(est.id); setApprovingRevision(est.revision); setSignerName(data.customer.name); }}
                                             className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-700 transition"
@@ -545,6 +564,12 @@ export default function CustomerPortalPage() {
                                             className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50 transition"
                                         >
                                             <XCircle className="h-4 w-4" /> Decline
+                                        </button>
+                                        <button
+                                            onClick={() => setChangingId(est.id)}
+                                            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-border px-4 py-2.5 text-sm font-medium text-slate-900 hover:bg-slate-50 transition"
+                                        >
+                                            <MessageSquare className="h-4 w-4" /> {est.changesRequestedAt ? "Change your request" : "Request a change"}
                                         </button>
                                     </div>
                                 )}
@@ -569,6 +594,15 @@ export default function CustomerPortalPage() {
                     </div>
                 )}
             </div>
+
+            {changingEstimate && (
+                <RequestChangeSheet
+                    token={token}
+                    quote={changingEstimate}
+                    onClose={() => setChangingId(null)}
+                    onDone={() => { setTab("estimates"); setChangingId(null); load(); }}
+                />
+            )}
 
             {financingEstimate && (
                 <FinancingSheet

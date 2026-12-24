@@ -250,6 +250,7 @@ export const smsService = {
       total: string;
       payUrl: string;
       companyName: string;
+      paid?: boolean;
     },
     companyId?: string,
   ) =>
@@ -257,7 +258,9 @@ export const smsService = {
       to: phone,
       template: "invoice_sent",
       companyId,
-      body: `${opts.companyName}: invoice ${opts.invoiceNumber} for ${opts.total} is ready. View and pay: ${opts.payUrl}`,
+      body: opts.paid
+        ? `${opts.companyName}: invoice ${opts.invoiceNumber} is paid in full, thank you. View it: ${opts.payUrl}`
+        : `${opts.companyName}: invoice ${opts.invoiceNumber} for ${opts.total} is ready. View and pay: ${opts.payUrl}`,
     }),
 
   sendInvoiceReminder: (

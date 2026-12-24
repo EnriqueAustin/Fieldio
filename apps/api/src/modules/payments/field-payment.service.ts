@@ -31,7 +31,7 @@ async function whyNotPayable(
  * machine). Technicians never see invoice amounts, so the amount is optional and
  * defaults to the whole balance; a part payment must be typed in and may never
  * exceed what is owed. The job's invoice is created if there is none, without
- * messaging the customer; part-paid, it stays a draft for the office to send.
+ * messaging the customer, and stays a draft for the office to send.
  *
  * While a line has no price, or the job is cancelled or its invoice void, there is no
  * invoice to pay: the money is then kept on the job (`pending`) for the office.
@@ -82,7 +82,7 @@ export async function recordFieldPayment(params: {
         }
     }
 
-    // The DRAFT refresh, the balance check, the DRAFT issue and the payment row share one transaction,
+    // The DRAFT refresh, the balance check and the payment row share one transaction,
     // so a refused amount leaves a DRAFT editable and concurrent taps can't both pay.
     const result = await paymentsService._recordPayment({
         invoiceId: invoice.id,

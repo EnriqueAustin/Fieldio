@@ -79,6 +79,30 @@ const bulkSend = () => request(app).post('/finance/invoices/bulk-send').set('Aut
 const customerWasBilled = (total: number) =>
     expect(notificationService.notifyCustomer).toHaveBeenCalledWith('cust_1', COMPANY, 'INVOICE_SENT', expect.objectContaining({ total }));
 
+describe('a draft the technician was paid for in full', () => {
+    const reverse = () => request(app).post(`/payments/${fakePrisma.payment.rows[0].id}/reverse`).set('Authorization', office('ADMIN')).send({ reason: 'EFT never arrived' });
+    beforeEach(async () => {
+        priceLine();
+        expect((await pay({ method: 'EFT' })).body.data).toMatchObject({ settled: true });
+        Object.assign(fakePrisma.invoice.rows[0], { id: 'inv_1', job: fakePrisma.job.rows[0] });
+        fakePrisma.payment.rows[0].invoiceId = 'inv_1';
+    });
+
+    it('stays a draft, so sending all drafts still gets it to the customer, as paid', async () => {
+        expect(fakePrisma.invoice.rows[0]).toMatchObject({ status: 'DRAFT', balance: 0 });
+        expect((await bulkSend()).body.data).toMatchObject({ issued: 1, failed: 0 });
+        expect(fakePrisma.invoice.rows[0]).toMatchObject({ status: 'PAID', balance: 0 });
+        expect(fakePrisma.invoice.rows[0].paidAt.toISOString()).toBe(TAKEN);
+        customerWasBilled(0);
+    });
+
+    it('is still an unsent draft, not a debt to chase, when the payment is reversed', async () => {
+        expect((await reverse()).status).toBeLessThan(300);
+        expect(fakePrisma.invoice.rows[0].status).toBe('DRAFT');
+        expect(Number(fakePrisma.invoice.rows[0].balance)).toBe(Number(fakePrisma.invoice.rows[0].total));
+    });
+});
+
 describe('sending a draft while money waits on its job', () => {
     it.each([['on its own', send], ['in bulk', bulkSend]])('bills only what is left, %s, and keeps the draft as the office wrote it', async (_how, act) => {
         await seedDraftWithWaiting(400);

@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { declineBodySchema } from './quote-tracking';
+import { estimatePdfService } from './estimate-pdf.service';
 import { estimateService } from './estimates.service';
 import { undeliveredText } from '../invoices/invoices.service';
 
@@ -56,6 +57,13 @@ export const estimateController = {
     getOne: async (req: Request, res: Response) => {
         const estimate = await estimateService.getOne(req.params.id, req.user!.companyId);
         res.status(StatusCodes.OK).json({ status: 'success', data: { estimate } });
+    },
+
+    pdf: async (req: Request, res: Response) => {
+        const { buffer, quoteNumber } = await estimatePdfService.renderById(req.params.id, req.user!.companyId);
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="${quoteNumber}.pdf"`);
+        res.status(StatusCodes.OK).send(buffer);
     },
 
     approveWithSignature: async (req: Request, res: Response) => {

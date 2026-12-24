@@ -459,7 +459,7 @@ export const paymentsService = {
         paidAt?: Date;
         /** Refuse an amount above the balance instead of recording an overpayment. */
         rejectOverpayment?: boolean;
-        /** Let an unsent DRAFT take the payment; paid in full, it leaves the DRAFT state in the same transaction. */
+        /** Let an unsent DRAFT take the payment. It stays a DRAFT, even paid in full, until it is sent. */
         allowDraft?: boolean;
         /** With allowDraft: rebuild the DRAFT from its job first, so items added since are paid too. */
         resyncDraftBy?: string;
@@ -555,8 +555,8 @@ export const paymentsService = {
                         where: { id: invoice.id, balance: invoice.balance },
                         data: {
                             balance: fromCents(newBalanceCents),
-                            // A part-paid draft was never sent, so it stays a draft and is not chased yet.
-                            status: fullyPaid ? 'PAID' : invoice.status === 'DRAFT' ? 'DRAFT' : 'PARTIAL',
+                            // An unsent invoice stays a draft: the customer still has to get it, and is not chased before that.
+                            status: invoice.status === 'DRAFT' ? 'DRAFT' : fullyPaid ? 'PAID' : 'PARTIAL',
                             paidAt: fullyPaid ? invoice.paidAt ?? paidAt : invoice.paidAt,
                             stripePaymentId: params.paymentIntentId ?? invoice.stripePaymentId,
                         },

@@ -24,6 +24,7 @@ interface EstimateRow {
     lastViewedAt: string | null;
     viewCount: number;
     declineReason: string | null;
+    changesRequestedAt?: string | null;
     customer: { name: string } | null;
     template?: { id: string; name: string } | null;
 }
@@ -183,6 +184,9 @@ function EstimatesPageInner() {
                                         {e.validUntil ? ` · valid until ${formatDate(e.validUntil)}` : ""}
                                     </div>
                                     {e.status === "SENT" && <QuoteViewedNote quote={e} className="mt-0.5 text-[11px]" />}
+                                    {e.changesRequestedAt && (e.status === "SENT" || e.status === "DRAFT") && (
+                                        <div className="mt-0.5 text-[11px] font-medium text-amber-700">Customer asked for a change</div>
+                                    )}
                                     {e.status === "DECLINED" && declineReasonLabel(e.declineReason) && (
                                         <div className="mt-0.5 text-[11px] text-rose-700">{declineReasonLabel(e.declineReason)}</div>
                                     )}
