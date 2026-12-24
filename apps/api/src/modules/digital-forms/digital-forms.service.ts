@@ -521,20 +521,19 @@ export const digitalFormsService = {
 };
 
 /**
- * Completion-gate helper used by jobs.service: returns the name of the first
- * active template the office flagged `requiredForCompletion` that still has no
- * submission for this job, or null when every required form is in. Mirrors the
+ * Completion gate: the names of the active templates the office flagged
+ * `requiredForCompletion` that still have no submission for this job. Mirrors the
  * field console's `requiredPending` check (apps/web .../use-forms.ts) and keeps
  * the form-schema read in one place. (`requiresCoc` is a permission gate, not a
  * completion gate, so it is deliberately not considered here.)
  */
-export async function getMissingRequiredForm(companyId: string, jobId: string): Promise<string | null> {
+export async function getMissingRequiredForms(companyId: string, jobId: string): Promise<string[]> {
     const [templates, job] = await Promise.all([
         prisma.digitalFormTemplate.findMany({ where: { companyId, active: true } }),
         prisma.job.findFirst({ where: { id: jobId, companyId }, select: { templateId: true } }),
     ]);
     const required = templates.filter((t) => isRequiredForJob(t.schema, job?.templateId));
-    if (required.length === 0) return null;
+    if (required.length === 0) return [];
 
     const submissions = await prisma.digitalFormSubmission.findMany({
         where: { companyId, jobId, voidedAt: null },
@@ -542,6 +541,5 @@ export async function getMissingRequiredForm(companyId: string, jobId: string): 
     });
     const submitted = new Set(submissions.map((s) => s.templateId));
 
-    const missing = required.find((t) => !submitted.has(t.id));
-    return missing ? missing.name : null;
+    return required.filter((t) => !submitted.has(t.id)).map((t) => t.name);
 }

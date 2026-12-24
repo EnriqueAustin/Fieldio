@@ -13,7 +13,7 @@ import { fakePrisma } from './helpers/db';
 import { buildTestApp, authHeader } from './helpers/app';
 import { buildCertificateModel, loadCertificateSource, renderCertificatePdf } from '../src/modules/digital-forms/coc-pdf.service';
 import { getJobCertificates } from '../src/modules/digital-forms/coc-delivery.service';
-import { getMissingRequiredForm } from '../src/modules/digital-forms/digital-forms.service';
+import { getMissingRequiredForms } from '../src/modules/digital-forms/digital-forms.service';
 import { notificationService } from '../src/services/notifications/notification.service';
 
 const app = buildTestApp();
@@ -65,14 +65,14 @@ describe('voiding a wrong certificate', () => {
     });
 
     it('withdraws it everywhere it counted as valid', async () => {
-        expect(await getMissingRequiredForm(COMPANY, JOB)).toBeNull();
+        expect(await getMissingRequiredForms(COMPANY, JOB)).toEqual([]);
         expect(await getJobCertificates(JOB, COMPANY)).toHaveLength(1);
 
         const res = await voidIt();
         expect(res.status).toBe(200);
         expect(res.body.data.submission).toMatchObject({ voidReason: 'Wrong geyser size' });
 
-        expect(await getMissingRequiredForm(COMPANY, JOB)).toBe('Plumbing CoC');
+        expect(await getMissingRequiredForms(COMPANY, JOB)).toEqual(['Plumbing CoC']);
         expect(await getJobCertificates(JOB, COMPANY)).toEqual([]);
         const send = await request(app).post('/digital-forms/submissions/sub_1/send').set('Authorization', office).send({});
         expect(send.status).toBe(409);

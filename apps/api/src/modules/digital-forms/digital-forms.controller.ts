@@ -1,7 +1,7 @@
 import { Request, Response } from 'express';
 import { certificateRegisterService } from './certificate-register.service';
 import { StatusCodes } from 'http-status-codes';
-import { digitalFormsService } from './digital-forms.service';
+import { digitalFormsService, getMissingRequiredForms } from './digital-forms.service';
 import { renderCertificateByToken } from './coc-delivery.service';
 
 const sendPdf = (res: Response, buffer: Buffer, fileName: string) => {
@@ -69,7 +69,8 @@ export const digitalFormsController = {
             customerId: typeof customerId === 'string' ? customerId : undefined,
             take: typeof take === 'string' && /^\d+$/.test(take) ? Number(take) : undefined,
         });
-        res.status(StatusCodes.OK).json({ status: 'success', data: { submissions } });
+        const missingRequired = typeof jobId === 'string' ? await getMissingRequiredForms(req.user!.companyId, jobId) : [];
+        res.status(StatusCodes.OK).json({ status: 'success', data: { submissions, missingRequired } });
     },
 
     listCertificates: async (req: Request, res: Response) => {

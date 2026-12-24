@@ -23,12 +23,13 @@ export function CertificatesSection({ jobId }: { jobId: string }) {
         queryFn: () =>
             api
                 .get("/digital-forms/submissions", { params: { jobId } })
-                .then((r) => r.data.data.submissions as FormSubmissionView[]),
+                .then((r) => r.data.data as { submissions: FormSubmissionView[]; missingRequired?: string[] }),
         enabled: allowed,
     });
 
     if (!allowed) return null;
-    const submissions = query.data ?? [];
+    const submissions = query.data?.submissions ?? [];
+    const missing = query.data?.missingRequired ?? [];
     // Keep the open dialog in sync after a send (sentAt changes).
     const current = viewing ? submissions.find((s) => s.id === viewing.id) ?? viewing : null;
 
@@ -40,6 +41,11 @@ export function CertificatesSection({ jobId }: { jobId: string }) {
                 </div>
                 <div className="min-w-0 flex-1">
                     <h3 className="font-semibold">Certificates &amp; forms</h3>
+                    {missing.length > 0 && (
+                        <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">
+                            Still needed before the technician can complete this job: {missing.join(", ")}.
+                        </p>
+                    )}
                     {query.isLoading ? (
                         <p className="mt-2 text-sm text-muted-foreground">Loading…</p>
                     ) : query.isError ? (

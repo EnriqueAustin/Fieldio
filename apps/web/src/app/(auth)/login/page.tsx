@@ -3,24 +3,23 @@
 import { useEffect, useState } from "react";
 import { EmailLoginForm } from "../../../components/auth/email-login-form";
 import { PhoneLoginForm } from "../../../components/auth/phone-login-form";
+import { rememberLoginMethod, rememberedLoginMethod, type LoginMethod } from "../../../lib/login-method";
 import { cn } from "../../../lib/utils";
 
-const METHOD_KEY = "fieldio.login.method";
 const METHODS = [
     { key: "email", label: "Email" },
     { key: "phone", label: "Cellphone and PIN" },
 ] as const;
-type Method = (typeof METHODS)[number]["key"];
 
 export default function LoginPage() {
-    const [method, setMethod] = useState<Method>("email");
+    const [method, setMethod] = useState<LoginMethod>("email");
 
     useEffect(() => {
-        if (window.localStorage.getItem(METHOD_KEY) === "phone") setMethod("phone");
+        setMethod(rememberedLoginMethod());
     }, []);
-    const chooseMethod = (next: Method) => {
+    const chooseMethod = (next: LoginMethod) => {
         setMethod(next);
-        window.localStorage.setItem(METHOD_KEY, next);
+        rememberLoginMethod(next);
     };
 
     return (

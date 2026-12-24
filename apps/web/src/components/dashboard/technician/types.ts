@@ -192,9 +192,9 @@ export function customerHint(status: TechnicianJob["status"], { canSend, unsent 
         case "EN_ROUTE":
             return "Customer has the tracking link — they’re notified you’re on the way.";
         case "ON_SITE":
-            return "Customer was notified you arrived. Completing sends them a job summary by email and WhatsApp.";
+            return "Customer was notified you arrived. Completing sends them a job summary.";
         case "COMPLETED":
-            return "Customer was sent the completion summary automatically by email and WhatsApp.";
+            return "The completion summary goes to the customer automatically.";
         default:
             return null;
     }

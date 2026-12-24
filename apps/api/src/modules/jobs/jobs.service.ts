@@ -17,7 +17,7 @@ import { clockCrewMates, crewUserIds, notifyCrewMates } from './crew-clock';
 import { recordTapOnCanceledJob } from './canceled-job-taps';
 import { assertNotChangedElsewhere, editBasisSchema, withFreshJob, writeJobEdit } from './edit-conflict';
 import { formatInTimeZone, getCompanyTimezone, startOfDayInTimeZone } from '../../utils/timezone';
-import { getMissingRequiredForm } from '../digital-forms/digital-forms.service';
+import { getMissingRequiredForms } from '../digital-forms/digital-forms.service';
 import { config } from '../../config/env';
 import { enRouteEtaLabel, isAssignedToJob } from '../tracking/job-location';
 import { recordLocationPing, type LocationFixInput } from '../tracking/location-ping';
@@ -1729,7 +1729,7 @@ export const jobsService = {
             if (signatures.length === 0) {
                 throw new AppError("Collect the customer's signature first", StatusCodes.BAD_REQUEST);
             }
-            const missingForm = await getMissingRequiredForm(companyId, id);
+            const [missingForm] = await getMissingRequiredForms(companyId, id);
             if (missingForm) {
                 throw new AppError(`Submit the required form: ${missingForm}`, StatusCodes.BAD_REQUEST);
             }
