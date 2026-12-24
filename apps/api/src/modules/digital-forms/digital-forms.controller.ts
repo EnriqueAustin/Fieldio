@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { certificateRegisterService } from './certificate-register.service';
 import { StatusCodes } from 'http-status-codes';
 import { digitalFormsService } from './digital-forms.service';
 import { renderCertificateByToken } from './coc-delivery.service';
@@ -69,6 +70,16 @@ export const digitalFormsController = {
             take: typeof take === 'string' && /^\d+$/.test(take) ? Number(take) : undefined,
         });
         res.status(StatusCodes.OK).json({ status: 'success', data: { submissions } });
+    },
+
+    listCertificates: async (req: Request, res: Response) => {
+        const data = await certificateRegisterService.list(req.user!.companyId, req.query);
+        res.status(StatusCodes.OK).json({ status: 'success', data });
+    },
+
+    certificateFilters: async (req: Request, res: Response) => {
+        const data = await certificateRegisterService.filters(req.user!.companyId);
+        res.status(StatusCodes.OK).json({ status: 'success', data });
     },
 
     getSubmissionDetails: async (req: Request, res: Response) => {
