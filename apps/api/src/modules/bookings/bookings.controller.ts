@@ -148,7 +148,7 @@ export const bookingsController = {
         socketService.emitToCompany(companyId, 'booking:received', booking);
         void acknowledgeBooking(company, booking, WINDOW_MINUTES);
         void notificationService
-            .notifyStaff(companyId, booking.urgent ? 'Urgent web booking' : 'New web booking', `${booking.name ?? 'A customer'} asked for a visit on the booking page. Open Bookings to reply.`)
+            .notifyStaff(companyId, booking.urgent ? 'Urgent web booking' : 'New web booking', `${booking.name ?? 'A customer'} asked for a visit on the booking page. Open Bookings to reply.`, '/bookings')
             .catch((err) => logger.warn({ err, companyId }, 'Booking staff alert failed'));
         res.status(StatusCodes.CREATED).json({ status: 'success', data: { booking } });
     },

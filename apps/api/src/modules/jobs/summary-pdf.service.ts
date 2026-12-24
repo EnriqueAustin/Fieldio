@@ -3,9 +3,11 @@ import PDFDocument from 'pdfkit';
 import { prisma } from '@fieldio/database';
 import { storageService, isStorageConfigured } from '../../services/storage.service';
 import { emailService } from '../../services/notifications/email.service';
+import { smsService } from '../../services/notifications/sms.service';
 import { whatsappService } from '../../services/notifications/whatsapp.service';
 import { logger } from '../../utils/logger';
 import { normalizeCompanySettings } from '../company/company-settings';
+import { portalService } from '../portal/portal.service';
 import { drawLogo, logoBuffer } from '../../utils/pdf-logo';
 import { round2, supplierChargesVat } from '../invoices/invoices.service';
 import { applyDiscount, discountText } from '../discounts/discount';
@@ -18,10 +20,6 @@ import {
     markCertificatesSent,
     type JobCertificateSummary,
 } from '../digital-forms/coc-delivery.service';
-
-// The bucket is private, so the customer gets a signed link. SigV4 caps
-// signed URLs at 7 days; after that the office resends the summary.
-const SUMMARY_LINK_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 const fmtCurrency = (n: number, currency: string) =>
     new Intl.NumberFormat('en-ZA', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' })
@@ -260,15 +258,16 @@ export const jobSummaryService = {
             logger.info({ jobId, bytes: buffer.length }, 'Storage not configured — PDF generated but not uploaded');
         }
 
-        const customerLink = pdfUrl ? await storageService.signedReadUrl(pdfUrl, companyId, SUMMARY_LINK_TTL_SECONDS) : null;
+        // The portal link is short and signs the PDF afresh on every visit; a storage link is long and dies.
+        const customerLink =
+            willSend && pdfUrl
+                ? await portalService.generatePortalLink(job.customerId, companyId).then((l) => l.url).catch((err: Error) => {
+                      logger.warn({ jobId, err: err.message }, 'Could not create portal link for summary');
+                      return null;
+                  })
+                : null;
 
-        await prisma.job.update({
-            where: { id: jobId },
-            data: {
-                ...(pdfUrl ? { summaryPdfUrl: pdfUrl } : {}),
-                ...(opts.email || opts.whatsapp ? { summaryEmailedAt: new Date() } : {}),
-            },
-        });
+        if (pdfUrl) await prisma.job.update({ where: { id: jobId }, data: { summaryPdfUrl: pdfUrl } });
 
         if (opts.email && job.customer.email && !job.customer.emailOptOutAt) {
             try {
@@ -300,26 +299,31 @@ export const jobSummaryService = {
             }
         }
 
-        if (opts.whatsapp && job.customer.phone) {
+        // Completion already sends its own SMS, so the summary only adds a phone message where WhatsApp is on.
+        const whatsappOn = settings.integrations.whatsapp.enabled && whatsappService.isConfigured();
+        if (opts.whatsapp && job.customer.phone && (whatsappOn || sentChannels.length === 0)) {
             try {
                 const body = customerLink
                     ? `Hi ${job.customer.name}, thanks for choosing ${company.name}. Your service summary for "${job.title}" is ready:\n${customerLink}`
-                    : `Hi ${job.customer.name}, thanks for choosing ${company.name}. Your service summary for "${job.title}" is ready in your customer portal.`;
-                const sent = await whatsappService.sendUpdate(job.customer.phone, {
-                    companyName: company.name, body: body + certificateLines, companyId, template: 'job_summary',
-                });
-                if (sent?.ok) sentChannels.push(sent.channel === 'SMS' ? 'sms' : 'whatsapp');
+                    : `Hi ${job.customer.name}, thanks for choosing ${company.name}. Your service summary for "${job.title}" is ready in your customer portal.${certificateLines}`;
+                const sent: { ok: boolean; channel?: string } = whatsappOn
+                    ? await whatsappService.sendUpdate(job.customer.phone, { companyName: company.name, body, companyId, template: 'job_summary' })
+                    : { ...(await smsService.sendText(job.customer.phone, body, companyId, 'job_summary')), channel: 'SMS' };
+                if (sent.ok) sentChannels.push(sent.channel === 'SMS' ? 'sms' : 'whatsapp');
             } catch (err: any) {
                 logger.warn({ jobId, err: err.message }, 'Summary WhatsApp failed');
             }
         }
 
+        if (sentChannels.length > 0) {
+            await prisma.job.update({ where: { id: jobId }, data: { summaryEmailedAt: new Date() } });
+        }
         if (certificates.length > 0 && sentChannels.length > 0) {
             await markCertificatesSent(certificates.map((c) => c.id), sentChannels).catch((err: Error) =>
                 logger.warn({ jobId, err: err.message }, 'Could not record certificate delivery'),
             );
         }
 
-        return { pdfUrl: pdfUrl ? await storageService.signedReadUrl(pdfUrl, companyId) : null, bytes: buffer.length };
+        return { pdfUrl: pdfUrl ? await storageService.signedReadUrl(pdfUrl, companyId) : null, bytes: buffer.length, sent: sentChannels.length > 0 };
     },
 };

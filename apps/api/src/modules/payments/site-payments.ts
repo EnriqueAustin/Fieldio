@@ -73,6 +73,7 @@ export async function recordSitePayment(params: {
             companyId,
             'Payment taken on site',
             `${person ? personName(person) : 'A technician'} took a payment for "${job.title}", ${WHAT_NEXT[params.reason]}`,
+            `/jobs/${job.id}`,
         );
     } catch (err) {
         logger.warn({ jobId: job.id, err: (err as Error).message }, 'Site payment alert failed');

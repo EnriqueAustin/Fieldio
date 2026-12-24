@@ -13,7 +13,7 @@ vi.mock('@fieldio/database', async () => {
 vi.mock('../src/services/socket.service', () => ({
     socketService: { emitToCompany: vi.fn(), emitToUser: vi.fn() },
 }));
-const generateAndSend = vi.fn(async () => ({ pdfUrl: 'https://files.test/priced-summary.pdf', bytes: 1234 }));
+const generateAndSend = vi.fn(async () => ({ pdfUrl: 'https://files.test/priced-summary.pdf', sent: true, bytes: 1234 }));
 vi.mock('../src/modules/jobs/summary-pdf.service', () => ({
     jobSummaryService: { generateAndSend: (...args: unknown[]) => (generateAndSend as any)(...args) },
 }));

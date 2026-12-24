@@ -418,7 +418,7 @@ describe('paying online', () => {
         await itn(payments()[0].id);
         expect(await deposit()).toMatchObject({ paid: 300, toRefund: 300 });
         await vi.waitFor(() => expect(notificationService.notifyCustomer).toHaveBeenCalledWith('cust_1', COMPANY, 'DEPOSIT_RECEIPT', expect.objectContaining({ calledOff: true, due: 0 })));
-        await vi.waitFor(() => expect(notificationService.notifyStaff).toHaveBeenCalledWith(COMPANY, 'Deposit to refund', expect.not.stringMatching(/R\s?\d/)));
+        await vi.waitFor(() => expect(notificationService.notifyStaff).toHaveBeenCalledWith(COMPANY, 'Deposit to refund', expect.not.stringMatching(/R\s?\d/), expect.stringMatching(/^\/estimates\//)));
     });
 
     it.each([

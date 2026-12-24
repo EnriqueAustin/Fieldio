@@ -121,6 +121,7 @@ export const vanServiceService = {
                     'ALERT',
                     'Van service due',
                     message,
+                    { url: '/vans' },
                 );
             }
             await prisma.van.update({

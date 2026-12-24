@@ -905,6 +905,8 @@ model Notification {
   type      NotificationType
   title     String
   message   String
+  // In-app path the alert opens, e.g. /jobs/<id>.
+  url       String?
   readAt    DateTime?
   createdAt DateTime         @default(now())
 

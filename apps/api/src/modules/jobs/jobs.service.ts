@@ -2034,7 +2034,7 @@ export const jobsService = {
         if (kind === 'quote_request') {
             try {
                 await notificationService.notifyStaff(
-                    companyId, 'Quote requested from site', `${job.title}: ${parsed.message}`.slice(0, 300),
+                    companyId, 'Quote requested from site', `${job.title}: ${parsed.message}`.slice(0, 300), `/jobs/${jobId}`,
                 );
             } catch (err) {
                 logger.warn({ jobId, err: err instanceof Error ? err.message : String(err) }, 'Quote request notification failed');

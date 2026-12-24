@@ -1,5 +1,6 @@
 "use client";
 
+import { OPEN_JOB_EVENT } from "../../lib/open-job-event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onlineManager, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2 } from "lucide-react";
@@ -130,6 +131,17 @@ export function TechnicianView({ user }: TechnicianViewProps) {
         if (!assignedJobs.some((job) => job.id === jobId)) return;
         setSelectedJobId(jobId);
         setMobileJobId(jobId);
+    }, [assignedJobs]);
+
+    useEffect(() => {
+        const onOpenJob = (e: Event) => {
+            const jobId = (e as CustomEvent<string>).detail;
+            if (!assignedJobs.some((job) => job.id === jobId)) return;
+            setSelectedJobId(jobId);
+            setMobileJobId(jobId);
+        };
+        window.addEventListener(OPEN_JOB_EVENT, onOpenJob);
+        return () => window.removeEventListener(OPEN_JOB_EVENT, onOpenJob);
     }, [assignedJobs]);
 
     // Reset per-job media/signature drafts whenever the worked job changes.

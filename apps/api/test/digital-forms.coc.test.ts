@@ -10,6 +10,8 @@ vi.mock('@fieldio/database', async () => {
 import { fakePrisma } from './helpers/db';
 import { buildTestApp, authHeader } from './helpers/app';
 import { buildCertificateModel, loadCertificateSource } from '../src/modules/digital-forms/coc-pdf.service';
+import { smsService } from '../src/services/notifications/sms.service';
+import { whatsappService } from '../src/services/notifications/whatsapp.service';
 import { emailService } from '../src/services/notifications/email.service';
 import { COC_LIBRARY } from '../src/modules/digital-forms/coc-library';
 import { normalizeTemplateSchema } from '../src/modules/digital-forms/form-schema';
@@ -460,6 +462,46 @@ describe('job summary includes certificates', () => {
 
         const row = await fakePrisma.digitalFormSubmission.findFirst({ where: { id } });
         expect(row.data.__meta.sentChannels).toEqual(['summary:email']);
+    });
+
+    describe('phone message', () => {
+        const send = async (customer: object, whatsappLive: boolean, companyOn = true) => {
+            seedBase();
+            inlineJobRelations();
+            Object.assign(fakePrisma.job.rows.find((r: any) => r.id === JOB).customer, { phone: '082 555 0100', ...customer });
+            const company = fakePrisma.company.rows.find((r: any) => r.id === COMPANY);
+            company.settings = { ...company.settings, integrations: { whatsapp: { enabled: companyOn } } };
+            vi.spyOn(whatsappService, 'isConfigured').mockReturnValue(whatsappLive);
+            const wa = vi.spyOn(whatsappService, 'sendUpdate').mockResolvedValue({ ok: true, channel: 'WHATSAPP' } as never);
+            const sms = vi.spyOn(smsService, 'sendText').mockResolvedValue({ ok: true } as never);
+            const { jobSummaryService } = await import('../src/modules/jobs/summary-pdf.service');
+            await jobSummaryService.generateAndSend(JOB, COMPANY, { email: true, whatsapp: true });
+            return { wa, sms };
+        };
+
+        it('uses WhatsApp when the company has it on', async () => {
+            const { wa, sms } = await send({}, true);
+            expect(wa).toHaveBeenCalledTimes(1);
+            expect(sms).not.toHaveBeenCalled();
+        });
+
+        it('sends only the email when the company has WhatsApp off', async () => {
+            const { wa, sms } = await send({}, true, false);
+            expect(wa).not.toHaveBeenCalled();
+            expect(sms).not.toHaveBeenCalled();
+        });
+
+        it('is not marked as sent when nothing could be delivered', async () => {
+            await send({ email: null, phone: null }, false, false);
+            expect(fakePrisma.job.rows.find((r: any) => r.id === JOB).summaryEmailedAt ?? null).toBeNull();
+        });
+
+        it('falls back to one SMS when there is no email address', async () => {
+            const { wa, sms } = await send({ email: null }, false, false);
+            expect(wa).not.toHaveBeenCalled();
+            expect(sms).toHaveBeenCalledTimes(1);
+            expect(fakePrisma.job.rows.find((r: any) => r.id === JOB).summaryEmailedAt).toBeInstanceOf(Date);
+        });
     });
 
     it('falls back to links only when the PDFs exceed the attachment budget', async () => {

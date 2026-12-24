@@ -7,6 +7,7 @@ vi.mock('@fieldio/database', async () => {
     return { prisma: fakePrisma };
 });
 
+import { notificationFeedService } from '../src/modules/notification-feed/notification-feed.service';
 import { fakePrisma } from './helpers/db';
 import { authHeader } from './helpers/app';
 import { deserializeUser } from '../src/middleware/auth';
@@ -78,5 +79,17 @@ describe('stored notification feed', () => {
     it('rejects an empty body', async () => {
         const res = await request(app).post('/notifications/read').set('Authorization', me()).send({});
         expect(res.status).toBe(400);
+    });
+});
+
+describe('the page an alert opens', () => {
+    it('is stored with the alert and returned in the feed', async () => {
+        const { notificationService } = await import('../src/services/notifications/notification.service');
+        fakePrisma.$reset();
+        fakePrisma.user.seed([{ id: 'office_1', companyId: 'company_1', role: 'OFFICE', status: 'ACTIVE' }]);
+        await notificationService.notifyStaff('company_1', 'New web booking', 'Mrs Naidoo asked for a visit.', '/bookings');
+
+        const { notifications } = await notificationFeedService.list('company_1', 'office_1', {});
+        expect(notifications[0]).toMatchObject({ title: 'New web booking', url: '/bookings' });
     });
 });

@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNowStrict } from "date-fns";
 import { Bell } from "lucide-react";
 import api from "../../lib/api";
+import { OPEN_JOB_EVENT } from "../../lib/open-job-event";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -17,6 +19,7 @@ interface StoredNotification {
   id: string;
   title: string;
   message: string;
+  url?: string | null;
   readAt: string | null;
   createdAt: string;
 }
@@ -34,6 +37,8 @@ export function NotificationBell() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const accessToken = useAuthStore((s) => s.accessToken);
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
 
   const { data, isError } = useQuery<Feed>({
     queryKey: FEED_KEY,
@@ -65,11 +70,23 @@ export function NotificationBell() {
     };
   }, [toast, accessToken, queryClient]);
 
+  const openNotification = (n: StoredNotification) => {
+    if (n.readAt === null) markRead.mutate({ ids: [n.id] });
+    if (!n.url || n.url === "/") return;
+    setOpen(false);
+    const jobId = n.url.match(/^\/\?job=(.+)$/)?.[1];
+    if (jobId && window.location.pathname === "/") {
+      window.dispatchEvent(new CustomEvent(OPEN_JOB_EVENT, { detail: decodeURIComponent(jobId) }));
+      return;
+    }
+    router.push(n.url);
+  };
+
   const notifications = data?.notifications ?? [];
   const unread = data?.unreadCount ?? 0;
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="icon" className="relative">
           <Bell className="h-5 w-5" />
@@ -114,9 +131,7 @@ export function NotificationBell() {
                   <li key={n.id}>
                     <button
                       type="button"
-                      onClick={() =>
-                        isUnread && markRead.mutate({ ids: [n.id] })
-                      }
+                      onClick={() => openNotification(n)}
                       className={cn(
                         "w-full rounded border-b p-2 text-left text-sm last:border-0 hover:bg-muted",
                         !isUnread && "opacity-60",
