@@ -14,6 +14,7 @@ import { needsDefaultErrorToast } from '../src/lib/mutation-errors.ts';
 import { isChangedElsewhere, mergeLatest } from '../src/lib/edit-merge.ts';
 import { createSavedSlots, loadedSlot } from '../src/components/schedule/loaded-slot.ts';
 import { linesLocked } from '../src/components/jobs/lines-locked.ts';
+import { afterDiscount, discountOn, discountText, draftError, fromDraft, grossSubtotal, linesSubtotal } from '../src/lib/discount.ts';
 
 const run = (name: string, fn: () => void) => {
     try {
@@ -32,6 +33,28 @@ run('a decimal comma is a decimal, never a hundred times the price', () => {
         ['725,', '725'], [',5', '0.5'], ['-500', '-500'], ['', ''], ['-', null], ['12abc', null], ['1.2.3', null],
     ];
     for (const [typed, expected] of cases) assert.equal(normalizeNumberText(typed), expected, typed);
+});
+
+run('a discount preview matches what the server saves', () => {
+    const percent = (value: number) => ({ type: 'PERCENT' as const, value });
+    assert.equal(discountOn(333.33, percent(10)), 33.33);
+    assert.equal(discountOn(0.05, percent(50)), 0.03);
+    assert.equal(discountOn(1234.56, percent(12.5)), 154.32);
+    assert.equal(afterDiscount(1000, { type: 'AMOUNT', value: '99.99' }), 900.01);
+    assert.equal(afterDiscount(50, { type: 'AMOUNT', value: 80 }), 0);
+    assert.equal(linesSubtotal(['0.1', 0.2, '33.335']), 33.64);
+    assert.equal(grossSubtotal({ subtotal: '300.00', discountAmount: '33.33' }), 333.33);
+    assert.equal(discountText({ discountType: 'PERCENT', discountValue: '10', discountLabel: 'Loyal customer' }), 'Discount: Loyal customer (10%)');
+});
+
+run('a discount that makes no sense is stopped in the form', () => {
+    const draft = (type: 'PERCENT' | 'AMOUNT', value: string) => ({ type, value, label: '' });
+    assert.equal(fromDraft(draft('PERCENT', '')), null);
+    assert.equal(draftError(draft('PERCENT', ''), 100), null);
+    assert.equal(draftError(draft('AMOUNT', '100'), 100), null);
+    for (const bad of [draft('AMOUNT', '100.01'), draft('PERCENT', '101'), draft('PERCENT', '-5'), draft('PERCENT', '1.234')]) {
+        assert.ok(draftError(bad, 100), bad.value);
+    }
 });
 
 run('normalizeCompanySettings returns defaults for invalid input', () => {

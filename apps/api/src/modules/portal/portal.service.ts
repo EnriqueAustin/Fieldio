@@ -75,6 +75,10 @@ const PORTAL_ESTIMATE_SELECT = {
     taxRate: true,
     taxLabel: true,
     total: true,
+    discountType: true,
+    discountValue: true,
+    discountLabel: true,
+    discountAmount: true,
     validUntil: true,
     createdAt: true,
     items: true,
@@ -117,9 +121,10 @@ interface PortalOptionRow {
 
 /** Identifies exactly what the customer is looking at, so a signature can't land on a quote that has since changed. */
 function quoteRevision(shown: { items: unknown; options: Array<{ id: string; name: string; description: string | null; items: unknown; total: unknown }> }) {
-    const { total, subtotal, tax } = shown as { total?: unknown; subtotal?: unknown; tax?: unknown };
+    const { total, subtotal, tax, discountType, discountValue, discountLabel, discountAmount } = shown as Record<string, unknown>;
+    const discount = discountType ? [discountType, String(discountValue), discountLabel, String(discountAmount)] : null;
     const options = shown.options.map((o) => [o.id, o.name, o.description, o.items, String(o.total)]);
-    const terms = JSON.stringify([String(total), String(subtotal), String(tax), shown.items, options]);
+    const terms = JSON.stringify([String(total), String(subtotal), String(tax), discount, shown.items, options]);
     return crypto.createHash('sha256').update(terms).digest('hex').slice(0, 32);
 }
 

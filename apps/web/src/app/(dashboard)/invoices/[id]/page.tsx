@@ -31,6 +31,7 @@ import { VoidInvoiceDialog } from "../../../../components/invoices/void-invoice-
 import { ReversePaymentDialog } from "../../../../components/invoices/reverse-payment-dialog";
 import { RefundDialog, type RefundTarget } from "../../../../components/invoices/refund-dialog";
 import { useCan } from "../../../../lib/permissions";
+import { discountText, grossSubtotal } from "../../../../lib/discount";
 import { CreditNoteList } from "../../../../components/credit-notes/credit-note-list";
 
 interface InvoiceItem {
@@ -77,6 +78,10 @@ interface Invoice {
   voidReason?: string | null;
   items: InvoiceItem[] | null;
   subtotal: number | string;
+  discountType?: "PERCENT" | "AMOUNT" | null;
+  discountValue?: number | null;
+  discountLabel?: string | null;
+  discountAmount?: number;
   tax: number | string;
   total: number | string;
   balance: number | string;
@@ -587,8 +592,14 @@ export default function InvoiceDetailPage() {
               <span className="text-muted-foreground">
                 Subtotal (excl. {taxLabel})
               </span>
-              <span>{formatCurrency(Number(data.subtotal))}</span>
+              <span>{formatCurrency(grossSubtotal(data))}</span>
             </div>
+            {Number(data.discountAmount ?? 0) > 0 && (
+              <div className="flex justify-between gap-4">
+                <span className="min-w-0 break-words text-muted-foreground">{discountText(data)}</span>
+                <span className="shrink-0">−{formatCurrency(Number(data.discountAmount))}</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-muted-foreground">
                 {taxLabel}

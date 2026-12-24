@@ -5,6 +5,7 @@ import { useParams, useSearchParams } from 'next/navigation';
 import { LegalLinks } from '@/components/public/legal-links';
 import { defaultCompanySettings, formatCurrency, normalizeCompanySettings } from '@/lib/company-settings';
 import { formatDate } from "../../../lib/utils";
+import { discountText, grossSubtotal } from "../../../lib/discount";
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -20,6 +21,10 @@ type PublicInvoice = {
     jobTitle: string | null;
     items: Array<{ name: string; description: string | null; quantity: number; unitPrice: number; total: number }>;
     subtotal: number;
+    discountType: 'PERCENT' | 'AMOUNT' | null;
+    discountValue: number | null;
+    discountLabel: string | null;
+    discountAmount: number;
     tax: number;
     total: number;
     balance: number;
@@ -218,8 +223,14 @@ export default function PayPage() {
                     <div className="space-y-2">
                         <div className="flex items-baseline justify-between">
                             <span className="text-sm text-slate-600">Subtotal (excl. {invoice.taxLabel})</span>
-                            <span>{money(invoice.subtotal)}</span>
+                            <span>{money(grossSubtotal(invoice))}</span>
                         </div>
+                        {invoice.discountAmount > 0 && (
+                            <div className="flex items-baseline justify-between gap-4">
+                                <span className="min-w-0 break-words text-sm text-slate-600">{discountText(invoice)}</span>
+                                <span className="shrink-0">−{money(invoice.discountAmount)}</span>
+                            </div>
+                        )}
                         <div className="flex items-baseline justify-between">
                             <span className="text-sm text-slate-600">{invoice.taxLabel} ({invoice.taxRate}%)</span>
                             <span>{money(invoice.tax)}</span>

@@ -38,6 +38,7 @@ jobRouter.post('/:id/signatures', idempotency, catchAsync(jobsController.addSign
 jobRouter.post('/:id/line-items', idempotency, catchAsync(jobsController.addLineItem));
 jobRouter.patch('/:id/line-items/:itemId', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), idempotency, catchAsync(jobsController.updateLineItem));
 jobRouter.patch('/:id/line-items/:itemId/quantity', restrictTo('TECHNICIAN'), idempotency, catchAsync(jobsController.setLineItemQuantity));
+jobRouter.put('/:id/discount', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), idempotency, catchAsync(jobsController.setDiscount));
 jobRouter.delete('/:id/line-items/:itemId', idempotency, catchAsync(jobsController.removeLineItem));
 jobRouter.post('/:id/checklist', idempotency, catchAsync(jobsController.addChecklistItem));
 jobRouter.put('/:id/checklist/:checkId', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(jobsController.updateChecklistItem));

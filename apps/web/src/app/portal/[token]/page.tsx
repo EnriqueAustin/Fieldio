@@ -1,6 +1,7 @@
 "use client";
 
 import type { PointerEvent as ReactPointerEvent } from "react";
+import { discountText, grossSubtotal } from "@/lib/discount";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { FileText, Briefcase, Clock, CheckCircle2, XCircle, AlertCircle, CreditCard, CalendarClock, Wallet, Phone, Mail, ChevronRight, Download, MessageSquare } from "lucide-react";
@@ -137,6 +138,7 @@ interface PortalData {
     estimates: Array<{
         id: string; number?: number | null; status: string;
         subtotal: string | null; tax: string | null; taxRate: string | null; taxLabel: string | null;
+        discountType?: "PERCENT" | "AMOUNT" | null; discountValue?: string | null; discountLabel?: string | null; discountAmount?: string;
         total: string; revision?: string; validUntil: string | null; createdAt: string;
         changesRequestedAt?: string | null; changeRequestNote?: string | null;
         items: QuoteLine[];
@@ -496,8 +498,14 @@ export default function CustomerPortalPage() {
                                     <div className="mt-2 space-y-0.5 border-t border-border pt-3 text-sm">
                                         <div className="flex items-center justify-between gap-4 text-muted-foreground">
                                             <span>Subtotal (excl. VAT)</span>
-                                            <span className="tabular-nums">{rand(Number(est.subtotal))}</span>
+                                            <span className="tabular-nums">{rand(grossSubtotal(est))}</span>
                                         </div>
+                                        {Number(est.discountAmount ?? 0) > 0 && (
+                                            <div className="flex items-center justify-between gap-4 text-muted-foreground">
+                                                <span className="min-w-0 break-words">{discountText(est)}</span>
+                                                <span className="shrink-0 tabular-nums">-{rand(Number(est.discountAmount))}</span>
+                                            </div>
+                                        )}
                                         {Number(est.taxRate ?? 0) > 0 && (
                                             <div className="flex items-center justify-between gap-4 text-muted-foreground">
                                                 <span>{est.taxLabel ?? "VAT"} @ {Number(est.taxRate)}%</span>
@@ -513,7 +521,7 @@ export default function CustomerPortalPage() {
 
                                 {est.options.length > 0 && (
                                     <div className="mt-4">
-                                        <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Options we priced</p>
+                                        <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Options we priced{Number(est.discountAmount ?? 0) > 0 ? " (before the discount)" : ""}</p>
                                         <ul className="mt-2 space-y-2">
                                             {est.options.map(o => (
                                                 <li key={o.id} className={`rounded-lg border px-3 py-2.5 ${o.accepted ? "border-emerald-300 bg-emerald-50/50" : "border-border"}`}>

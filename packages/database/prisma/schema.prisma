@@ -447,6 +447,7 @@ model Job {
   documents                DocumentFile[]
   smsThreads               SmsThread[]
   lineItems                JobLineItem[]
+  discount                 JobDiscount?
   checklist                JobChecklist[]
   estimate                 Estimate?
   invoice                  Invoice?
@@ -508,6 +509,24 @@ enum LineItemType {
   SERVICE
   MATERIAL
   LABOR
+}
+
+enum DiscountType {
+  PERCENT
+  AMOUNT
+}
+
+// Kept off Job on purpose: job rows are sent to technicians, who must never see a discount.
+model JobDiscount {
+  id        String       @id @default(uuid())
+  jobId     String       @unique
+  type      DiscountType
+  value     Decimal
+  label     String?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  job Job @relation(fields: [jobId], references: [id], onDelete: Cascade)
 }
 
 model JobLineItem {
@@ -574,6 +593,11 @@ model Estimate {
   taxRate            Decimal?
   taxLabel           String?
   total              Decimal
+  // What came off the lines before VAT; subtotal is already net of discountAmount.
+  discountType       DiscountType?
+  discountValue      Decimal?
+  discountLabel      String?
+  discountAmount     Decimal        @default(0)
   // Deposit required to accept
   depositRequired    Boolean        @default(false)
   depositAmount      Decimal?
@@ -640,6 +664,11 @@ model Invoice {
   total                       Decimal
   balance                     Decimal
   tipAmount                   Decimal       @default(0)
+  // What came off the lines before VAT; subtotal is already net of discountAmount.
+  discountType                DiscountType?
+  discountValue               Decimal?
+  discountLabel               String?
+  discountAmount              Decimal       @default(0)
   // Deposits / progress billing
   depositAmount               Decimal       @default(0)
   retentionPct                Float         @default(0)

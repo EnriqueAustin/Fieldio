@@ -1,11 +1,14 @@
 import { prisma } from '@fieldio/database';
 import { creditedByJob } from './applied-credits';
+import { discountOn, netLineTotals, type DiscountTerms } from '../discounts/discount';
 import { MAX_OPEN_ENTRY_SECONDS } from '../time-tracking/timeTracking.service';
 
 export interface JobCostingInput {
     lineItems: Array<{ type: string; quantity: number; total: unknown; unitCost?: unknown }>;
     expenses: Array<{ amount: unknown }>;
     timeEntries: Array<{ seconds: number; hourlyCost: unknown }>;
+    /** The job's own discount; income is counted after it. */
+    discount: DiscountTerms | null | undefined;
     /** Ex-VAT credit notes applied to the job's invoice. */
     credited?: number;
 }
@@ -15,17 +18,19 @@ export type JobCosting = ReturnType<typeof computeJobCosting>;
 /**
  * The single job-costing calculation: the job page, Reports > Job Costing, the
  * owner dashboard and the Sage job-costing export all use it so one job never
- * shows two margins. Revenue is what the job is billed at less credit notes; costs are material
+ * shows two margins. Revenue is what the job is billed at after its discount, less credit notes; costs are material
  * cost snapshots, labour (clocked time x each person's hourly cost) and receipt
  * expenses. Missing cost data is counted, never guessed, so the office can see
  * when the margin is incomplete.
  */
 export function computeJobCosting(input: JobCostingInput) {
     const n = (v: unknown) => (v === null || v === undefined ? 0 : Number(v));
-    const sumBy = (type: string) =>
-        input.lineItems.filter((li) => li.type === type).reduce((acc, li) => acc + n(li.total), 0);
+    const gross = input.lineItems.reduce((acc, li) => acc + n(li.total), 0);
+    const discounted = discountOn(gross, input.discount);
+    const net = netLineTotals(input.lineItems.map((li) => n(li.total)), input.discount);
+    const sumBy = (type: string) => input.lineItems.reduce((acc, li, i) => acc + (li.type === type ? net[i] : 0), 0);
     const credited = n(input.credited);
-    const totalRevenue = input.lineItems.reduce((acc, li) => acc + n(li.total), 0) - credited;
+    const totalRevenue = gross - discounted - credited;
     const materials = input.lineItems.filter((li) => li.type === 'MATERIAL');
     const materialsCost = materials.reduce(
         (acc, li) => acc + (li.unitCost == null ? 0 : n(li.unitCost) * li.quantity),
@@ -44,6 +49,7 @@ export function computeJobCosting(input: JobCostingInput) {
     const r2 = (v: number) => Math.round(v * 100) / 100;
     return {
         totalRevenue: r2(totalRevenue),
+        discounted: r2(discounted),
         credited: r2(credited),
         materialsRevenue: r2(sumBy('MATERIAL')),
         laborRevenue: r2(sumBy('LABOR')),
@@ -78,6 +84,7 @@ export async function loadJobCostings(
     jobs: Array<{
         id: string;
         lineItems: JobCostingInput['lineItems'];
+        discount: JobCostingInput['discount'];
         expenses: JobCostingInput['expenses'];
     }>,
 ): Promise<Map<string, JobCosting>> {
@@ -109,6 +116,7 @@ export async function loadJobCostings(
             job.id,
             computeJobCosting({
                 lineItems: job.lineItems,
+                discount: job.discount,
                 expenses: job.expenses,
                 timeEntries: byJob.get(job.id) ?? [],
                 credited: credited.get(job.id),

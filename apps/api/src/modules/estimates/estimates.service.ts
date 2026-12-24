@@ -14,6 +14,7 @@ import { quoteRef } from '../../utils/doc-numbers';
 import { signStoredUrl } from '../../services/photo-urls';
 import { expiredMessage, isQuoteExpired, renewedValidUntil } from './quote-expiry';
 import { logger } from '../../utils/logger';
+import { applyDiscount, assertDiscountFits, discountInputSchema, savedTerms, type DiscountTerms } from '../discounts/discount';
 
 type NormalizedSettings = ReturnType<typeof normalizeCompanySettings>;
 
@@ -68,6 +69,13 @@ const computeVat = (subtotal: number, settings: NormalizedSettings): VatBreakdow
     return { subtotal: sub, tax, taxRate, taxLabel: settings.billing.taxLabel, total: round2(sub + tax) };
 };
 
+/** Every money column of a quote. The discount comes off before VAT, so `subtotal` is what VAT is charged on. */
+const quoteMoney = (gross: number, settings: NormalizedSettings, discount: DiscountTerms | null | undefined) => {
+    assertDiscountFits(gross, discount);
+    const { subtotal, ...discountColumns } = applyDiscount(gross, discount);
+    return { ...discountColumns, ...computeVat(subtotal, settings) };
+};
+
 const loadCompanySettings = async (companyId: string): Promise<NormalizedSettings> => {
     const company = await prisma.company.findFirst({ where: { id: companyId } });
     return normalizeCompanySettings(company?.settings);
@@ -78,6 +86,7 @@ const createEstimateSchema = z.object({
     customerId: z.string(),
     items: z.array(z.any()), // Simplified for now
     total: z.number(),
+    discount: discountInputSchema.nullish(),
     validUntil: z.string().optional(),
     templateId: z.string().uuid().nullable().optional(),
 });
@@ -124,6 +133,8 @@ const updateEstimateSchema = z.object({
         )
         .min(1)
         .max(200),
+    // Left out keeps the quote's discount; null removes it.
+    discount: discountInputSchema.nullish(),
     validUntil: z.string().datetime().nullable().optional(),
     templateId: z.string().uuid().nullable().optional(),
 });
@@ -257,7 +268,7 @@ export const estimateService = {
         // are supplied we fall back to the caller's figure as the subtotal.
         const items = roundQuoteLines(input.items);
         const lineSubtotal = sumLineTotals(items);
-        const vat = computeVat(lineSubtotal > 0 ? lineSubtotal : round2(input.total ?? 0), settings);
+        const money = quoteMoney(lineSubtotal > 0 ? lineSubtotal : round2(input.total ?? 0), settings, input.discount);
 
         return prisma.estimate.create({
             data: {
@@ -266,11 +277,7 @@ export const estimateService = {
                 customerId: input.customerId,
                 templateId: input.templateId ?? null,
                 items,
-                subtotal: vat.subtotal,
-                tax: vat.tax,
-                taxRate: vat.taxRate,
-                taxLabel: vat.taxLabel,
-                total: vat.total,
+                ...money,
                 validUntil: input.validUntil ? new Date(input.validUntil) : null,
                 status: 'DRAFT',
             },
@@ -293,18 +300,14 @@ export const estimateService = {
         }
         const settings = await loadCompanySettings(companyId);
         const items = input.items.map((l) => ({ ...l, total: round2(l.quantity * l.unitPrice) }));
-        const vat = computeVat(sumLineTotals(items), settings);
+        const money = quoteMoney(sumLineTotals(items), settings, input.discount === undefined ? savedTerms(estimate) : input.discount);
         // Conditional write: a customer approval landing mid-edit must not be re-priced.
         const written = await prisma.estimate.updateMany({
             where: { id: estimate.id, companyId, jobId: null, status: estimate.status },
             data: {
                 status: statusAfterEdit(estimate.status) as any,
                 items,
-                subtotal: vat.subtotal,
-                tax: vat.tax,
-                taxRate: vat.taxRate,
-                taxLabel: vat.taxLabel,
-                total: vat.total,
+                ...money,
                 ...(input.templateId !== undefined ? { templateId: input.templateId } : {}),
                 ...(input.validUntil !== undefined
                     ? { validUntil: input.validUntil ? new Date(input.validUntil) : null }
@@ -531,6 +534,10 @@ export const estimateService = {
                     taxRate: source.taxRate,
                     taxLabel: source.taxLabel,
                     total: source.total,
+                    discountType: source.discountType,
+                    discountValue: source.discountValue,
+                    discountLabel: source.discountLabel,
+                    discountAmount: source.discountAmount,
                     status: 'DRAFT',
                 },
             });
@@ -690,6 +697,13 @@ export const estimateService = {
 
             if (jobType) await addTemplateChecklistToJob(tx, job.id, jobType);
 
+            const discount = savedTerms(estimate);
+            if (discount) {
+                await tx.jobDiscount.create({
+                    data: { jobId: job.id, type: discount.type, value: Number(discount.value), label: discount.label },
+                });
+            }
+
             // Copy Line Items (Assuming items is array of objects)
             if (lineItems.length > 0) {
                 const costed = await withUnitCosts(tx, companyId, lineItems);
@@ -742,6 +756,8 @@ export const estimateService = {
         if (!option) throw new AppError('Option not found', StatusCodes.NOT_FOUND);
 
         const settings = await loadCompanySettings(companyId);
+        // Accepting an option re-prices the quote from the option's (VAT-exclusive) lines; the quote's discount stays on.
+        const money = quoteMoney(sumLineTotals(option.items), settings, savedTerms(estimate));
 
         return prisma.$transaction(async (tx) => {
             // Un-accept all other options
@@ -756,20 +772,12 @@ export const estimateService = {
                 data: { accepted: true },
             });
 
-            // Accepting an option re-prices the quote: the option's line totals are
-            // VAT-exclusive, so recompute the VAT breakdown from them.
-            const vat = computeVat(sumLineTotals(acceptedOption.items), settings);
-
             const written = await tx.estimate.updateMany({
                 where: { id: estimateId, companyId, jobId: null, status: estimate.status },
                 data: {
                     status: statusAfterEdit(estimate.status) as any,
                     items: acceptedOption.items as any,
-                    subtotal: vat.subtotal,
-                    tax: vat.tax,
-                    taxRate: vat.taxRate,
-                    taxLabel: vat.taxLabel,
-                    total: vat.total,
+                    ...money,
                 },
             });
             if (written.count === 0) throw new AppError('This quote just changed. Reload and try again.', StatusCodes.CONFLICT);

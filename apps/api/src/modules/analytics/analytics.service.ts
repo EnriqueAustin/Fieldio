@@ -5,6 +5,7 @@ import { getCompanyTimezone, startOfWeekInTimeZone, zonedParts, zonedTimeToUtc }
 import { localDateString } from '../../utils/local-date';
 import { appliedCredits, creditedByJob, REVENUE_STATUSES } from './applied-credits';
 import { loadJobCostings, timeEntrySeconds } from './job-costing';
+import { netLineTotals } from '../discounts/discount';
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -33,6 +34,7 @@ const costCompletedJobs = async (companyId: string, from: Date, to: Date) => {
         where: { companyId, deletedAt: null, status: 'COMPLETED', actualEnd: { gte: from, lte: to } },
         include: {
             lineItems: true,
+            discount: true,
             expenses: true,
             invoice: { select: { status: true } },
             customer: { select: { name: true } },
@@ -486,6 +488,7 @@ export const analyticsService = {
                 tech: { select: { id: true, email: true, firstName: true, lastName: true } },
                 invoice: { select: { subtotal: true, total: true, status: true } },
                 lineItems: true,
+                discount: true,
             },
         });
 
@@ -505,6 +508,8 @@ export const analyticsService = {
             // A crew job's revenue is split by each person's clocked time (equally
             // when there is none), so company totals stay true.
             const crewSeconds = crew.reduce((s, c) => s + (c.seconds ?? 0), 0);
+            const net = netLineTotals(job.lineItems.map((li) => Number(li.total)), job.discount);
+            const jobLabour = job.lineItems.reduce((sum, li, i) => sum + (li.type === 'LABOR' ? net[i] : 0), 0);
             for (const { person, seconds } of crew) {
                 const portion = crewSeconds > 0 ? (seconds ?? 0) / crewSeconds : 1 / crew.length;
                 const techId = person.id;
@@ -521,10 +526,7 @@ export const analyticsService = {
                 }
 
                 const revenue = jobRevenue(job, credited) * portion;
-                const laborValue =
-                    job.lineItems
-                        .filter((li) => li.type === 'LABOR')
-                        .reduce((sum, li) => sum + Number(li.total), 0) * portion;
+                const laborValue = jobLabour * portion;
 
                 const record = techMap.get(techId)!;
                 record.jobCount++;
@@ -651,17 +653,19 @@ export const analyticsService = {
             where: { companyId, deletedAt: null, status: 'COMPLETED', actualEnd: { gte: from, lte: to } },
             include: {
                 lineItems: true,
+                discount: true,
                 invoice: { select: { total: true } },
             },
         });
 
         const byCategory = new Map<string, { revenue: number; jobCount: number; avgTicket: number }>();
         for (const job of jobs) {
-            for (const item of job.lineItems) {
+            const net = netLineTotals(job.lineItems.map((li) => Number(li.total)), job.discount);
+            for (const [i, item] of job.lineItems.entries()) {
                 const cat = item.type || 'SERVICE';
                 if (!byCategory.has(cat)) byCategory.set(cat, { revenue: 0, jobCount: 0, avgTicket: 0 });
                 const entry = byCategory.get(cat)!;
-                entry.revenue += Number(item.total);
+                entry.revenue += net[i];
             }
         }
 

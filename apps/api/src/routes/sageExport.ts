@@ -12,6 +12,7 @@ import { getCompanyTimezone } from '../utils/timezone';
 import { localDateString } from '../utils/local-date';
 import { round2, supplierChargesVat } from '../modules/invoices/invoices.service';
 import { loadJobCostings } from '../modules/analytics/job-costing';
+import { discountLine } from '../modules/discounts/discount';
 
 export const sageExportRouter = Router();
 
@@ -65,7 +66,10 @@ const taxType = (taxRate: number, vatRegistered: boolean) => {
 
 type DocLine = { description: string; quantity: number; unitPrice: number; net: number };
 
-const docLines = (items: unknown, fallbackDescription: string, subtotal: number): DocLine[] => {
+type DiscountRow = ReturnType<typeof discountLine>;
+
+/** A discount is a row of its own, so quantity x unit price still equals the net amount on every row. */
+const docLines = (items: unknown, fallbackDescription: string, subtotal: number, discount: DiscountRow): DocLine[] => {
     const lines = Array.isArray(items)
         ? items.map((i: any) => {
             const quantity = Number(i?.quantity ?? 1) || 0;
@@ -74,6 +78,7 @@ const docLines = (items: unknown, fallbackDescription: string, subtotal: number)
             return { description: String(i?.name ?? i?.description ?? ''), quantity, unitPrice, net: round2(net) };
         })
         : [];
+    if (lines.length && discount) lines.push({ description: discount.name, quantity: 1, unitPrice: discount.unitPrice, net: discount.total });
     return lines.length ? lines : [{ description: fallbackDescription, quantity: 1, unitPrice: subtotal, net: round2(subtotal) }];
 };
 
@@ -81,7 +86,7 @@ const docLines = (items: unknown, fallbackDescription: string, subtotal: number)
 const settleRounding = (lines: DocLine[], subtotal: number): DocLine[] => {
     const diff = round2(subtotal - lines.reduce((s, l) => s + l.net, 0));
     if (diff === 0 || Math.abs(diff) > Math.max(2, lines.length) / 100) return lines;
-    const last = lines.map((l) => l.net !== 0).lastIndexOf(true);
+    const last = lines.map((l) => l.net > 0).lastIndexOf(true);
     return lines.map((l, idx) => (idx === last ? { ...l, net: round2(l.net + diff) } : l));
 };
 
@@ -104,6 +109,7 @@ type SageDoc = {
     customerVatNumber: string | null;
     reference: string;
     items: unknown;
+    discount: DiscountRow;
     description: string;
     subtotal: number;
     tax: number;
@@ -114,7 +120,7 @@ type SageDoc = {
 
 const docRows = (d: SageDoc, tz: string) => {
     const code = taxType(d.taxRate, d.vatRegistered);
-    const lines = allocateTax(settleRounding(docLines(d.items, d.description, d.subtotal), d.subtotal), d.tax, d.taxRate);
+    const lines = allocateTax(settleRounding(docLines(d.items, d.description, d.subtotal, d.discount), d.subtotal), d.tax, d.taxRate);
     return lines.map((l) =>
         [
             d.type,
@@ -165,6 +171,7 @@ sageExportRouter.get('/sage/invoices', catchAsync(async (req: Request, res: Resp
         id: true, invoiceNumber: true, status: true, items: true, subtotal: true, tax: true, total: true,
         taxRate: true, taxNumber: true, customerName: true, customerVatNumber: true, paymentReference: true,
         dueDate: true, createdAt: true, voidedAt: true, exportedAt: true,
+        discountType: true, discountValue: true, discountLabel: true, discountAmount: true,
         job: { select: { title: true, customer: { select: { name: true, vatNumber: true } } } },
     } as const;
 
@@ -232,6 +239,7 @@ sageExportRouter.get('/sage/invoices', catchAsync(async (req: Request, res: Resp
         customerVatNumber: inv.customerVatNumber ?? inv.job?.customer?.vatNumber ?? null,
         reference: type === 'VOID_REVERSAL' ? `Void of ${inv.invoiceNumber ?? inv.id}` : inv.paymentReference ?? inv.invoiceNumber ?? '',
         items: inv.items,
+        discount: discountLine(inv),
         description: inv.job?.title ?? '',
         subtotal: Number(inv.subtotal),
         tax: Number(inv.tax),
@@ -255,6 +263,8 @@ sageExportRouter.get('/sage/invoices', catchAsync(async (req: Request, res: Resp
             customerVatNumber: cn.customer?.vatNumber ?? null,
             reference: cn.invoice?.invoiceNumber ?? '',
             items: cn.items,
+            // A credit note carries the discount as one of its own lines.
+            discount: null,
             description: cn.reason ?? 'Credit note',
             subtotal: Number(cn.subtotal),
             tax: Number(cn.tax),
@@ -448,6 +458,7 @@ sageExportRouter.get('/sage/job-costing', catchAsync(async (req: Request, res: R
         include: {
             customer: { select: { name: true } },
             lineItems: true,
+            discount: true,
             expenses: true,
             invoice: { select: { total: true, status: true } },
         },

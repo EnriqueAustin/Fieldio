@@ -267,6 +267,7 @@ export function createFakePrisma() {
         estimateOption: table('estimateOption'),
         job: table('job'),
         jobLineItem: table('jobLineItem'),
+        jobDiscount: table('jobDiscount', [['jobId']]),
         priceBookItem: table('priceBookItem'),
         customer: table('customer'),
         customerNote: table('customerNote'),

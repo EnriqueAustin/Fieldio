@@ -50,6 +50,7 @@ const VAN_INVENTORY_EVENTS = new Set(['inventory:alert', 'inventory:used', 'inve
 const PRICE_KEYS = new Set([
     'unitPrice', 'unitCost', 'price', 'cost', 'costPrice', 'sellPrice', 'buyPrice',
     'total', 'subtotal', 'subTotal', 'tax', 'taxAmount', 'vat', 'vatAmount', 'discount',
+    'discountType', 'discountValue', 'discountLabel', 'discountAmount',
     'amount', 'amountPaid', 'amountDue', 'balance', 'totalAmount', 'lineTotal',
     'margin', 'markup', 'hourlyCost', 'hourlyRate', 'costSummary', 'totalRevenue',
     'totalExpenses', 'materialsCost', 'invoice', 'invoices', 'estimate', 'estimates',

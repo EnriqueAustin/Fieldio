@@ -34,7 +34,8 @@ import { addTemplateChecklistToJob, checklistFromTemplate, findJobTemplateForCom
 import { jobRef } from '../../utils/doc-numbers';
 import { creditedByJob } from '../analytics/applied-credits';
 import { computeJobCosting, timeEntrySeconds } from '../analytics/job-costing';
-import { round2 } from '../invoices/invoices.service';
+import { resyncDraftInTx, round2 } from '../invoices/invoices.service';
+import { assertDiscountFits, discountInputSchema } from '../discounts/discount';
 import { findCustomerIdsByPhone } from '../customers/phone-search';
 
 const createJobSchema = z.object({
@@ -1201,6 +1202,51 @@ export const jobsService = {
         return { deleted: true };
     },
 
+    /** Sets, changes or (with null) removes the job's discount until its invoice goes out. A draft invoice follows at once. */
+    setDiscount: async (jobId: string, companyId: string, userId: string, input: unknown) => {
+        const { discount } = z.object({ discount: discountInputSchema.nullable() }).parse(input);
+        const saved = await prisma.$transaction(async (tx) => {
+            const job = await tx.job.findFirst({
+                where: { id: jobId, companyId, deletedAt: null },
+                include: { lineItems: true, discount: true, invoice: true },
+            });
+            if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
+            if (linesLocked(job.invoice)) {
+                throw new AppError(
+                    'This job has been invoiced, so its discount is locked. Void the invoice to change it, or raise a credit note.',
+                    StatusCodes.CONFLICT,
+                );
+            }
+            assertDiscountFits(round2((job.lineItems ?? []).reduce((sum, li) => sum + round2(Number(li.total)), 0)), discount);
+
+            const terms = discount && { type: discount.type, value: discount.value, label: discount.label || null };
+            if (terms) {
+                await tx.jobDiscount.upsert({ where: { jobId: job.id }, create: { jobId: job.id, ...terms }, update: terms });
+            } else {
+                await tx.jobDiscount.deleteMany({ where: { jobId: job.id } });
+            }
+            await tx.auditLog.create({
+                data: {
+                    companyId,
+                    userId,
+                    action: 'JOB_DISCOUNT_CHANGED',
+                    entityId: job.id,
+                    entityType: 'JOB',
+                    metadata: {
+                        previous: job.discount ? { type: job.discount.type, value: Number(job.discount.value), label: job.discount.label } : null,
+                        discount: terms,
+                    },
+                },
+            });
+            if (job.invoice?.status === 'DRAFT' && !(await resyncDraftInTx(tx, job.invoice, userId))) {
+                throw new AppError('Invoice is being updated, please retry', StatusCodes.CONFLICT);
+            }
+            return terms;
+        });
+        socketService.emitToCompany(companyId, 'job:updated', { id: jobId });
+        return saved;
+    },
+
     addChecklistItem: async (jobId: string, companyId: string, input: z.infer<typeof addChecklistSchema>, userId?: string, userRole?: string) => {
         const parsed = addChecklistSchema.parse(input);
         const job = await prisma.job.findFirst({ where: { id: jobId, companyId, deletedAt: null } });
@@ -1262,6 +1308,7 @@ export const jobsService = {
                 tech: { select: { id: true, email: true, firstName: true, lastName: true, avatarUrl: true } },
                 van: { include: { members: { include: { user: { select: { id: true, email: true, firstName: true, lastName: true } } } } } },
                 lineItems: true,
+                discount: true,
                 checklist: { orderBy: [{ position: 'asc' }, { id: 'asc' }] },
                 template: { select: { id: true, name: true } },
                 estimate: true,
@@ -1317,6 +1364,7 @@ export const jobsService = {
                     total: li.total,
                     unitCost: li.unitCost,
                 })),
+                discount: job.discount,
                 expenses: job.expenses,
                 timeEntries: entries.map((t) => ({
                     seconds: timeEntrySeconds(t, now),
@@ -1329,7 +1377,7 @@ export const jobsService = {
         // Techs record what they used but must never see what the company
         // charges, so drop every priced field before the job leaves the server.
         if (userRole === 'TECHNICIAN') {
-            const { invoice, estimate, expenses, purchaseOrders, summaryPdfUrl: _pdf, ...rest } = job;
+            const { invoice, estimate, discount: _discount, expenses, purchaseOrders, summaryPdfUrl: _pdf, ...rest } = job;
             return {
                 ...rest,
                 lineItems: job.lineItems.map(({ unitPrice, total, unitCost, ...item }) => item),

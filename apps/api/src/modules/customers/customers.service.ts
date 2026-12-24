@@ -494,17 +494,18 @@ export const customerService = {
             id: true, title: true, description: true, status: true,
             scheduledStart: true, scheduledEnd: true, actualStart: true, actualEnd: true, createdAt: true,
             lineItems: { select: { name: true, description: true, quantity: true, unitPrice: true, total: true } },
+            discount: { select: { type: true, value: true, label: true } },
             photos: { select: { id: true, url: true, thumbnailUrl: true, caption: true, createdAt: true } },
           },
         }),
         prisma.estimate.findMany({
           where: { customerId: id, companyId },
-          select: { id: true, status: true, items: true, subtotal: true, tax: true, total: true, validUntil: true, sentAt: true, approvedAt: true, createdAt: true },
+          select: { id: true, status: true, items: true, subtotal: true, discountAmount: true, discountLabel: true, tax: true, total: true, validUntil: true, sentAt: true, approvedAt: true, createdAt: true },
         }),
         prisma.invoice.findMany({
           where: { companyId, ...invoiceOfCustomer(id) },
           select: {
-            id: true, invoiceNumber: true, status: true, items: true, subtotal: true, tax: true, total: true,
+            id: true, invoiceNumber: true, status: true, items: true, subtotal: true, discountAmount: true, discountLabel: true, tax: true, total: true,
             balance: true, dueDate: true, paidAt: true, createdAt: true,
             payments: { select: { id: true, amount: true, method: true, status: true, paidAt: true } },
             refunds: { select: { id: true, amount: true, method: true, refundedAt: true } },

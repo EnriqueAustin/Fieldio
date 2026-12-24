@@ -29,6 +29,7 @@ import {
     DialogTitle,
     DialogDescription,
 } from "../../../../components/ui/dialog";
+import { discountText, grossSubtotal } from "../../../../lib/discount";
 import { EstimateOptionsPanel } from "../../../../components/estimates/estimate-options-panel";
 import { CreateEstimateDialog } from "../../../../components/estimates/create-estimate-dialog";
 import { useToast } from "../../../../hooks/use-toast";
@@ -52,6 +53,10 @@ interface Estimate {
     template?: { id: string; name: string } | null;
     status: string;
     subtotal: string | null;
+    discountType: "PERCENT" | "AMOUNT" | null;
+    discountValue: string | null;
+    discountLabel: string | null;
+    discountAmount: string;
     tax: string | null;
     taxRate: string | null;
     taxLabel: string | null;
@@ -227,7 +232,8 @@ export default function EstimateDetailPage() {
     // Legacy quotes (created before VAT was tracked) have no subtotal — show the
     // stored total as-is. Otherwise show the Subtotal / VAT / Total breakdown.
     const isLegacy = data.subtotal == null;
-    const subtotal = Number(data.subtotal ?? data.total);
+    const subtotal = grossSubtotal(data);
+    const discountAmount = Number(data.discountAmount ?? 0);
     const tax = Number(data.tax ?? 0);
     const taxRate = Number(data.taxRate ?? 0);
     const taxLabel = data.taxLabel ?? "VAT";
@@ -409,6 +415,7 @@ export default function EstimateDetailPage() {
                     customerId: data.customer.id,
                     customerName: data.customer.name,
                     items: data.items,
+                    discount: data.discountType ? { type: data.discountType, value: data.discountValue ?? 0, label: data.discountLabel } : null,
                     validUntil: data.validUntil,
                     status: data.status,
                     template: data.template ?? null,
@@ -509,6 +516,12 @@ export default function EstimateDetailPage() {
                                     <span className="text-muted-foreground">Subtotal (excl. VAT)</span>
                                     <span className="font-medium tabular-nums">{formatZAR(subtotal)}</span>
                                 </div>
+                                {discountAmount > 0 && (
+                                    <div className="flex items-center justify-between gap-4">
+                                        <span className="min-w-0 break-words text-muted-foreground">{discountText(data)}</span>
+                                        <span className="shrink-0 font-medium tabular-nums">-{formatZAR(discountAmount)}</span>
+                                    </div>
+                                )}
                                 {vatRegistered && (
                                     <div className="flex items-center justify-between">
                                         <span className="text-muted-foreground">{taxLabel} @ {taxRate}%</span>
