@@ -14,6 +14,7 @@ import {
     readTemplateSchema,
     validateSubmissionData,
     isRequiredForJob,
+    withBuiltInLimits,
     type PhotoResolver,
 } from './form-schema';
 import { COC_LIBRARY, findLibraryTemplate } from './coc-library';
@@ -22,6 +23,7 @@ import { notificationService } from '../../services/notifications/notification.s
 import { jobPushLink } from '../../utils/push-link';
 import { logger } from '../../utils/logger';
 import { signPhotoUrls } from '../../services/photo-urls';
+import { getCompanyTimezone, zonedParts } from '../../utils/timezone';
 import { generateCertificatePdf, loadCertificateSource, schemaForSubmission } from './coc-pdf.service';
 import { autoSendIfEnabled, sendCertificateToCustomer, type SendCertificateOptions } from './coc-delivery.service';
 
@@ -127,6 +129,12 @@ async function toSignedSubmissionView<T extends SubmissionRow>(s: T, opts: { inc
         ]),
     );
     return { ...view, data: Object.fromEntries(entries) };
+}
+
+/** The company's current calendar day, as YYYY-MM-DD. */
+async function companyToday(companyId: string): Promise<string> {
+    const { year, month, day } = zonedParts(new Date(), await getCompanyTimezone(companyId));
+    return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
 const DUPLICATE_WINDOW_MS = 10 * 60_000;
@@ -245,7 +253,11 @@ export const digitalFormsService = {
         // Whether each form blocks completing THIS job (scoped by job type), so
         // the phone gates exactly like the server does, offline included.
         const job = await prisma.job.findFirst({ where: { id: jobId, companyId }, select: { templateId: true } });
-        const withGate = templates.map((t) => ({ ...t, requiredForJob: isRequiredForJob(t.schema, job?.templateId) }));
+        const withGate = templates.map((t) => ({
+            ...t,
+            schema: withBuiltInLimits(t.schema),
+            requiredForJob: isRequiredForJob(t.schema, job?.templateId),
+        }));
 
         // A submitted form reopens read-only on the phone, so ship the answers and
         // the schema they were filled against (photos signed; no delivery state).
@@ -339,7 +351,7 @@ export const digitalFormsService = {
             });
             return new Map(rows.map((r) => [r.id, r]));
         };
-        const answers = await validateSubmissionData(schema, parsed.data, resolvePhotos);
+        const answers = await validateSubmissionData(schema, parsed.data, resolvePhotos, await companyToday(companyId));
 
         // Snapshot the schema it was filled against so later template edits can't
         // change what this certificate says.

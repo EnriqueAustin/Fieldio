@@ -1,4 +1,5 @@
 import { prisma } from '@fieldio/database';
+import { MAX_OPEN_ENTRY_SECONDS } from '../time-tracking/timeTracking.service';
 
 export interface JobCostingInput {
     lineItems: Array<{ type: string; quantity: number; total: unknown; unitCost?: unknown }>;
@@ -56,12 +57,14 @@ export function computeJobCosting(input: JobCostingInput) {
     };
 }
 
-/** Seconds a time entry counts for; a running clock counts up to `now`. */
+/** Seconds a time entry counts for; a running clock counts up to `now`, at most the cap. */
 export function timeEntrySeconds(
     t: { startTime: Date; endTime: Date | null; duration: number | null },
     now: number = Date.now(),
 ): number {
-    return t.duration ?? Math.round(((t.endTime ? t.endTime.getTime() : now) - t.startTime.getTime()) / 1000);
+    if (t.duration !== null && t.duration !== undefined) return t.duration;
+    if (t.endTime) return Math.round((t.endTime.getTime() - t.startTime.getTime()) / 1000);
+    return Math.min(MAX_OPEN_ENTRY_SECONDS, Math.round((now - t.startTime.getTime()) / 1000));
 }
 
 /** Costing for many jobs with a single time-entry read. */

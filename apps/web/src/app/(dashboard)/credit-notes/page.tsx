@@ -12,6 +12,8 @@ import { NumberInput } from "../../../components/ui/number-input";
 type LineItem = { name: string; description?: string; quantity: number; unitPrice: number };
 
 const money = (n: number) => formatZAR(n);
+const roundCents = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+const lineTotal = (i: LineItem) => roundCents((Number(i.quantity) || 0) * (Number(i.unitPrice) || 0));
 const blankLine = (): LineItem => ({ name: "", description: "", quantity: 1, unitPrice: 0 });
 
 function NewCreditNoteDialog({
@@ -85,8 +87,8 @@ function NewCreditNoteDialog({
         };
     }, [prefillInvoiceId]);
 
-    const subtotal = items.reduce((s, i) => s + (Number(i.quantity) || 0) * (Number(i.unitPrice) || 0), 0);
-    const tax = (subtotal * (Number(taxRate) || 0)) / 100;
+    const subtotal = items.reduce((s, i) => s + lineTotal(i), 0);
+    const tax = roundCents((subtotal * (Number(taxRate) || 0)) / 100);
     const total = subtotal + tax;
 
     const requestKeys = useRef(createRequestKeys());
@@ -225,7 +227,7 @@ function NewCreditNoteDialog({
                                         />
                                     </td>
                                     <td className="px-2 py-2 text-right font-medium">
-                                        {money((Number(it.quantity) || 0) * (Number(it.unitPrice) || 0))}
+                                        {money(lineTotal(it))}
                                     </td>
                                     <td className="px-2 py-2 text-right">
                                         {items.length > 1 && (

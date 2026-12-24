@@ -362,17 +362,17 @@ export default function MySchedulePage() {
             {status === "PAUSED" && (
                 <div className="grid grid-cols-2 gap-2">
                     <Button
-                        onClick={() => setStatus(jobId, "EN_ROUTE")}
-                        className={`${size} bg-violet-600 hover:bg-violet-700 gap-1`}
+                        onClick={() => setStatus(jobId, "ON_SITE")}
+                        className={`${size} bg-amber-500 hover:bg-amber-600 gap-1`}
                     >
-                        <Truck className="h-4 w-4" /> Resume
+                        <Play className="h-4 w-4" /> Resume
                     </Button>
                     <Button
-                        onClick={() => setStatus(jobId, "ON_SITE")}
+                        onClick={() => setStatus(jobId, "EN_ROUTE")}
                         variant="outline"
                         className={`${size} gap-1`}
                     >
-                        <Play className="h-4 w-4" /> I&apos;m on site
+                        <Truck className="h-4 w-4" /> Drive to site
                     </Button>
                 </div>
             )}

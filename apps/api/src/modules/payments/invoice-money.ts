@@ -34,11 +34,35 @@ export async function invoiceMoney(
     };
 }
 
-/** Balance, status and paidAt for an invoice once `invoiceMoney` has been worked out. */
-export function settledState(money: { netPaidCents: number; balanceCents: number }, paidAt: Date | null) {
+/**
+ * What the customer's invoice shows for credit notes: the amount credited, and anything paid or
+ * credited beyond the total, so that total - paid + refunded - credited + creditBalance = balance.
+ */
+export function documentCredits(invoice: {
+    total?: unknown;
+    payments?: { status: string; amount: unknown }[] | null;
+    refunds?: { amount: unknown }[] | null;
+    creditNotes?: { status: string; total: unknown }[] | null;
+}) {
+    const paid = sumCents((invoice.payments ?? []).filter((p) => p.status === 'SUCCEEDED').map((p) => p.amount));
+    const refunded = sumCents((invoice.refunds ?? []).map((r) => r.amount));
+    const credited = sumCents((invoice.creditNotes ?? []).filter((c) => c.status === 'APPLIED').map((c) => c.total));
+    return {
+        credited: fromCents(credited),
+        creditBalance: fromCents(Math.max(0, paid - refunded + credited - toCents(invoice.total))),
+    };
+}
+
+/** Balance, status and paidAt for an invoice once `invoiceMoney` has been worked out. A draft stays one until it is sent. */
+export function settledState(
+    money: { netPaidCents: number; balanceCents: number },
+    invoice: { status: string; paidAt: Date | null },
+) {
     const settled = money.balanceCents === 0;
-    const status = settled ? ('PAID' as const) : money.netPaidCents > 0 ? ('PARTIAL' as const) : ('SENT' as const);
-    return { balance: fromCents(money.balanceCents), status, paidAt: settled ? paidAt ?? new Date() : null };
+    const status = invoice.status === 'DRAFT'
+        ? ('DRAFT' as const)
+        : settled ? ('PAID' as const) : money.netPaidCents > 0 ? ('PARTIAL' as const) : ('SENT' as const);
+    return { balance: fromCents(money.balanceCents), status, paidAt: settled ? invoice.paidAt ?? new Date() : null };
 }
 
 export const isRetryableMoneyError = (e: unknown): boolean =>

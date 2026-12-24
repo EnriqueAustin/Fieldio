@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({
     company: { findMany: vi.fn() },
@@ -44,7 +44,13 @@ const withInvoices = (r: typeof rows) => {
     db.invoice.findMany.mockImplementation(async ({ where }: any) => rows.filter((i) => where.companyId.in.includes(i.companyId)));
 };
 
+// Tuesday 10:00 in Johannesburg.
+const DAYTIME = new Date('2027-01-12T08:00:00Z');
+
+afterEach(() => vi.useRealTimers());
+
 beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: DAYTIME });
     vi.clearAllMocks();
     sendRaw.mockResolvedValue({ ok: true });
     sendText.mockResolvedValue({ ok: true });
@@ -54,6 +60,14 @@ beforeEach(() => {
 });
 
 describe('dunning sweep company toggle', () => {
+    it('never looks at drafts, even part-paid ones', async () => {
+        withInvoices([invoiceFor('c_on', { modules: { dunning: true } })]);
+        await dunningService.runSweep();
+        const { where } = db.invoice.findMany.mock.calls[0][0];
+        expect(where.status.in).toEqual(expect.arrayContaining(['SENT', 'OVERDUE', 'PARTIAL']));
+        expect(where.status.in).not.toContain('DRAFT');
+    });
+
     it('sends nothing for a company with the dunning module off', async () => {
         withInvoices([invoiceFor('c_off', { modules: { dunning: false } })]);
         const res = await dunningService.runSweep();
@@ -134,5 +148,48 @@ describe('dunning sweep company toggle', () => {
         withInvoices([invoiceFor('c_on', { modules: { dunning: true } })]);
         await dunningService.runSweep('c_on');
         expect(db.company.findMany.mock.calls[0][0].where).toEqual({ id: 'c_on', OR: expect.any(Array) });
+    });
+});
+
+describe('dunning sending hours', () => {
+    const at = (iso: string) => vi.setSystemTime(new Date(iso));
+    const overdue = (settings: object = {}) => ({
+        ...invoiceFor('c_on', { modules: { dunning: true }, ...settings }),
+        dueDate: new Date('2027-01-01T08:00:00Z'),
+    });
+
+    it.each([
+        ['02:00 on a weekday', '2027-01-12T00:00:00Z'],
+        ['07:59', '2027-01-12T05:59:00Z'],
+        ['18:00', '2027-01-12T16:00:00Z'],
+        ['midday on a Sunday', '2027-01-17T10:00:00Z'],
+    ])('sends nothing at %s and leaves the invoice untouched', async (_when, iso) => {
+        at(iso);
+        withInvoices([overdue()]);
+        expect(await dunningService.runSweep()).toMatchObject({ sent: 0, failed: 0, enabled: true, quietHours: true });
+        expect(sendRaw).not.toHaveBeenCalled();
+        expect(db.invoice.update).not.toHaveBeenCalled();
+        expect(db.dunningEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('sends a held reminder once, one step, on the first sweep of the morning', async () => {
+        const inv = overdue();
+        withInvoices([inv]);
+        db.invoice.update.mockImplementation(async ({ data }: any) => Object.assign(inv, data));
+        db.dunningRule.findMany.mockResolvedValue([
+            { id: 'r3', daysAfterDue: 3, channel: 'EMAIL', subject: 'First', body: 'Friendly reminder' },
+            { id: 'r7', daysAfterDue: 7, channel: 'EMAIL', subject: 'Second', body: 'Second reminder' },
+        ]);
+        for (const iso of ['2027-01-17T20:00:00Z', '2027-01-18T05:00:00Z', '2027-01-18T06:00:00Z', '2027-01-18T07:00:00Z', '2027-01-18T08:00:00Z']) {
+            at(iso);
+            await dunningService.runSweep();
+        }
+        expect(sendRaw.mock.calls.map((c) => c[1])).toEqual(['First']);
+    });
+
+    it("uses the company's own timezone", async () => {
+        at('2027-01-12T17:00:00Z');
+        withInvoices([overdue({ regional: { timezone: 'America/New_York' } })]);
+        expect((await dunningService.runSweep()).sent).toBe(1);
     });
 });

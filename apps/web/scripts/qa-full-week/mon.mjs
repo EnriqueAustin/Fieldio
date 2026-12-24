@@ -548,7 +548,7 @@ async function bookTheWeek(page) {
     await times.nth(0).fill('2027-01-12T08:30');
     await times.nth(1).fill('2027-01-12T10:00');
     await page.getByRole('button', { name: 'Create Job' }).click();
-    const clash = page.getByText(/already booked/);
+    const clash = dialog(page).getByText('Double-book anyway?');
     await clash.waitFor();
     check('Double-booking Kagiso is stopped', true);
     const inView = await clash.evaluate((el) => {
@@ -557,6 +557,8 @@ async function bookTheWeek(page) {
     });
     await shot(page, 'double-booking');
     check('The double-booking message is on screen when it happens', inView, 'it shows at the top of the page, above what Priya can see');
+    await dialog(page).getByRole('button', { name: 'Cancel' }).click();
+    await dialog(page).waitFor({ state: 'hidden' });
     await page.locator('select').filter({ hasText: 'Unassigned' }).selectOption({ label: 'Themba Ndlovu' });
     await times.nth(0).fill('2027-01-12T09:00');
     await times.nth(1).fill('2027-01-12T10:30');

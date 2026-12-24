@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { clockRanOut } from "../../../lib/offline-mutations";
 import type { JobTimeSplit } from "./types";
 
 const formatDuration = (totalSeconds: number) => {
@@ -14,7 +15,7 @@ const formatDuration = (totalSeconds: number) => {
 /** On-site and travel time shown apart: the drive isn't time on the job. */
 export function JobTimeBreakdown({ split }: { split: JobTimeSplit }) {
     const [now, setNow] = useState(() => Date.now());
-    const running = split.running;
+    const running = split.running && !clockRanOut(split.running.since) ? split.running : null;
     useEffect(() => {
         if (!running) return;
         const id = setInterval(() => setNow(Date.now()), 15_000);

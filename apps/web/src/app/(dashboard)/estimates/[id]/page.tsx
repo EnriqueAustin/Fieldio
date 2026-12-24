@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import {
@@ -13,6 +13,7 @@ import {
     Loader2,
     PenLine,
     Pencil,
+    Copy,
 } from "lucide-react";
 import api from "../../../../lib/api";
 import { Button } from "../../../../components/ui/button";
@@ -32,7 +33,7 @@ import { useToast } from "../../../../hooks/use-toast";
 import { DeclineQuoteDialog, QuoteViewedNote, declineReasonLabel } from "../../../../components/estimates/quote-engagement";
 import { JobTypeSelect } from "../../../../components/jobs/job-type-select";
 import { quoteRef } from "../../../../lib/doc-numbers";
-import { formatZAR, formatDate } from "../../../../lib/utils";
+import { formatZAR, formatDate, formatDateTime } from "../../../../lib/utils";
 
 interface LineItem {
     name: string;
@@ -57,6 +58,7 @@ interface Estimate {
     sentAt: string | null;
     createdAt: string;
     signerName: string | null;
+    signatureUrl: string | null;
     signedAt: string | null;
     jobId: string | null;
     firstViewedAt: string | null;
@@ -76,6 +78,7 @@ export default function EstimateDetailPage() {
     const [declining, setDeclining] = useState(false);
     const [editing, setEditing] = useState(false);
     const [signerName, setSignerName] = useState("");
+    const openEditor = useSearchParams().get("edit") === "1";
 
     const { data, isLoading } = useQuery({
         queryKey: ["estimate", id],
@@ -165,6 +168,17 @@ export default function EstimateDetailPage() {
             toast({ title: "Could not convert", description: e?.response?.data?.message ?? "", variant: "destructive" }),
     });
 
+    const revise = useMutation({
+        mutationFn: () => api.post(`/finance/estimates/${id}/revise`).then((r) => r.data.data.estimate as { id: string }),
+        onSuccess: (draft) => {
+            qc.invalidateQueries({ queryKey: ["estimates"] });
+            toast({ title: "New draft created", description: "The original quote stays as it was." });
+            router.push(`/estimates/${draft.id}?edit=1`);
+        },
+        onError: (e: any) =>
+            toast({ title: "Could not revise", description: e?.response?.data?.message ?? "", variant: "destructive" }),
+    });
+
     const decline = useMutation({
         mutationFn: (why: { reason?: string; note?: string }) => api.post(`/finance/estimates/${id}/decline`, why),
         onSuccess: () => {
@@ -175,6 +189,13 @@ export default function EstimateDetailPage() {
         onError: (e: any) =>
             toast({ title: "Could not decline", description: e?.response?.data?.message ?? "", variant: "destructive" }),
     });
+
+    const canEditNow = !!data && !data.jobId && ["DRAFT", "SENT", "EXPIRED"].includes(data.status);
+    useEffect(() => {
+        if (!openEditor || !canEditNow) return;
+        setEditing(true);
+        router.replace(`/estimates/${id}`);
+    }, [openEditor, canEditNow, id, router]);
 
     if (isLoading || !data) {
         return (
@@ -259,6 +280,12 @@ export default function EstimateDetailPage() {
                             {isExpired ? "Re-send to renew" : "Send approval link"}
                         </Button>
                     )}
+                    {(data.status === "DECLINED" || isExpired) && (
+                        <Button variant="outline" onClick={() => revise.mutate()} disabled={revise.isPending} className="gap-1.5">
+                            {revise.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Copy className="h-4 w-4" />}
+                            Revise as new draft
+                        </Button>
+                    )}
                     {!isTerminal && !isExpired && (
                         <Button onClick={() => setApproving(true)} className="gap-1.5">
                             <PenLine className="h-4 w-4" />
@@ -318,13 +345,35 @@ export default function EstimateDetailPage() {
                             {data.declineNote && <span className="block text-muted-foreground">“{data.declineNote}”</span>}
                         </div>
                     )}
-                    {data.signerName && (
-                        <div className="text-xs text-emerald-600 mt-0.5 inline-flex items-center gap-1">
-                            <CheckCircle2 className="h-3 w-3" /> Signed by {data.signerName}
-                        </div>
-                    )}
                 </div>
             </div>
+
+            {data.signerName && (
+                <div className="surface-card p-4 space-y-3">
+                    <div className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-700">
+                        <CheckCircle2 className="h-4 w-4" /> Signed by {data.signerName}
+                    </div>
+                    <dl className="grid gap-3 text-sm sm:grid-cols-2">
+                        <div>
+                            <dt className="text-xs text-muted-foreground">Signed on</dt>
+                            <dd className="font-medium">{formatDateTime(data.signedAt)}</dd>
+                        </div>
+                        <div>
+                            <dt className="text-xs text-muted-foreground">Total signed{vatRegistered ? " (incl. VAT)" : ""}</dt>
+                            <dd className="font-medium tabular-nums">{formatZAR(Number(data.total))}</dd>
+                        </div>
+                    </dl>
+                    {data.signatureUrl && /^(data:image\/|https?:)/.test(data.signatureUrl) ? (
+                        <img
+                            src={data.signatureUrl}
+                            alt={`Signature of ${data.signerName}`}
+                            className="max-h-28 max-w-full rounded-md border border-border bg-white p-2"
+                        />
+                    ) : (
+                        <p className="text-xs text-muted-foreground">Accepted by the office on the customer&apos;s behalf, with the name typed in.</p>
+                    )}
+                </div>
+            )}
 
             <CreateEstimateDialog
                 open={editing}

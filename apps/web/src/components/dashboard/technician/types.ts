@@ -1,4 +1,5 @@
 import { format, formatDistanceToNowStrict, isToday, isTomorrow } from "date-fns";
+import { clockRanOut } from "../../../lib/offline-mutations";
 
 export interface TechnicianViewProps {
     user: {
@@ -80,6 +81,8 @@ export interface JobTimeSplit {
     travelSeconds: number;
     onSiteSeconds: number;
     running: { type: "TRAVEL" | "WRENCH"; since: string } | null;
+    /** The clock ran past the server's limit and was stopped, and nothing was tapped since. */
+    stopped?: boolean;
 }
 
 // Pricing is intentionally omitted from technician-facing payloads — the API
@@ -113,6 +116,7 @@ export interface TechnicianJob {
     invoicePaid?: boolean;
     myExpenses?: MyExpense[];
     timeSplit?: JobTimeSplit | null;
+    number?: number | null;
     // Set on van-crew jobs; used to tell whether a live job push is ours.
     vanId?: string | null;
     customer: {
@@ -171,9 +175,30 @@ export const JOB_STATUS_FLOW: Record<string, TechnicianJob["status"] | null> = {
     ASSIGNED: "EN_ROUTE",
     EN_ROUTE: "ON_SITE",
     ON_SITE: "COMPLETED",
-    // Back from a pause: heading to site again.
-    PAUSED: "EN_ROUTE",
+    PAUSED: "ON_SITE",
 };
+
+/**
+ * What the customer hears about this step. Null when it would be a guess: with no
+ * signal or on a read-only account nothing goes out.
+ */
+export function customerHint(status: TechnicianJob["status"], { canSend, unsent }: { canSend: boolean; unsent: boolean }): string | null {
+    if (status === "PAUSED") return "Paused: your clock is stopped. Tap Resume when you carry on, or “Drive to site” if you have left.";
+    if (unsent) return "Saved on this phone. The customer hasn't been told yet, so phone them if they need to know.";
+    if (!canSend) return null;
+    switch (status) {
+        case "ASSIGNED":
+            return "“Start route” texts the customer a live tracking link automatically.";
+        case "EN_ROUTE":
+            return "Customer has the tracking link — they’re notified you’re on the way.";
+        case "ON_SITE":
+            return "Customer was notified you arrived. Completing sends them a job summary by email and WhatsApp.";
+        case "COMPLETED":
+            return "Customer was sent the completion summary automatically by email and WhatsApp.";
+        default:
+            return null;
+    }
+}
 
 export function getAddress(job: TechnicianJob) {
     return [
@@ -194,9 +219,24 @@ function dayPrefix(date: Date) {
     return `${format(date, "EEE d MMM")} `;
 }
 
+/** When the tech's own clock on this job last started: the drive while en route, the arrival while on site. */
+export function clockStartedAt(job: TechnicianJob): string | null {
+    const running = job.timeSplit?.running;
+    const expected = job.status === "EN_ROUTE" ? "TRAVEL" : job.status === "ON_SITE" ? "WRENCH" : null;
+    return running && running.type === expected && !clockRanOut(running.since) ? running.since : null;
+}
+
+/** The job still says "on site" from an earlier day, but the clock has stopped: a new tap starts it again. */
+export function clockStopped(job: TechnicianJob): boolean {
+    if (job.status !== "ON_SITE" || !job.timeSplit) return false;
+    const { running, stopped } = job.timeSplit;
+    return running ? clockRanOut(running.since) : Boolean(stopped);
+}
+
 export function getJobTiming(job: TechnicianJob) {
-    if (job.status === "ON_SITE" && job.actualStart) {
-        return `On site for ${formatDistanceToNowStrict(new Date(job.actualStart))}`;
+    if (job.status === "ON_SITE") {
+        const arrived = clockStartedAt(job);
+        return arrived ? `On site for ${formatDistanceToNowStrict(new Date(arrived))}` : "On site";
     }
     if (job.scheduledStart) {
         const start = new Date(job.scheduledStart);
@@ -284,6 +324,47 @@ export function groupJobs(jobs: TechnicianJob[]): { group: JobTimeGroup; jobs: T
     })).filter((section) => section.jobs.length > 0);
 }
 
+const isUnderWay = (job: TechnicianJob) => job.status === "ON_SITE" || job.status === "EN_ROUTE";
+
+/**
+ * The job the big button on the home screen acts on: work under way first, then
+ * today's emergency, then today by time, then whatever comes later. Overdue work
+ * is never "next"; it has its own list. Null when nothing else is open.
+ */
+export function pickNextJob(jobs: TechnicianJob[], now = new Date()): TechnicianJob | null {
+    const time = (at: string | null | undefined) => (at ? new Date(at).getTime() : Number.POSITIVE_INFINITY);
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+
+    const rank = (job: TechnicianJob): number | null => {
+        const start = time(job.scheduledStart);
+        const forToday = start >= today && start < tomorrow;
+        if (job.status === "ON_SITE") return 0;
+        if (job.status === "EN_ROUTE") return 1;
+        if (job.status === "COMPLETED" || job.status === "CANCELED") return null;
+        // An emergency with no time set is for now.
+        if (job.priority === "EMERGENCY" && (forToday || !job.scheduledStart)) return 2;
+        if (forToday) return 3;
+        if (job.status === "PAUSED") return 4;
+        return start < today ? null : 5;
+    };
+
+    const ranked = jobs.flatMap((job) => {
+        const r = rank(job);
+        return r === null ? [] : [{ job, r }];
+    });
+    ranked.sort((a, b) => {
+        if (a.r !== b.r) return a.r - b.r;
+        // A forgotten job can still say "on site": the one he arrived at last is the real one.
+        if (isUnderWay(a.job)) return startedAt(b.job) - startedAt(a.job);
+        const [at, bt] = [time(a.job.scheduledStart), time(b.job.scheduledStart)];
+        return at === bt ? 0 : at - bt;
+    });
+    return ranked[0]?.job ?? null;
+}
+
+const startedAt = (job: TechnicianJob) => new Date(clockStartedAt(job) ?? job.actualStart ?? 0).getTime();
+
 /** Jobs completed today, most recently finished first — for the "Done today"
  *  section where the tech can still send the pay link/summary or add photos. */
 export function getDoneToday(jobs: TechnicianJob[]): TechnicianJob[] {
@@ -315,13 +396,15 @@ export function getPrimaryAction(
 }
 
 /** The optional second status action shown under the primary one: on site the
- *  tech can leave for the day (stops the clock, no customer message); a paused
- *  job can be picked straight back up on site. */
+ *  tech can leave for the day (stops the clock, no customer message), or start the
+ *  clock again on a job left "on site" from an earlier day; a paused
+ *  job may need another drive (starts the travel clock and tells the customer). */
 export function getSecondaryAction(
     job: TechnicianJob
 ): { label: string; nextStatus: TechnicianJob["status"] } | null {
+    if (clockStopped(job)) return { label: "Back on site", nextStatus: "ON_SITE" };
     if (job.status === "ON_SITE") return { label: "Pause / leave site for today", nextStatus: "PAUSED" };
-    if (job.status === "PAUSED") return { label: "I'm on site — continue work", nextStatus: "ON_SITE" };
+    if (job.status === "PAUSED") return { label: "Drive to site", nextStatus: "EN_ROUTE" };
     return null;
 }
 

@@ -19,6 +19,7 @@ import { useAuthStore } from "../../../store/auth";
 import { cn } from "../../../lib/utils";
 import { useRouter } from "next/navigation";
 import { toast } from "../../../components/ui/use-toast";
+import { ToastAction } from "../../../components/ui/toast";
 
 type Booking = {
     id: string;
@@ -82,6 +83,23 @@ export default function BookingsPage() {
     }, []);
 
     const [converting, setConverting] = useState<null | "job" | "quote">(null);
+    const [closing, setClosing] = useState<null | "contacted" | "reject">(null);
+
+    const close = async (id: string, action: "contacted" | "reject") => {
+        if (action === "reject" && !confirm("Reject this request? The customer is not told.")) return;
+        setClosing(action);
+        try {
+            const res = await api.post(`/bookings/${id}/${action}`);
+            const updated = res.data.data.booking as Booking;
+            setBookings((all) => all.map((b) => (b.id === id ? { ...b, status: updated.status } : b)));
+            setSelected((s) => (s && s.id === id ? { ...s, status: updated.status } : s));
+            toast({ title: action === "reject" ? "Request rejected" : "Marked as contacted" });
+        } catch (e: any) {
+            toast({ title: e?.response?.data?.message ?? "Could not update the request", variant: "destructive" });
+        } finally {
+            setClosing(null);
+        }
+    };
     const convert = async (id: string, to: "job" | "quote") => {
         setConverting(to);
         try {
@@ -90,8 +108,18 @@ export default function BookingsPage() {
                 router.push(`/estimates/${res.data.data.estimate.id}`);
                 return;
             }
+            const job = res.data.data.job as { id: string };
             await load();
             setSelected(null);
+            toast({
+                title: "Job created",
+                description: "The request is now a job waiting to be scheduled.",
+                action: (
+                    <ToastAction altText="Open the job" onClick={() => router.push(`/jobs/${job.id}`)}>
+                        Open job
+                    </ToastAction>
+                ),
+            });
         } catch (e: any) {
             toast({ title: e?.response?.data?.message ?? "Could not convert the booking", variant: "destructive" });
         } finally {
@@ -354,6 +382,27 @@ export default function BookingsPage() {
                                         className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-4 py-2.5 text-sm font-medium transition hover:bg-slate-50 disabled:opacity-60"
                                     >
                                         {converting === "quote" ? "Creating…" : "Convert to quote"}
+                                    </button>
+                                </div>
+                            )}
+
+                            {(selected.status === "NEW" || selected.status === "CONTACTED") && (
+                                <div className="grid gap-2 sm:grid-cols-2">
+                                    {selected.status === "NEW" && (
+                                        <button
+                                            onClick={() => close(selected.id, "contacted")}
+                                            disabled={closing !== null}
+                                            className="inline-flex items-center justify-center rounded-lg border border-border px-4 py-2.5 text-sm font-medium transition hover:bg-slate-50 disabled:opacity-60"
+                                        >
+                                            {closing === "contacted" ? "Saving…" : "Mark contacted"}
+                                        </button>
+                                    )}
+                                    <button
+                                        onClick={() => close(selected.id, "reject")}
+                                        disabled={closing !== null}
+                                        className="inline-flex items-center justify-center rounded-lg border border-rose-200 px-4 py-2.5 text-sm font-medium text-rose-700 transition hover:bg-rose-50 disabled:opacity-60"
+                                    >
+                                        {closing === "reject" ? "Rejecting…" : "Reject"}
                                     </button>
                                 </div>
                             )}

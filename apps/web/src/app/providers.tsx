@@ -11,6 +11,9 @@ import { ensureFreshSession } from '../lib/api';
 import { useAuthStore } from '../store/auth';
 import { isAccountPausedError, isRetryableError } from '../lib/network-error';
 import { COMPANY_PLAN_KEY } from '../lib/use-company-plan';
+import { needsDefaultErrorToast } from '../lib/mutation-errors';
+import { apiMessage } from '../lib/utils';
+import { toast } from '../components/ui/use-toast';
 
 const OFFLINE_KEY_HEADS = new Set(Object.values(OFFLINE_KEYS).map((k) => k.join('|')));
 
@@ -113,8 +116,16 @@ export function Providers({ children }: { children: React.ReactNode }) {
     const [queryClient] = useState(() => {
         const client: QueryClient = new QueryClient({
             mutationCache: new MutationCache({
-                onError: (error) => {
+                onError: (error, _variables, _context, mutation) => {
                     if (isAccountPausedError(error)) void client.invalidateQueries({ queryKey: COMPANY_PLAN_KEY });
+                    const key = mutation.options.mutationKey;
+                    const isFieldAction = Array.isArray(key) && OFFLINE_KEY_HEADS.has(key.join('|'));
+                    if (!needsDefaultErrorToast(mutation, isFieldAction)) return;
+                    toast({
+                        title: 'That did not go through',
+                        description: apiMessage(error, 'Please check your connection and try again.'),
+                        variant: 'destructive',
+                    });
                 },
             }),
             defaultOptions: {

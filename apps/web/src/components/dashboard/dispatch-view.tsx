@@ -21,6 +21,9 @@ import { cn, displayName, firstNameOf, formatDayMonth, formatTime } from "../../
 import { EmptyState, StatCard, StatusPill } from "./shared";
 import { CallbacksCard, QuotesWaitingCard, RunningLateCard, TechStatusStrip } from "./today-panels";
 import { GettingStartedCard } from "./getting-started-card";
+import { useCompanySettings } from "./technician/use-company-settings";
+import { companyTimeZone } from "../../lib/calendar-locale";
+import { startOfCompanyDay } from "../../lib/company-day";
 
 const PRIORITY_STYLES: Record<string, string> = {
     EMERGENCY: "bg-rose-50 text-rose-700 ring-rose-200",
@@ -81,6 +84,7 @@ export function DispatchView({
                 "dispatch-home-jobs",
                 "dispatch-home-uninvoiced",
                 "dispatch-home-unscheduled",
+                "dispatch-home-earlier",
                 "dispatch-home-techs",
             ]) {
                 void queryClient.invalidateQueries({ queryKey: [key] });
@@ -124,6 +128,17 @@ export function DispatchView({
         queryFn: () => api.get("/schedule/unscheduled").then((r) => r.data.data.jobs),
         refetchInterval: 60_000,
     });
+    const { settings } = useCompanySettings();
+    const earlierEnd = startOfCompanyDay(new Date(), companyTimeZone(settings?.regional?.timezone));
+    const earlierKey = earlierEnd.toISOString();
+    const { data: earlierData } = useQuery({
+        queryKey: ["dispatch-home-earlier", earlierKey],
+        queryFn: () =>
+            api
+                .get("/jobs", { params: { status: "OPEN", to: earlierKey, limit: 1 } })
+                .then((r) => r.data.data),
+        refetchInterval: 60_000,
+    });
     const { data: activeTechs } = useQuery({
         queryKey: ["dispatch-home-techs"],
         queryFn: () => api.get("/tracking/active-techs").then((r) => r.data.data.techs),
@@ -156,6 +171,8 @@ export function DispatchView({
         : waitingHours >= 1
         ? `Oldest waiting ${waitingHours >= 48 ? `${Math.floor(waitingHours / 24)} days` : `${waitingHours}h`}`
         : "Requests to confirm";
+    const awaitingTech = (unscheduled ?? []).filter((j: any) => !j.techId && !j.vanId);
+    const earlierNotDone: number | undefined = earlierData?.total;
     const emergencies = jobs.filter(
         (j) => j.priority === "EMERGENCY" && j.status !== "COMPLETED" && j.status !== "CANCELED"
     );
@@ -192,7 +209,7 @@ export function DispatchView({
                 <Link href="/schedule">
                     <StatCard
                         label="Scheduled today"
-                        value={String(todaysJobs.length)}
+                        value={todayData || jobsData ? String(todaysJobs.length) : "–"}
                         sub={`${doneToday} done · ${inFlight.length} out on jobs now`}
                         icon={CalendarClock}
                         accent="bg-blue-50 text-blue-600"
@@ -201,7 +218,7 @@ export function DispatchView({
                 <Link href="/schedule">
                     <StatCard
                         label="Unassigned"
-                        value={String(unscheduled?.length ?? 0)}
+                        value={unscheduled ? String(awaitingTech.length) : "–"}
                         sub="Waiting for a technician"
                         icon={Briefcase}
                         accent="bg-amber-50 text-amber-600"
@@ -211,7 +228,7 @@ export function DispatchView({
                     <a href="#ready-to-invoice">
                         <StatCard
                             label="Ready to invoice"
-                            value={String(toInvoiceTotal)}
+                            value={toInvoiceData ? String(toInvoiceTotal) : "–"}
                             sub="Completed, not billed yet"
                             icon={Receipt}
                             accent={toInvoiceTotal ? "bg-rose-50 text-rose-600" : "bg-slate-50 text-slate-500"}
@@ -220,7 +237,7 @@ export function DispatchView({
                 ) : (
                     <StatCard
                         label="Technicians out"
-                        value={String(activeTechs?.length ?? 0)}
+                        value={activeTechs ? String(activeTechs.length) : "–"}
                         sub="Currently on the road"
                         icon={Radio}
                         accent="bg-violet-50 text-violet-600"
@@ -229,7 +246,7 @@ export function DispatchView({
                 <Link href="/bookings">
                     <StatCard
                         label="New bookings"
-                        value={String(newBookings.length)}
+                        value={bookings ? String(newBookings.length) : "–"}
                         sub={bookingHint}
                         icon={Inbox}
                         accent={urgentBookings || waitingHours >= 1 ? "bg-rose-50 text-rose-600" : "bg-emerald-50 text-emerald-600"}
@@ -342,14 +359,16 @@ export function DispatchView({
                         </Link>
                     </div>
                     <div className="divide-y divide-border/60">
-                        {!unscheduled || unscheduled.length === 0 ? (
+                        {!unscheduled ? (
+                            <div className="h-32 animate-pulse bg-slate-50" />
+                        ) : awaitingTech.length === 0 ? (
                             <EmptyState
                                 icon={Briefcase}
                                 title="Board is clear"
                                 hint="Every job has a technician assigned."
                             />
                         ) : (
-                            unscheduled.slice(0, 8).map((job: any) => (
+                            awaitingTech.slice(0, 8).map((job: any) => (
                                 <Link
                                     key={job.id}
                                     href={`/jobs/${job.id}`}
@@ -379,7 +398,12 @@ export function DispatchView({
 
             <QuoteRequestsCard />
 
-            <RunningLateCard jobs={[...todaysJobs, ...jobs]} />
+            <RunningLateCard
+                jobs={[...todaysJobs, ...jobs]}
+                loading={!todayData && !jobsData}
+                earlierNotDone={earlierNotDone}
+                earlierHref="/jobs?status=OPEN&when=past"
+            />
 
             <div className={cn("grid gap-6", canCallBack && "xl:grid-cols-2")}>
                 {canCallBack && <CallbacksCard />}

@@ -48,6 +48,7 @@ function seed() {
             techId: 'tech_1',
             vanId: 'van_1',
             title: 'Geyser replacement',
+            description: 'Remarks typed by the office',
             status: 'COMPLETED',
             customerTrackingToken: 'secret-tracker',
             slaDueAt: FUTURE,
@@ -112,6 +113,15 @@ describe('GET /public/portal/:token/jobs/:jobId', () => {
         expect(job.photos[0]).not.toHaveProperty('uploadedById');
         expect(job.photos[0]).not.toHaveProperty('id');
         expect(job.photos[0].tag).toBe('AFTER');
+    });
+
+    it('portal jobs return only the fields the page shows', async () => {
+        const res = await request(app).get('/public/portal/tok-A/jobs/job1');
+        expect(res.body.data.job).not.toHaveProperty('description');
+        expect(JSON.stringify(res.body)).not.toContain('Remarks typed by the office');
+
+        const list = await request(app).get('/public/portal/tok-A');
+        expect(JSON.stringify(list.body)).not.toContain('Remarks typed by the office');
     });
 
     it('signs photo URLs so they expire', async () => {

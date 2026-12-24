@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { AppError } from '../middleware/error';
 import { dateInput, toZonedInstant } from '../utils/date-range';
 import { getCompanyTimezone } from '../utils/timezone';
+import { localDateString } from '../utils/local-date';
 import { round2, supplierChargesVat } from '../modules/invoices/invoices.service';
 import { loadJobCostings } from '../modules/analytics/job-costing';
 
@@ -24,7 +25,7 @@ const parseIds = (raw: unknown): string[] | null => {
     return ids.length ? Array.from(new Set(ids)) : null;
 };
 
-const csvDate = (d: Date | null | undefined) => (d ? d.toISOString().split('T')[0] : '');
+const csvDate = (d: Date | null | undefined, tz: string) => (d ? localDateString(d, tz) : '');
 const money = (n: number) => round2(n).toFixed(2);
 
 const exportQuerySchema = z.object({
@@ -45,6 +46,7 @@ const parseExportQuery = async (query: unknown, companyId: string) => {
     }
     const range = from || to ? { ...(from && { gte: from }), ...(to && { lte: to }) } : undefined;
     return {
+        tz,
         range,
         ids: parseIds(q.ids),
         markExported: q.markExported === 'true' || q.markExported === '1',
@@ -75,6 +77,14 @@ const docLines = (items: unknown, fallbackDescription: string, subtotal: number)
     return lines.length ? lines : [{ description: fallbackDescription, quantity: 1, unitPrice: subtotal, net: round2(subtotal) }];
 };
 
+/** Lines rounded one by one can miss the document subtotal by a cent or two; the last charged line takes the difference. */
+const settleRounding = (lines: DocLine[], subtotal: number): DocLine[] => {
+    const diff = round2(subtotal - lines.reduce((s, l) => s + l.net, 0));
+    if (diff === 0 || Math.abs(diff) > Math.max(2, lines.length) / 100) return lines;
+    const last = lines.map((l) => l.net !== 0).lastIndexOf(true);
+    return lines.map((l, idx) => (idx === last ? { ...l, net: round2(l.net + diff) } : l));
+};
+
 /** Splits the document VAT over its lines; the last line absorbs the rounding so lines sum to the document. */
 const allocateTax = (lines: DocLine[], docTax: number, rate: number) => {
     let allocated = 0;
@@ -102,15 +112,15 @@ type SageDoc = {
     sign: 1 | -1;
 };
 
-const docRows = (d: SageDoc) => {
+const docRows = (d: SageDoc, tz: string) => {
     const code = taxType(d.taxRate, d.vatRegistered);
-    const lines = allocateTax(docLines(d.items, d.description, d.subtotal), d.tax, d.taxRate);
+    const lines = allocateTax(settleRounding(docLines(d.items, d.description, d.subtotal), d.subtotal), d.tax, d.taxRate);
     return lines.map((l) =>
         [
             d.type,
             csvText(d.number),
-            csvDate(d.date),
-            csvDate(d.dueDate),
+            csvDate(d.date, tz),
+            csvDate(d.dueDate, tz),
             csvText(d.customerName),
             csvText(d.customerVatNumber),
             csvText(d.reference),
@@ -149,7 +159,7 @@ const stampInvoices = async (companyId: string, ids: string[]) => {
  */
 sageExportRouter.get('/sage/invoices', catchAsync(async (req: Request, res: Response) => {
     const companyId = req.user!.companyId;
-    const { range, ids, markExported } = await parseExportQuery(req.query, companyId);
+    const { tz, range, ids, markExported } = await parseExportQuery(req.query, companyId);
 
     const invoiceSelect = {
         id: true, invoiceNumber: true, status: true, items: true, subtotal: true, tax: true, total: true,
@@ -259,9 +269,9 @@ sageExportRouter.get('/sage/invoices', catchAsync(async (req: Request, res: Resp
         await stampInvoices(companyId, issued.filter((i) => i.status !== 'VOID' || i.exportedAt).map((i) => i.id));
     }
 
-    const csv = [SAGE_DOC_HEADER, ...docs.flatMap(docRows)].join('\n');
+    const csv = [SAGE_DOC_HEADER, ...docs.flatMap((d) => docRows(d, tz))].join('\n');
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="sage-invoices-${new Date().toISOString().split('T')[0]}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="sage-invoices-${localDateString(new Date(), tz)}.csv"`);
     res.status(StatusCodes.OK).send(csv);
 }));
 
@@ -279,16 +289,16 @@ sageExportRouter.post('/sage/invoices/mark-exported', catchAsync(async (req: Req
  */
 sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Response) => {
     const companyId = req.user!.companyId;
-    const { range } = await parseExportQuery(req.query, companyId);
+    const { tz, range } = await parseExportQuery(req.query, companyId);
 
     const paymentSelect = {
-        id: true, amount: true, method: true, status: true, createdAt: true, updatedAt: true, metadata: true,
+        id: true, amount: true, method: true, status: true, paidAt: true, updatedAt: true, metadata: true,
         invoice: { select: { invoiceNumber: true, paymentReference: true, customerName: true, job: { select: { customer: { select: { name: true } } } } } },
     } as const;
     const receipts = await prisma.payment.findMany({
-        where: { companyId, status: { in: ['SUCCEEDED', 'REFUNDED'] }, ...(range ? { createdAt: range } : {}) },
+        where: { companyId, status: { in: ['SUCCEEDED', 'REFUNDED'] }, ...(range ? { paidAt: range } : {}) },
         select: paymentSelect,
-        orderBy: { createdAt: 'asc' },
+        orderBy: { paidAt: 'asc' },
     });
     const reversed = await prisma.payment.findMany({
         where: { companyId, status: 'REFUNDED', ...(range ? { updatedAt: range } : {}) },
@@ -321,7 +331,7 @@ sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Resp
     };
     const row = (p: (typeof receipts)[number], type: 'RECEIPT' | 'REVERSAL', date: Date, sign: 1 | -1) => [
         type,
-        csvDate(date),
+        csvDate(date, tz),
         csvText(p.invoice?.customerName ?? p.invoice?.job?.customer?.name ?? ''),
         csvText(p.invoice?.invoiceNumber),
         csvText(paymentReference(p)),
@@ -330,13 +340,13 @@ sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Resp
     ].join(',');
 
     const rows = [
-        ...receipts.map((p) => row(p, 'RECEIPT', p.createdAt, 1)),
+        ...receipts.map((p) => row(p, 'RECEIPT', p.paidAt, 1)),
         ...reversed
             .filter((p) => !range || ((!range.gte || reversedAt(p) >= range.gte) && (!range.lte || reversedAt(p) <= range.lte)))
             .map((p) => row(p, 'REVERSAL', reversedAt(p), -1)),
         ...refunds.map((r) => [
             'REFUND',
-            csvDate(r.refundedAt),
+            csvDate(r.refundedAt, tz),
             csvText(r.invoice?.customerName ?? r.customer?.name ?? ''),
             csvText(r.invoice?.invoiceNumber),
             csvText(r.reference ?? r.creditNote?.number ?? r.invoice?.invoiceNumber ?? ''),
@@ -347,13 +357,13 @@ sageExportRouter.get('/sage/payments', catchAsync(async (req: Request, res: Resp
 
     const csv = ['Type,Date,CustomerName,InvoiceNumber,Reference,Method,Amount', ...rows].join('\n');
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="sage-receipts-${new Date().toISOString().split('T')[0]}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="sage-receipts-${localDateString(new Date(), tz)}.csv"`);
     res.status(StatusCodes.OK).send(csv);
 }));
 
 sageExportRouter.get('/sage/expenses', catchAsync(async (req: Request, res: Response) => {
     const companyId = req.user!.companyId;
-    const { range, ids, markExported } = await parseExportQuery(req.query, companyId);
+    const { tz, range, ids, markExported } = await parseExportQuery(req.query, companyId);
 
     const expenses = await prisma.expense.findMany({
         where: { companyId, ...(ids ? { id: { in: ids } } : range ? { date: range } : {}) },
@@ -378,7 +388,7 @@ sageExportRouter.get('/sage/expenses', catchAsync(async (req: Request, res: Resp
     // Storage URLs are private (and signed links expire), so only flag that a receipt exists.
     const header = 'Date,Description,Amount,Category,JobTitle,CustomerName,HasReceipt';
     const rows = expenses.map((exp) => [
-        csvDate(exp.date),
+        csvDate(exp.date, tz),
         csvText(exp.description),
         Number(exp.amount).toFixed(2),
         exp.category ?? 'OTHER',
@@ -389,7 +399,7 @@ sageExportRouter.get('/sage/expenses', catchAsync(async (req: Request, res: Resp
 
     const csv = [header, ...rows].join('\n');
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="sage-expenses-${new Date().toISOString().split('T')[0]}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="sage-expenses-${localDateString(new Date(), tz)}.csv"`);
     res.status(StatusCodes.OK).send(csv);
 }));
 
@@ -423,13 +433,13 @@ sageExportRouter.get('/sage/customers', catchAsync(async (req: Request, res: Res
 
     const csv = [header, ...rows].join('\n');
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="sage-customers-${new Date().toISOString().split('T')[0]}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="sage-customers-${localDateString(new Date(), await getCompanyTimezone(companyId))}.csv"`);
     res.status(StatusCodes.OK).send(csv);
 }));
 
 sageExportRouter.get('/sage/job-costing', catchAsync(async (req: Request, res: Response) => {
     const companyId = req.user!.companyId;
-    const { range } = await parseExportQuery(req.query, companyId);
+    const { tz, range } = await parseExportQuery(req.query, companyId);
 
     const where: any = { companyId, deletedAt: null, ...(range ? { createdAt: range } : {}) };
 
@@ -473,7 +483,7 @@ sageExportRouter.get('/sage/job-costing', catchAsync(async (req: Request, res: R
 
     const csv = [header, ...rows].join('\n');
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="sage-job-costing-${new Date().toISOString().split('T')[0]}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="sage-job-costing-${localDateString(new Date(), tz)}.csv"`);
     res.status(StatusCodes.OK).send(csv);
 }));
 
@@ -523,13 +533,24 @@ sageExportRouter.get('/sage/reconciliation', catchAsync(async (req: Request, res
     const modifiedSinceExport: any[] = [];
     const paidAfterExport: any[] = [];
 
+    // A payment can be dated before the export and still be typed in after it, so this goes by when it was recorded.
+    const recorded = await prisma.payment.findMany({
+        where: { companyId, status: 'SUCCEEDED', invoiceId: { in: invoices.filter((i) => i.exportedAt && i.paidAt).map((i) => i.id) } },
+        select: { invoiceId: true, createdAt: true },
+    });
+    const lastRecorded = new Map<string, number>();
+    for (const p of recorded) {
+        lastRecorded.set(p.invoiceId, Math.max(lastRecorded.get(p.invoiceId) ?? 0, p.createdAt.getTime()));
+    }
+
     for (const inv of invoices) {
         if (!inv.exportedAt) {
             notExported.push(view(inv));
             continue;
         }
         const exportedTime = inv.exportedAt.getTime();
-        const paidAfter = inv.paidAt && inv.paidAt.getTime() > exportedTime + MODIFIED_TOLERANCE_MS;
+        const paidAfter =
+            inv.paidAt && Math.max(inv.paidAt.getTime(), lastRecorded.get(inv.id) ?? 0) > exportedTime + MODIFIED_TOLERANCE_MS;
         const modifiedAfter = inv.updatedAt.getTime() > exportedTime + MODIFIED_TOLERANCE_MS;
         if (paidAfter) {
             paidAfterExport.push(view(inv));

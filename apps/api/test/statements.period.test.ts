@@ -67,6 +67,19 @@ describe('POST /statements/build — period boundaries', () => {
         expect(new Date(stored.periodStart).toISOString()).toBe('2026-11-30T22:00:00.000Z');
     });
 
+    it('leaves out payments on an invoice that was never sent', async () => {
+        const payments = vi.spyOn(fakePrisma.payment, 'findMany');
+        await request(app)
+            .post('/statements/build')
+            .set('Authorization', office())
+            .send({ customerId: 'cust_1', periodStart: '2026-12-01', periodEnd: '2026-12-17' });
+        expect(payments).toHaveBeenCalledTimes(2);
+        for (const [args] of payments.mock.calls) {
+            expect(args.where).toMatchObject({ companyId: COMPANY, invoice: { status: { not: 'DRAFT' }, OR: expect.any(Array) } });
+        }
+        payments.mockRestore();
+    });
+
     it.each([
         [{ customerId: 'cust_1', periodStart: 'not-a-date', periodEnd: '2026-12-17' }],
         [{ customerId: 'cust_1', periodStart: '2026-12-01' }],

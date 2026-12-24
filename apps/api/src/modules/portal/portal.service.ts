@@ -551,7 +551,6 @@ export const portalService = {
             select: {
                 id: true,
                 title: true,
-                description: true,
                 status: true,
                 priority: true,
                 scheduledStart: true,
@@ -614,7 +613,12 @@ export const portalService = {
             throw new AppError('This quote has expired. Please contact us for an updated quote.', StatusCodes.CONFLICT);
         }
         if (estimate.status !== 'SENT') {
-            throw new AppError('Estimate cannot be approved', StatusCodes.BAD_REQUEST);
+            throw new AppError(
+                estimate.status === 'APPROVED'
+                    ? 'This quote has already been accepted.'
+                    : 'This quote is no longer open for acceptance. Please contact us.',
+                StatusCodes.BAD_REQUEST
+            );
         }
         if (revision && revision !== toPortalEstimate(estimate).revision) {
             throw new AppError(QUOTE_CHANGED, StatusCodes.CONFLICT);
@@ -641,8 +645,17 @@ export const portalService = {
             select: PORTAL_ESTIMATE_SELECT,
         });
 
-        // Best-effort: let the office know the quote closed. Never block the
-        // customer's approval on a notification failure.
+        // Best-effort: the customer's confirmation and the office alert never block the approval itself.
+        try {
+            await notificationService.notifyCustomer(customerId, companyId, 'ESTIMATE_APPROVED', {
+                estimateId,
+                quoteNumber: quoteRef(estimate),
+                total: Number(estimate.total),
+                viewUrl: `${config.WEB_URL}/portal/${token}?quote=${estimateId}`,
+            });
+        } catch (err) {
+            logger.warn({ estimateId, err: (err as Error).message }, 'Quote approval confirmation not sent');
+        }
         try {
             await notificationService.notifyStaffEstimateDecision(companyId, 'APPROVED', {
                 estimateId,
@@ -669,7 +682,14 @@ export const portalService = {
         });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
         if (estimate.status !== 'SENT') {
-            throw new AppError('Estimate cannot be declined', StatusCodes.BAD_REQUEST);
+            throw new AppError(
+                estimate.status === 'DECLINED'
+                    ? 'This quote has already been declined.'
+                    : estimate.status === 'APPROVED'
+                      ? 'This quote has already been accepted.'
+                      : 'This quote is no longer open. Please contact us.',
+                StatusCodes.BAD_REQUEST
+            );
         }
 
         const updated = await prisma.estimate.update({

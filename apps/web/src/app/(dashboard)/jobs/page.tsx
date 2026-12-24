@@ -27,6 +27,9 @@ import { toast } from "../../../components/ui/use-toast";
 import { JobsBulkBar } from "../../../components/jobs/jobs-bulk-bar";
 import { useAuthStore } from "../../../store/auth";
 import { jobRef } from "../../../lib/doc-numbers";
+import { companyTimeZone } from "../../../lib/calendar-locale";
+import { startOfCompanyDay } from "../../../lib/company-day";
+import { useCompanySettings } from "../../../components/dashboard/technician/use-company-settings";
 
 interface Person {
     id: string;
@@ -61,6 +64,7 @@ interface JobsResponse {
 // the raw enum. UNSCHEDULED, IN_PROGRESS and TO_INVOICE are server-side views.
 const TABS = [
     { value: "ALL", label: "All" },
+    { value: "OPEN", label: "Open" },
     { value: "UNSCHEDULED", label: "Unscheduled" },
     { value: "REQUESTED", label: "Requested" },
     { value: "ASSIGNED", label: "Scheduled" },
@@ -71,7 +75,7 @@ const TABS = [
 ] as const;
 type TabValue = (typeof TABS)[number]["value"];
 // Upcoming work reads best in schedule order; history reads newest first.
-const SCHEDULE_ORDER_TABS: TabValue[] = ["UNSCHEDULED", "REQUESTED", "ASSIGNED", "IN_PROGRESS"];
+const SCHEDULE_ORDER_TABS: TabValue[] = ["OPEN", "UNSCHEDULED", "REQUESTED", "ASSIGNED", "IN_PROGRESS"];
 
 const WHEN_OPTIONS = [
     { value: "", label: "Any date" },
@@ -104,11 +108,9 @@ interface Branch {
     name: string;
 }
 
-/** Local-time window for a date preset, as ISO strings for the API. */
-function whenRange(when: WhenValue): { from?: string; to?: string } {
+/** Window for a date preset, as ISO strings for the API; `today` is the start of the company's day. */
+function whenRange(when: WhenValue, today: Date): { from?: string; to?: string } {
     if (!when) return {};
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
     switch (when) {
         case "today":
             return { from: today.toISOString(), to: addDays(today, 1).toISOString() };
@@ -202,6 +204,8 @@ export default function JobsPage() {
     const whenParam = searchParams.get("when") ?? "";
     const when: WhenValue = WHEN_OPTIONS.some((o) => o.value === whenParam) ? (whenParam as WhenValue) : "";
     const q = searchParams.get("q") ?? "";
+    const { settings } = useCompanySettings();
+    const todayStartMs = startOfCompanyDay(new Date(), companyTimeZone(settings?.regional?.timezone)).getTime();
 
     // Search box is local and pushed to the URL (and the server) after a pause.
     const [queryInput, setQueryInput] = useState(q);
@@ -248,9 +252,9 @@ export default function JobsPage() {
             ...(branchId ? { branchId } : {}),
             ...(techId ? { techId } : {}),
             ...(q ? { q } : {}),
-            ...whenRange(when),
+            ...whenRange(when, new Date(todayStartMs)),
         }),
-        [branchId, techId, q, when]
+        [branchId, techId, q, when, todayStartMs]
     );
     const listParams = (p: number, limit: number) => ({
         ...filterParams,

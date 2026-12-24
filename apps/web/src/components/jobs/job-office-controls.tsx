@@ -20,6 +20,9 @@ import { toast } from "@/components/ui/use-toast";
 import { ReassignDialog } from "@/components/schedule/reassign-dialog";
 import { showScheduleWarnings } from "@/components/schedule/schedule-conflict";
 import { JobTypeSelect } from "@/components/jobs/job-type-select";
+import { ChangedElsewhereNotice } from "@/components/jobs/changed-elsewhere-notice";
+import { NOTIFY_CUSTOMER_LABEL, useNotifyCustomerPreference } from "@/components/schedule/notify-preference";
+import { isChangedElsewhere, mergeLatest } from "@/lib/edit-merge";
 import { isFieldStaff } from "@/lib/utils";
 
 interface Tech {
@@ -49,7 +52,16 @@ interface OfficeJob {
     scheduledStart?: string | null;
     scheduledEnd?: string | null;
     invoice?: { id: string } | null;
+    updatedAt?: string;
 }
+
+const formOf = (job: OfficeJob) => ({
+    title: job.title,
+    description: job.description ?? "",
+    priority: job.priority ?? "MEDIUM",
+    templateId: job.template?.id ?? "",
+});
+type EditForm = ReturnType<typeof formOf>;
 
 const PRIORITIES = ["LOW", "MEDIUM", "HIGH", "EMERGENCY"] as const;
 
@@ -69,16 +81,16 @@ export function JobOfficeControls({
     const [reassignOpen, setReassignOpen] = useState(false);
     const [completeOpen, setCompleteOpen] = useState(false);
 
-    const [editForm, setEditForm] = useState({
-        title: job.title,
-        description: job.description ?? "",
-        priority: (job.priority as string) ?? "MEDIUM",
-        templateId: job.template?.id ?? "",
-        notes: "",
-    });
+    const [editForm, setEditForm] = useState<EditForm>(() => formOf(job));
+    // The job as this form was filled from it, so a save sends and guards only what was changed here.
+    const [loadedJob, setLoadedJob] = useState<OfficeJob>(job);
+    const [officeNote, setOfficeNote] = useState("");
+    const [changedElsewhere, setChangedElsewhere] = useState<string | null>(null);
+    const [theirs, setTheirs] = useState<Partial<EditForm>>({});
     const [cancelReason, setCancelReason] = useState("");
     const [cancelNotifyCustomer, setCancelNotifyCustomer] = useState(true);
     const [reopenReason, setReopenReason] = useState("");
+    const [reopenNotifyCustomer, setReopenNotifyCustomer] = useNotifyCustomerPreference();
     const [completeNote, setCompleteNote] = useState("");
 
     // ADMIN / OFFICE may reopen; cancel is ADMIN / OFFICE / DISPATCHER.
@@ -118,30 +130,85 @@ export function JobOfficeControls({
 
     const saveEdit = useMutation({
         mutationFn: async () => {
-            const res = await api.patch(`/jobs/${job.id}`, {
-                title: editForm.title,
-                description: editForm.description,
-                priority: editForm.priority,
-                ...(editForm.templateId !== (job.template?.id ?? "") ? { templateId: editForm.templateId || null } : {}),
-            });
-            // Jobs have no notes column: an internal note is a JobNote, added
-            // through the notes endpoint and shown in the job's notes list.
-            const note = editForm.notes.trim();
-            if (note) await api.post(`/jobs/${job.id}/notes`, { message: note });
-            return res;
+            const before = formOf(loadedJob);
+            const fields = (Object.keys(before) as (keyof EditForm)[]).filter((f) => editForm[f] !== before[f]);
+            const pick = (from: EditForm) =>
+                Object.fromEntries(fields.map((f) => [f, f === "templateId" ? from[f] || null : from[f]]));
+            if (fields.length > 0) {
+                const res = await api.patch(`/jobs/${job.id}`, {
+                    ...pick(editForm),
+                    loaded: pick(before),
+                    expectedUpdatedAt: loadedJob.updatedAt,
+                });
+                showScheduleWarnings(res);
+                // The note below can still fail; saving again must then not send these fields twice.
+                const saved = res.data?.data?.job;
+                setLoadedJob({
+                    ...loadedJob,
+                    ...editForm,
+                    template: editForm.templateId ? { id: editForm.templateId, name: "" } : null,
+                    updatedAt: saved?.updatedAt ?? loadedJob.updatedAt,
+                });
+            }
+            if (officeNote.trim()) {
+                await api.post(`/jobs/${job.id}/notes`, { message: officeNote.trim(), officeOnly: true });
+            }
         },
-        onSuccess: (res) => {
+        onSuccess: () => {
             toast({ title: "Job updated" });
-            showScheduleWarnings(res);
             setEditOpen(false);
             invalidate();
         },
-        onError: (err: any) =>
+        onError: (err: any) => {
+            if (isChangedElsewhere(err)) {
+                setChangedElsewhere(err.response.data.message);
+                return;
+            }
             toast({
                 title: err?.response?.data?.message || "Could not update the job",
                 variant: "destructive",
-            }),
+            });
+        },
     });
+
+    const loadLatest = useMutation({
+        mutationFn: () => api.get(`/jobs/${job.id}`).then((r) => r.data.data.job as OfficeJob),
+        onSuccess: (latest) => {
+            const merged = mergeLatest(formOf(loadedJob), editForm, formOf(latest));
+            setEditForm(merged.form);
+            setTheirs(merged.theirs);
+            setLoadedJob(latest);
+            setChangedElsewhere(null);
+            invalidate();
+        },
+        onError: () => toast({ title: "Could not load the latest version", variant: "destructive" }),
+    });
+
+    const openEdit = () => {
+        setEditForm(formOf(job));
+        setLoadedJob(job);
+        setOfficeNote("");
+        setChangedElsewhere(null);
+        setTheirs({});
+        setEditOpen(true);
+    };
+
+    const savedValue = (field: keyof EditForm, label?: string) =>
+        theirs[field] === undefined ? null : (
+            <p className="text-xs text-amber-800">
+                Saved by someone else: {label ?? (theirs[field] || "empty")}{" "}
+                <button
+                    type="button"
+                    className="font-semibold underline"
+                    onClick={() => {
+                        setEditForm({ ...editForm, [field]: theirs[field] });
+                        setTheirs({ ...theirs, [field]: undefined });
+                    }}
+                >
+                    Use this
+                </button>
+            </p>
+        );
 
     const cancelJob = useMutation({
         mutationFn: () =>
@@ -164,9 +231,18 @@ export function JobOfficeControls({
     });
 
     const reopenJob = useMutation({
-        mutationFn: () => api.post(`/jobs/${job.id}/reopen`, { reason: reopenReason.trim() }),
-        onSuccess: () => {
-            toast({ title: "Job reopened" });
+        mutationFn: () =>
+            api.post(`/jobs/${job.id}/reopen`, {
+                reason: reopenReason.trim(),
+                ...(isCanceled ? { notifyCustomer: reopenNotifyCustomer } : {}),
+            }),
+        onSuccess: (res) => {
+            const why = res.data?.data?.unscheduledReason as string | null | undefined;
+            toast(
+                why
+                    ? { title: "Job reopened without a time", description: `${why}. Book a new time for it.` }
+                    : { title: "Job reopened" }
+            );
             setReopenOpen(false);
             setReopenReason("");
             invalidate();
@@ -211,16 +287,7 @@ export function JobOfficeControls({
                     variant="outline"
                     size="sm"
                     className="gap-2"
-                    onClick={() => {
-                        setEditForm({
-                            title: job.title,
-                            description: job.description ?? "",
-                            priority: (job.priority as string) ?? "MEDIUM",
-                            templateId: job.template?.id ?? "",
-                            notes: "",
-                        });
-                        setEditOpen(true);
-                    }}
+                    onClick={openEdit}
                 >
                     <Pencil className="h-4 w-4" /> Edit
                 </Button>
@@ -256,11 +323,18 @@ export function JobOfficeControls({
 
             {/* Edit */}
             <Dialog open={editOpen} onOpenChange={setEditOpen}>
-                <DialogContent>
+                <DialogContent className="max-h-[90vh] overflow-y-auto">
                     <DialogHeader>
                         <DialogTitle>Edit job</DialogTitle>
                     </DialogHeader>
                     <div className="space-y-4">
+                        {changedElsewhere && (
+                            <ChangedElsewhereNotice
+                                message={changedElsewhere}
+                                loading={loadLatest.isPending}
+                                onLoadLatest={() => loadLatest.mutate()}
+                            />
+                        )}
                         <div className="space-y-1.5">
                             <Label htmlFor="job-title">Title</Label>
                             <Input
@@ -268,6 +342,7 @@ export function JobOfficeControls({
                                 value={editForm.title}
                                 onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
                             />
+                            {savedValue("title")}
                         </div>
                         <div className="space-y-1.5">
                             <Label htmlFor="job-priority">Priority</Label>
@@ -283,6 +358,7 @@ export function JobOfficeControls({
                                     </option>
                                 ))}
                             </select>
+                            {savedValue("priority", theirs.priority && theirs.priority.charAt(0) + theirs.priority.slice(1).toLowerCase())}
                         </div>
                         <div className="space-y-1.5">
                             <Label htmlFor="job-type">Job type</Label>
@@ -290,9 +366,10 @@ export function JobOfficeControls({
                                 id="job-type"
                                 value={editForm.templateId}
                                 onChange={(templateId) => setEditForm({ ...editForm, templateId })}
-                                current={job.template}
+                                current={loadedJob.template?.name ? loadedJob.template : job.template}
                                 className="h-11 rounded-lg"
                             />
+                            {savedValue("templateId", loadedJob.template?.name || "no job type")}
                             <p className="text-xs text-muted-foreground">
                                 Decides the required forms (such as a CoC) and adds the job type&apos;s checklist items.
                             </p>
@@ -307,6 +384,7 @@ export function JobOfficeControls({
                                     setEditForm({ ...editForm, description: e.target.value })
                                 }
                             />
+                            {savedValue("description")}
                         </div>
                         <div className="space-y-1.5">
                             <Label htmlFor="job-notes">Add an internal note</Label>
@@ -314,8 +392,9 @@ export function JobOfficeControls({
                                 id="job-notes"
                                 rows={2}
                                 placeholder="Optional — visible to the office only"
-                                value={editForm.notes}
-                                onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })}
+                                maxLength={2000}
+                                value={officeNote}
+                                onChange={(e) => setOfficeNote(e.target.value)}
                             />
                         </div>
                     </div>
@@ -440,6 +519,22 @@ export function JobOfficeControls({
                                 onChange={(e) => setReopenReason(e.target.value)}
                             />
                         </div>
+                        {isCanceled && job.scheduledStart && (
+                            <div className="flex items-start justify-between gap-4 rounded-md border p-3">
+                                <div className="space-y-0.5">
+                                    <Label htmlFor="reopen-notify-customer">{NOTIFY_CUSTOMER_LABEL}</Label>
+                                    <p className="text-xs text-muted-foreground">
+                                        The visit gets its old time back if that is still ahead and free. If
+                                        not, the job comes back without a time and nobody is told.
+                                    </p>
+                                </div>
+                                <Switch
+                                    id="reopen-notify-customer"
+                                    checked={reopenNotifyCustomer}
+                                    onCheckedChange={setReopenNotifyCustomer}
+                                />
+                            </div>
+                        )}
                     </div>
                     <DialogFooter>
                         <Button variant="outline" onClick={() => setReopenOpen(false)}>
@@ -456,18 +551,20 @@ export function JobOfficeControls({
             </Dialog>
 
             {/* Reschedule / reassign — reuses the schedule board's dialog */}
-            <ReassignDialog
-                open={reassignOpen}
-                onClose={() => setReassignOpen(false)}
-                jobId={reassignOpen ? job.id : null}
-                currentTechId={job.techId}
-                currentVanId={job.vanId}
-                currentStart={job.scheduledStart}
-                currentEnd={job.scheduledEnd}
-                techs={techs}
-                vans={vans}
-                onReassigned={invalidate}
-            />
+            {reassignOpen && (
+                <ReassignDialog
+                    open
+                    onClose={() => setReassignOpen(false)}
+                    jobId={job.id}
+                    currentTechId={job.techId}
+                    currentVanId={job.vanId}
+                    currentStart={job.scheduledStart}
+                    currentEnd={job.scheduledEnd}
+                    techs={techs}
+                    vans={vans}
+                    onReassigned={invalidate}
+                />
+            )}
         </>
     );
 }

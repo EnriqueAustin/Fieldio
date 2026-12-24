@@ -1,12 +1,15 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { CheckCircle2, ChevronRight, ClipboardCheck, CloudOff, FileDown, FileText, Lock, ShieldCheck } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../../ui/card";
 import { toast } from "../../ui/use-toast";
 import { useAuthStore } from "../../../store/auth";
 import { viewCertificatePdf } from "../../forms/certificate-actions";
+import { formDrafts } from "../../../lib/form-drafts";
+import { sweepFormDrafts } from "../../../lib/offline-mutations";
 import { keptToast, useOnKept } from "./field-send";
 import { FormFillSheet } from "./form-fill-sheet";
 import { SubmittedFormView } from "./submitted-form-view";
@@ -15,6 +18,8 @@ import { getFields, getSchema, isRequiredForThisJob, useJobForms, type FormTempl
 interface FormsCardProps {
     jobId: string;
 }
+
+let swept = false;
 
 /** Work-tab card: on-site forms & CoC for this job. Required-before-completion
  *  forms sort first with a clear status; tap opens the mobile fill sheet. Renders
@@ -26,11 +31,22 @@ export function FormsCard({ jobId }: FormsCardProps) {
     const [viewingId, setViewingId] = useState<string | null>(null);
     const [explainLockedId, setExplainLockedId] = useState<string | null>(null);
 
+    const queryClient = useQueryClient();
+    useEffect(() => {
+        if (swept) return;
+        swept = true;
+        void sweepFormDrafts(queryClient).catch(() => undefined);
+    }, [queryClient]);
+
     // Kept on the phone (no signal, or a read-only account): close the sheet, so a
     // second tap can't queue a second CoC. The queued submission now owns the photos.
     const submitting = useRef<Parameters<typeof forms.submit>[0] | null>(null);
     useOnKept(forms.submitMutation, () => {
-        if (submitting.current) submitting.current.detached = true;
+        const sent = submitting.current;
+        if (sent) {
+            sent.detached = true;
+            void formDrafts.clear({ userId: userId ?? "", jobId, templateId: sent.templateId }).catch(() => undefined);
+        }
         setActive(null);
         keptToast("Form");
     });
@@ -58,7 +74,12 @@ export function FormsCard({ jobId }: FormsCardProps) {
     const handleSubmit = async (payload: { data: Record<string, unknown>; signatureUrl?: string }): Promise<boolean> => {
         if (!active) return false;
         const { id, name } = active;
-        const submission: Parameters<typeof forms.submit>[0] = { jobId, templateId: id, ...payload };
+        const submission: Parameters<typeof forms.submit>[0] = {
+            jobId,
+            templateId: id,
+            correcting: forms.voidedByTemplate.has(id),
+            ...payload,
+        };
         submitting.current = submission;
         try {
             await forms.submit(submission);
@@ -150,7 +171,7 @@ export function FormsCard({ jobId }: FormsCardProps) {
                                 </button>
                                 {locked && !submitted && explainLockedId === t.id && (
                                     <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-                                        This is a Certificate of Compliance, so only a CoC-registered plumber can submit it.
+                                        This is a Certificate of Compliance, so only someone registered to issue them can submit it.
                                         {forms.cocIssuers.length > 0
                                             ? ` On your team that is ${forms.cocIssuers.join(", ")}.`
                                             : " Nobody on your team has been given the permission yet."}{" "}
@@ -190,6 +211,7 @@ export function FormsCard({ jobId }: FormsCardProps) {
 
             {active && (
                 <FormFillSheet
+                    userId={userId ?? ""}
                     template={active}
                     voided={forms.voidedByTemplate.get(active.id)}
                     jobId={jobId}

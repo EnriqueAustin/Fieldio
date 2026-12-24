@@ -3,6 +3,7 @@ import { prisma } from "@fieldio/database";
 import { AppError } from "../../middleware/error";
 import { StatusCodes } from "http-status-codes";
 import { assertOwned } from "../../utils/ownership";
+import { round2 } from "../invoices/invoices.service";
 import { z } from "zod";
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
@@ -261,7 +262,7 @@ export const jobTemplatesService = {
                 description: li.description,
                 quantity: li.quantity,
                 unitPrice: li.unitPrice,
-                total: li.quantity * li.unitPrice,
+                total: round2(li.quantity * li.unitPrice),
                 type: li.type ?? "SERVICE",
               })),
             }

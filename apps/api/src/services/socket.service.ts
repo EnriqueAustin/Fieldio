@@ -23,6 +23,7 @@ export const roleRoom = (companyId: string, role: string) => `role:${companyId}:
 // Events whose payload is money end-to-end: office roles only, nobody else.
 const OFFICE_ONLY_EVENTS = new Set([
     'invoice:paid',
+    'job:site_payment',
     'invoice:dunning_sent',
     'payment:received',
     'inventory:deducted',
@@ -210,6 +211,8 @@ class SocketService {
         }
         if (OFFICE_ONLY_EVENTS.has(event)) return this.emitToOffice(companyId, event, data);
         if (STAFF_ONLY_EVENTS.has(event)) return this.emitToRoles(companyId, STAFF_ROLES, event, data);
+        // An office-only job note: every role room except the technicians'.
+        if (asRecord(data)?.officeOnly === true) return this.emitToRoles(companyId, NON_TECH_ROLES, event, data);
 
         this.emitToOffice(companyId, event, data);
         if (isJobScopedEvent(event) || VAN_INVENTORY_EVENTS.has(event)) {

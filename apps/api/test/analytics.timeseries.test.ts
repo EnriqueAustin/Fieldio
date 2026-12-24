@@ -16,10 +16,10 @@ const now = new Date();
 
 function seed() {
     fakePrisma.invoice.seed([
-        { id: 'inv_1', companyId: COMPANY, total: 1000, status: 'PAID', createdAt: now },
-        { id: 'inv_2', companyId: COMPANY, total: 500, status: 'SENT', createdAt: now },
+        { id: 'inv_1', companyId: COMPANY, subtotal: 1000, total: 1150, status: 'PAID', createdAt: now },
+        { id: 'inv_2', companyId: COMPANY, subtotal: 500, total: 575, status: 'SENT', createdAt: now },
         // DRAFT invoices are excluded from revenue.
-        { id: 'inv_draft', companyId: COMPANY, total: 999, status: 'DRAFT', createdAt: now },
+        { id: 'inv_draft', companyId: COMPANY, subtotal: 999, total: 1148.85, status: 'DRAFT', createdAt: now },
     ]);
     fakePrisma.job.seed([
         { id: 'job_1', companyId: COMPANY, status: 'COMPLETED', createdAt: now },
@@ -47,7 +47,7 @@ describe('GET /analytics/timeseries', () => {
         const report = res.body.data.report;
         expect(Array.isArray(report.weeks)).toBe(true);
 
-        // Only non-draft invoices count towards revenue (1000 + 500).
+        // Only non-draft invoices count towards revenue, ex VAT (1000 + 500).
         const totalRevenue = report.weeks.reduce((s: number, w: any) => s + w.revenue, 0);
         expect(totalRevenue).toBe(1500);
 

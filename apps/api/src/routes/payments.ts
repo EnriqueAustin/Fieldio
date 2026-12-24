@@ -67,6 +67,24 @@ paymentsRouter.post(
     idempotency,
     catchAsync(paymentsController.recordFieldPayment)
 );
+// Money taken on site that waits for the job's invoice.
+paymentsRouter.get(
+    '/jobs/:jobId/site-payments',
+    restrictTo('ADMIN', 'OFFICE', 'DISPATCHER', 'ACCOUNTANT'),
+    catchAsync(paymentsController.listSitePayments)
+);
+paymentsRouter.post(
+    '/jobs/:jobId/site-payments/:id/attach',
+    restrictTo('ADMIN', 'OFFICE'),
+    idempotency,
+    catchAsync(paymentsController.attachSitePayment)
+);
+paymentsRouter.post(
+    '/jobs/:jobId/site-payments/:id/remove',
+    restrictTo('ADMIN', 'OFFICE'),
+    idempotency,
+    catchAsync(paymentsController.removeSitePayment)
+);
 // Reverse a mis-keyed payment. ACCOUNTANT may correct the books too.
 paymentsRouter.post(
     '/:paymentId/reverse',

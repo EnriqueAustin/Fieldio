@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Check, ChevronLeft, Pause } from "lucide-react";
+import { Check, ChevronLeft, Navigation, Pause } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/tabs";
 import { ActiveJobHeader } from "./active-job-header";
 import { WorkTab } from "./work-tab";
@@ -260,7 +260,10 @@ export function JobDetail({
                                         Pause
                                     </>
                                 ) : (
-                                    "On site"
+                                    <>
+                                        {secondary.nextStatus === "EN_ROUTE" && <Navigation className="h-4 w-4" />}
+                                        {secondary.label}
+                                    </>
                                 )}
                             </button>
                         )}

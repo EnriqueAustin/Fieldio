@@ -5,6 +5,7 @@ import { AppError } from '../../middleware/error';
 import { logger } from '../../utils/logger';
 import { signPhotoList } from '../../services/photo-urls';
 import { normalizeCompanySettings } from '../company/company-settings';
+import { resolveSupplierAddress } from '../invoices/invoice-pdf.service';
 import { drawLogo, logoBuffer } from '../../utils/pdf-logo';
 import { formatDateInTimeZone, formatDateTimeInTimeZone, resolveTimeZone } from '../../utils/timezone';
 import { answerForRole, fieldKey, readTemplateSchema, type StoredPhoto, type TemplateSchema } from './form-schema';
@@ -65,7 +66,7 @@ export interface CertificateSource {
     templateName: string;
     /** Live template schema; the submission's snapshot wins when present. */
     liveSchema: unknown;
-    company: { name: string; settings: unknown };
+    company: { name: string; settings: unknown; address?: string | null };
     job: { id: string; title: string } | null;
     customer: { name: string } | null;
     property: { addressLine1: string; addressLine2?: string | null; city: string; state?: string | null; zip?: string | null } | null;
@@ -114,18 +115,27 @@ export function buildCertificateModel(src: CertificateSource, images: ImageMap):
     const registeredPerson = answerForRole(schema, answers, 'registeredPerson');
 
     const contact = settings.contact ?? {};
+    const vatNumber = settings.billing?.taxNumber?.trim();
     const companyLines = [
+        src.company.address ?? null,
         settings.billing?.companyRegistrationNumber ? `Reg no: ${settings.billing.companyRegistrationNumber}` : null,
+        vatNumber ? `VAT no: ${vatNumber}` : null,
         contact.phone ? String(contact.phone) : null,
         contact.email ? String(contact.email) : null,
         contact.website ? String(contact.website) : null,
     ].filter((l): l is string => Boolean(l));
 
+    const workDateIndex = schema.fields.findIndex((f) => f.type === 'date' && f.noFuture);
+    const workDate = workDateIndex >= 0 ? answers[fieldKey(schema.fields[workDateIndex], workDateIndex)] : null;
+
     const details: CertificateModel['details'] = [
         { label: 'Customer', value: src.customer?.name ?? '—' },
         { label: 'Site address', value: formatAddress(src.property) },
         { label: 'Job reference', value: src.job ? `${jobReference(src.job.id)} · ${src.job.title}` : '—' },
-        { label: 'Date', value: formatDateTimeInTimeZone(src.submission.createdAt, tz, locale) },
+        ...(typeof workDate === 'string' && workDate
+            ? [{ label: schema.fields[workDateIndex].label, value: formatDateInTimeZone(`${workDate}T12:00:00Z`, 'UTC', locale) }]
+            : []),
+        { label: 'Submitted', value: formatDateTimeInTimeZone(src.submission.createdAt, tz, locale) },
     ];
 
     const sections: CertificateSection[] = [];
@@ -321,15 +331,20 @@ const CONTENT_BOTTOM = 770;
 // Height of the closing "Issued by" block; the last item keeps this much room
 // so the block never lands alone on an otherwise empty page.
 const ISSUED_BY_HEIGHT = 70;
+// An answer taller than this may be split over two pages.
+const FLOW_HEIGHT = 120;
 const INK = '#0f172a';
 const MUTED = '#64748b';
 const RULE = '#e2e8f0';
 
 // The built-in PDF fonts only cover WinAnsi; map the symbols our templates use.
-function pdfText(s: string): string {
+export function pdfText(s: string): string {
     return s
         .replace(/Ω/g, 'ohm')
         .replace(/[→]/g, '->')
+        .replace(/≤/g, '<=')
+        .replace(/≥/g, '>=')
+        .replace(/−/g, '-')
         .replace(/[✓✔]/g, 'Yes')
         .replace(/[^\x09\x0a\x0d\x20-\x7e\xa0-\xff€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]/g, '?');
 }
@@ -416,13 +431,15 @@ export function renderCertificatePdf(model: CertificateModel): Promise<Buffer> {
                 doc.heightOfString(pdfText(label), { width: labelW }),
                 doc.heightOfString(pdfText(value), { width: valueW }),
             );
-            ensureSpace(h + 6 + tailReserve);
+            // A long answer runs on over the page break; moved whole, it would leave this page mostly blank.
+            const flows = h > FLOW_HEIGHT;
+            ensureSpace(flows ? 24 : h + 6 + tailReserve);
             const y = doc.y;
             doc.fillColor(MUTED).text(pdfText(label), LEFT, y, { width: labelW });
             doc.font(tone ? 'Helvetica-Bold' : 'Helvetica')
                 .fillColor(tone === 'fail' ? '#b91c1c' : tone === 'pass' ? '#047857' : INK)
                 .text(pdfText(value), LEFT + labelW + 10, y, { width: valueW });
-            doc.y = y + h + 5;
+            doc.y = flows ? doc.y + 5 : y + h + 5;
         };
 
         const drawTable = (label: string, columns: string[], rows: string[][]) => {
@@ -637,12 +654,13 @@ export async function loadCertificateSource(submissionId: string, companyId: str
             : Promise.resolve(null),
     ]);
 
+    const address = await resolveSupplierAddress({ companyId }, company?.settings);
     const source: CertificateSource = {
         submission,
         replaced,
         templateName: template?.name ?? 'Form',
         liveSchema: template?.schema ?? {},
-        company: { name: company?.name ?? '', settings: company?.settings ?? null },
+        company: { name: company?.name ?? '', settings: company?.settings ?? null, address },
         job: job ? { id: job.id, title: job.title } : null,
         customer: customer ? { name: customer.name } : null,
         property,

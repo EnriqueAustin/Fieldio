@@ -46,7 +46,7 @@ interface JobDetail {
   }>;
 }
 
-const STATUS_TEXT: Record<string, string> = {
+export const STATUS_TEXT: Record<string, string> = {
   REQUESTED: "Requested",
   ASSIGNED: "Booked",
   EN_ROUTE: "On the way",

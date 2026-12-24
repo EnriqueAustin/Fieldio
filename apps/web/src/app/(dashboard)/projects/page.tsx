@@ -61,6 +61,7 @@ export default function ProjectsPage() {
     });
 
     const createProject = useMutation({
+        meta: { inlineError: true },
         mutationFn: (payload: typeof form) =>
             api.post('/projects', {
                 name: payload.name.trim(),

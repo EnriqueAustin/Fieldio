@@ -5,7 +5,7 @@ import { emailService } from '../../services/notifications/email.service';
 import { smsService } from '../../services/notifications/sms.service';
 import { whatsappService } from '../../services/notifications/whatsapp.service';
 import { moneyFormatter } from '../../services/notifications/notification.service';
-import { formatDateInTimeZone } from '../../utils/timezone';
+import { formatDateInTimeZone, timezoneFromSettings, zonedParts } from '../../utils/timezone';
 import { paymentsService } from '../payments/payments.service';
 import { socketService } from '../../services/socket.service';
 import { interpolate } from '../notifications/notification-templates';
@@ -37,6 +37,14 @@ const DEFAULT_RULES = [
 // Hourly sweeps would otherwise fire every step of a long-overdue invoice within hours.
 const MIN_DAYS_BETWEEN_REMINDERS = 5;
 const DAY_MS = 86_400_000;
+
+// Nobody is chased for money at night or on a Sunday.
+const SEND_FROM_HOUR = 8;
+const SEND_UNTIL_HOUR = 18;
+const maySendNow = (tz: string) => {
+    const { hour, weekday } = zonedParts(new Date(), tz);
+    return weekday !== 0 && hour >= SEND_FROM_HOUR && hour < SEND_UNTIL_HOUR;
+};
 
 type Recipient = { email: string | null; phone: string | null };
 
@@ -130,7 +138,9 @@ export const dunningService = {
     /**
      * Sends due reminders and escalates dunningLevel. Escalates one rule at a time
      * (never jumps straight to the last rule) and waits MIN_DAYS_BETWEEN_REMINDERS
-     * between messages. `onlyCompanyId` limits a manual run to the caller's company.
+     * between messages. Outside sending hours a company is skipped untouched, so its
+     * reminders go out on the next sweep that falls inside them. `onlyCompanyId` limits
+     * a manual run to the caller's company.
      */
     runSweep: async (onlyCompanyId?: string) => {
         const now = new Date();
@@ -139,8 +149,10 @@ export const dunningService = {
             select: { id: true, settings: true },
         });
         const enabled = companies.filter((c) => normalizeCompanySettings(c.settings).modules.dunning);
-        const enabledIds = enabled.map((c) => c.id);
-        if (enabledIds.length === 0) return { sent: 0, scanned: 0, failed: 0, enabled: false };
+        if (enabled.length === 0) return { sent: 0, scanned: 0, failed: 0, enabled: false, quietHours: false };
+        const zoneFor = new Map(enabled.map((c) => [c.id, timezoneFromSettings(c.settings)]));
+        const enabledIds = enabled.map((c) => c.id).filter((id) => maySendNow(zoneFor.get(id)!));
+        if (enabledIds.length === 0) return { sent: 0, scanned: 0, failed: 0, enabled: true, quietHours: true };
         const waLive = new Map(
             enabled.map((c) => [c.id, normalizeCompanySettings(c.settings).integrations.whatsapp.enabled])
         );
@@ -171,7 +183,8 @@ export const dunningService = {
         let sent = 0;
         let failed = 0;
         for (const inv of invoices) {
-            if (!inv.job) continue;
+            // A long sweep can run past closing time.
+            if (!inv.job || !maySendNow(zoneFor.get(inv.companyId)!)) continue;
             if (inv.dunningLastSentAt && now.getTime() - new Date(inv.dunningLastSentAt).getTime() < MIN_DAYS_BETWEEN_REMINDERS * DAY_MS) {
                 continue;
             }
@@ -193,7 +206,7 @@ export const dunningService = {
                 const number = inv.invoiceNumber || inv.id.slice(0, 8);
                 const total = money(inv.total);
                 const balance = money(inv.balance ?? inv.total);
-                const dueDate = formatDateInTimeZone(inv.dueDate!);
+                const dueDate = formatDateInTimeZone(inv.dueDate!, zoneFor.get(inv.companyId));
                 const vars = {
                     name: inv.job.customer.name,
                     number,
@@ -275,7 +288,7 @@ export const dunningService = {
             }
         }
         logger.info({ sent, failed, scanned: invoices.length }, 'Dunning sweep complete');
-        return { sent, failed, scanned: invoices.length, enabled: true };
+        return { sent, failed, scanned: invoices.length, enabled: true, quietHours: false };
     },
 };
 

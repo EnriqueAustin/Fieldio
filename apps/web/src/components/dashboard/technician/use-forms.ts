@@ -122,7 +122,7 @@ export function useJobForms(jobId: string | null | undefined) {
         gcTime: FORMS_GC_TIME,
     });
 
-    const submitMutation = useMutation<unknown, any, { jobId: string; templateId: string; data: Record<string, unknown>; signatureUrl?: string; detached?: boolean }>({
+    const submitMutation = useMutation<unknown, any, { jobId: string; templateId: string; data: Record<string, unknown>; signatureUrl?: string; detached?: boolean; correcting?: boolean }>({
         mutationKey: OFFLINE_KEYS.formSubmit,
         onError: refusedToast("Form not submitted", "Please try again."),
     });
@@ -173,7 +173,7 @@ export function useJobForms(jobId: string | null | undefined) {
         cocIssuers,
         requiredPending,
         hasForms,
-        submit: (vars: { jobId: string; templateId: string; data: Record<string, unknown>; signatureUrl?: string; detached?: boolean }) =>
+        submit: (vars: { jobId: string; templateId: string; data: Record<string, unknown>; signatureUrl?: string; detached?: boolean; correcting?: boolean }) =>
             submitMutation.mutateAsync(vars),
         submitMutation,
         isSubmitting: isSending(submitMutation),

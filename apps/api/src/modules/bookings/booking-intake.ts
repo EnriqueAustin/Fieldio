@@ -53,9 +53,14 @@ function namesOverlap(a?: string | null, b?: string | null) {
   return nameTokens(b).some((t) => x.has(t));
 }
 
+const mostRecentlyUpdated = <T extends { updatedAt?: Date | null }>(rows: T[]) =>
+  [...rows].sort((a, b) => (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0));
+
 /**
  * The booking's customer: the one already linked, a live customer with the
- * same email or phone and an overlapping name, or a new one.
+ * same email or phone and an overlapping name (the most recently updated when
+ * several match), or a new one. An archived customer is never reused; a repeat
+ * customer who only exists archived gets a fresh record.
  */
 export async function resolveBookingCustomer(
   tx: Prisma.TransactionClient,
@@ -69,7 +74,12 @@ export async function resolveBookingCustomer(
 ) {
   if (booking.customerId) {
     const linked = await tx.customer.findFirst({
-      where: { id: booking.customerId, companyId, deletedAt: null },
+      where: {
+        id: booking.customerId,
+        companyId,
+        deletedAt: null,
+        status: { not: "ARCHIVED" },
+      },
     });
     if (linked) return linked;
   }
@@ -79,11 +89,12 @@ export async function resolveBookingCustomer(
       where: {
         companyId,
         deletedAt: null,
+        status: { not: "ARCHIVED" },
         email: { equals: email, mode: "insensitive" },
       },
       take: 10,
     });
-    const match = byEmail.find((c) => namesOverlap(c.name, booking.name));
+    const match = mostRecentlyUpdated(byEmail).find((c) => namesOverlap(c.name, booking.name));
     if (match) return match;
   }
   const tail = digits(booking.phone).slice(-9);
@@ -94,11 +105,12 @@ export async function resolveBookingCustomer(
       where: {
         companyId,
         deletedAt: null,
+        status: { not: "ARCHIVED" },
         phone: { contains: tail.slice(-4) },
       },
       take: 50,
     });
-    const match = candidates.find(
+    const match = mostRecentlyUpdated(candidates).find(
       (c) =>
         samePhone(c.phone, booking.phone) && namesOverlap(c.name, booking.name),
     );

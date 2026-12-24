@@ -88,14 +88,11 @@ export default function BookPage() {
             dayName: new Intl.DateTimeFormat('en-ZA', { timeZone: tz, weekday: 'short' }),
             dayNum: new Intl.DateTimeFormat('en-ZA', { timeZone: tz, day: 'numeric', month: 'short' }),
             time: new Intl.DateTimeFormat('en-ZA', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }),
-            long: new Intl.DateTimeFormat('en-ZA', {
+            longDay: new Intl.DateTimeFormat('en-ZA', {
                 timeZone: tz,
                 weekday: 'long',
                 day: 'numeric',
                 month: 'long',
-                hour: '2-digit',
-                minute: '2-digit',
-                hour12: false,
             }),
         }),
         [tz]
@@ -173,7 +170,11 @@ export default function BookPage() {
                 void loadWindows();
             }
             if (data.status !== 'success') throw new Error(data.message ?? 'Something went wrong. Please try again.');
-            setDone({ when: chosen ? fmt.long.format(new Date(chosen.start)) : null });
+            setDone({
+                when: chosen
+                    ? `${fmt.longDay.format(new Date(chosen.start))}, between ${fmt.time.format(new Date(chosen.start))} and ${fmt.time.format(new Date(chosen.end))}`
+                    : null,
+            });
         } catch (err: any) {
             setError(err.message);
             // Tokens are single-use, so any retry needs a fresh check.

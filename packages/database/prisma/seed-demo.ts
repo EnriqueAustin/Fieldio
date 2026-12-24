@@ -456,7 +456,7 @@ async function main() {
   await chunk(timeRows, (d) => prisma.timeEntry.createMany({ data: d }));
   await chunk(expenseRows, (d) => prisma.expense.createMany({ data: d }));
   await chunk(invoiceRows, (d) => prisma.invoice.createMany({ data: d }));
-  await chunk(paymentRows, (d) => prisma.payment.createMany({ data: d }));
+  await chunk(paymentRows.map((p) => ({ ...p, paidAt: p.createdAt })), (d) => prisma.payment.createMany({ data: d }));
   await chunk(estimateRows, (d) => prisma.estimate.createMany({ data: d }));
   await chunk(noteRows, (d) => prisma.customerNote.createMany({ data: d }));
 

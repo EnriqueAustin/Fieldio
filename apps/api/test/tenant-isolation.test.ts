@@ -75,7 +75,7 @@ beforeEach(() => {
         db.propertyAsset.seed([{ id: ids.asset, companyId, manufacturer: null }]);
         db.job.seed([{ id: ids.job, companyId, customerId: ids.customer }]);
         db.estimate.seed([{ id: ids.estimate, companyId }]);
-        db.invoice.seed([{ id: ids.invoice, companyId, jobId: ids.job }]);
+        db.invoice.seed([{ id: ids.invoice, companyId, jobId: ids.job, status: 'SENT', total: 1000, balance: 1000 }]);
         db.user.seed([{ id: ids.user, companyId, role: 'TECHNICIAN', status: 'ACTIVE' }]);
         db.van.seed([{ id: ids.van, companyId, name: 'Van', active: true }]);
         db.inventoryItem.seed([{ id: ids.item, companyId, name: 'Pipe', quantity: 1 }]);

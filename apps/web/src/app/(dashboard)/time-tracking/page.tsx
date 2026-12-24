@@ -18,7 +18,7 @@ import {
     Table, TableBody, TableCell, TableHead,
     TableHeader, TableRow
 } from '@/components/ui/table';
-import { cn, displayName, formatTime, formatDateTime, isFieldStaff } from '@/lib/utils';
+import { cn, displayName, formatTime, formatDate, formatDateTime, isFieldStaff } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth';
 import api from '@/lib/api';
 import { MyHours } from './my-hours';
@@ -31,6 +31,8 @@ type TimeEntry = {
     endTime?: string;
     duration?: number;
     description?: string;
+    /** The clock was forgotten or cut short, so its end time is an assumption. */
+    needsReview?: boolean;
     user?: { id: string; firstName?: string | null; lastName?: string | null; email: string };
     job?: { id?: string; title: string };
 };
@@ -67,6 +69,10 @@ function toLocalInput(iso?: string): string {
     const pad = (n: number) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
+
+// The date is shown when an entry runs past midnight.
+const endLabel = (start: string, end: string) =>
+    formatDate(start) === formatDate(end) ? formatTime(end) : formatDateTime(end);
 
 // datetime-local value -> ISO (UTC) for the API (z.string().datetime()).
 function localInputToIso(value: string): string {
@@ -355,9 +361,18 @@ function OfficeTimesheet() {
                                                 </TableCell>
                                                 <TableCell className="whitespace-nowrap text-sm">
                                                     {entry.endTime
-                                                        ? formatTime(entry.endTime)
+                                                        ? endLabel(entry.startTime, entry.endTime)
                                                         : <LiveTimer startTime={entry.startTime} />
                                                     }
+                                                    {entry.needsReview && (
+                                                        <Badge
+                                                            variant="outline"
+                                                            title={entry.description}
+                                                            className="ml-2 border-amber-200 bg-amber-50 text-amber-800"
+                                                        >
+                                                            Check this
+                                                        </Badge>
+                                                    )}
                                                 </TableCell>
                                                 <TableCell className="font-mono text-sm">
                                                     {formatDuration(entry.duration)}
@@ -436,8 +451,9 @@ function EditEntryDialog({
     const save = useMutation({
         mutationFn: () =>
             api.patch(`/time-tracking/${entry.id}`, {
-                startTime: start ? localInputToIso(start) : undefined,
-                endTime: end ? localInputToIso(end) : undefined,
+                // The inputs drop the seconds, so an untouched time is left out to keep it exact.
+                startTime: start && start !== toLocalInput(entry.startTime) ? localInputToIso(start) : undefined,
+                endTime: end && end !== toLocalInput(entry.endTime) ? localInputToIso(end) : undefined,
                 jobId: jobId || undefined,
                 reason,
             }),
@@ -455,6 +471,12 @@ function EditEntryDialog({
                     </DialogDescription>
                 </DialogHeader>
                 <div className="space-y-3">
+                    {entry.needsReview && (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                            <p>The end time is assumed. Confirm or correct it.</p>
+                            {entry.description && <p className="mt-1 text-xs">{entry.description}</p>}
+                        </div>
+                    )}
                     <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1">
                             <Label className="text-xs">Start</Label>

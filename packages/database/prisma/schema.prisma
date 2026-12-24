@@ -90,6 +90,7 @@ model Company {
   KpiSnapshot           KpiSnapshot[]
   PushSubscription      PushSubscription[]
   refunds               Refund[]
+  sitePayments          SitePayment[]
 }
 
 enum UserRole {
@@ -175,6 +176,7 @@ model User {
   smsAuthored           SmsMessage[]
   callsHandled          CallLog[]
   refundsRecorded       Refund[]
+  sitePayments          SitePayment[]
 
   @@index([companyId])
   @@index([branchId])
@@ -448,7 +450,7 @@ model Job {
   checklist                JobChecklist[]
   estimate                 Estimate?
   invoice                  Invoice?
-  voidedInvoices           Invoice[]                @relation("VoidedInvoices")
+  voidedInvoices           Invoice[]                 @relation("VoidedInvoices")
   expenses                 Expense[]
   photos                   JobPhoto[]
   signatures               JobSignature[]
@@ -458,6 +460,7 @@ model Job {
   TimeEntry                TimeEntry[]
   permits                  Permit[]
   subcontractorAssignments SubcontractorAssignment[]
+  sitePayments             SitePayment[]
 
   @@unique([companyId, number])
   @@index([companyId])
@@ -712,15 +715,53 @@ model Payment {
   stripeChargeId        String?
   failureReason         String?
   metadata              Json?
+  // When the money was received; createdAt is when it was typed in.
+  paidAt                DateTime      @default(now())
   createdAt             DateTime      @default(now())
   updatedAt             DateTime      @updatedAt
 
-  company Company  @relation(fields: [companyId], references: [id])
-  invoice Invoice  @relation(fields: [invoiceId], references: [id])
-  refunds Refund[]
+  company     Company      @relation(fields: [companyId], references: [id])
+  invoice     Invoice      @relation(fields: [invoiceId], references: [id])
+  refunds     Refund[]
+  sitePayment SitePayment?
 
   @@index([invoiceId])
-  @@index([companyId])
+  @@index([companyId, paidAt])
+}
+
+enum SitePaymentMethod {
+  CASH
+  EFT
+  CARD_MACHINE
+}
+
+// Money taken on site for a job that cannot be invoiced yet. It becomes a Payment
+// once the job has an invoice; until then it only exists here.
+model SitePayment {
+  id            String            @id @default(uuid())
+  companyId     String
+  jobId         String
+  // Null when "paid in full" was recorded without an amount.
+  amount        Decimal?
+  method        SitePaymentMethod
+  reference     String?
+  takenAt       DateTime
+  recordedById  String
+  // Why it could not be added to the invoice.
+  note          String?
+  paymentId     String?           @unique
+  attachedAt    DateTime?
+  removedAt     DateTime?
+  removedById   String?
+  removedReason String?
+  createdAt     DateTime          @default(now())
+
+  company    Company  @relation(fields: [companyId], references: [id])
+  job        Job      @relation(fields: [jobId], references: [id])
+  recordedBy User     @relation(fields: [recordedById], references: [id])
+  payment    Payment? @relation(fields: [paymentId], references: [id])
+
+  @@index([companyId, jobId])
 }
 
 // Money handed back to a customer, against a payment or unused credit. The payment
@@ -842,6 +883,8 @@ model AuditLog {
   entityId   String
   entityType String
   metadata   Json?
+  // Job notes only: never sent to technicians.
+  officeOnly Boolean  @default(false)
   createdAt  DateTime @default(now())
 
   company Company @relation(fields: [companyId], references: [id])
@@ -1121,7 +1164,7 @@ model DigitalFormTemplate {
 }
 
 model DigitalFormSubmission {
-  id              String   @id @default(uuid())
+  id              String    @id @default(uuid())
   companyId       String
   templateId      String
   jobId           String?
@@ -1136,8 +1179,8 @@ model DigitalFormSubmission {
   voidReason      String?
   voidedById      String?
   replacesId      String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   company       Company             @relation(fields: [companyId], references: [id])
   template      DigitalFormTemplate @relation(fields: [templateId], references: [id])
@@ -1229,6 +1272,8 @@ model TimeEntry {
   endTime     DateTime?
   duration    Int? // Duration in seconds
   description String?
+  // The end time is assumed (the clock ran past the cap); the office has to check it.
+  needsReview Boolean       @default(false)
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 

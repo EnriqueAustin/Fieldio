@@ -45,6 +45,8 @@ import { JobChecklistCard } from "@/components/jobs/job-checklist-card";
 import { jobRef } from "@/lib/doc-numbers";
 import { JobNextStep } from "@/components/jobs/job-next-step";
 import { JobQuoteRequestBanner } from "@/components/jobs/quote-requests";
+import { SitePaymentsBanner } from "@/components/jobs/site-payments-banner";
+import { linesLocked } from "@/components/jobs/lines-locked";
 import { CertificatesSection } from "@/components/forms/certificates-section";
 import {
     Dialog,
@@ -57,7 +59,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { cn, displayName, formatZAR, initialOf } from "@/lib/utils";
+import { apiMessage, cn, displayName, formatZAR, initialOf } from "@/lib/utils";
+import { JobLineItemRow } from "@/components/jobs/job-line-item-row";
+import { useCompanyPlan } from "@/lib/use-company-plan";
 import { toast } from "@/components/ui/use-toast";
 
 interface LineItem {
@@ -109,6 +113,8 @@ interface JobNote {
     id: string;
     message: string;
     kind?: "internal_note" | "pause_reason" | "quote_request";
+    /** Left out for technicians, who never get these notes. */
+    officeOnly?: boolean;
     createdAt: string;
     author?: { name?: string | null } | null;
 }
@@ -144,6 +150,7 @@ interface Job {
     signatures?: JobSignature[];
     notes?: JobNote[];
     costSummary?: CostSummary | null;
+    updatedAt?: string;
 }
 
 interface Expense {
@@ -200,45 +207,22 @@ export default function JobDetailPage() {
 
     const addLineItem = async () => {
         if (!job) return;
-        await api.post(`/jobs/${job.id}/line-items`, {
-            name: newLineItem.name,
-            description: newLineItem.description || undefined,
-            quantity: newLineItem.quantity,
-            unitPrice: parseFloat(newLineItem.unitPrice),
-            type: newLineItem.type,
-            priceBookItemId: newLineItem.priceBookItemId || undefined,
-        });
+        try {
+            await api.post(`/jobs/${job.id}/line-items`, {
+                name: newLineItem.name,
+                description: newLineItem.description || undefined,
+                quantity: newLineItem.quantity,
+                unitPrice: parseFloat(newLineItem.unitPrice),
+                type: newLineItem.type,
+                priceBookItemId: newLineItem.priceBookItemId || undefined,
+            });
+        } catch (err) {
+            toast({ title: "Line item not added", description: apiMessage(err, "Please try again."), variant: "destructive" });
+            return;
+        }
         setIsLineItemDialogOpen(false);
         setNewLineItem({ name: "", description: "", quantity: 1, unitPrice: "", type: "SERVICE", priceBookItemId: "" });
         setPriceBookSearch("");
-        fetchJob();
-    };
-
-    const [linePrices, setLinePrices] = useState<Record<string, string>>({});
-    const [savingPriceId, setSavingPriceId] = useState<string | null>(null);
-    const priceLineItem = async (itemId: string) => {
-        if (!job) return;
-        const unitPrice = parseFloat(linePrices[itemId] ?? "");
-        if (!Number.isFinite(unitPrice) || unitPrice < 0) return;
-        setSavingPriceId(itemId);
-        try {
-            await api.patch(`/jobs/${job.id}/line-items/${itemId}`, { unitPrice });
-            setLinePrices(({ [itemId]: _done, ...rest }) => rest);
-            fetchJob();
-        } catch (err: any) {
-            toast({
-                title: "Price not saved",
-                description: err?.response?.data?.message ?? "Please try again.",
-                variant: "destructive",
-            });
-        } finally {
-            setSavingPriceId(null);
-        }
-    };
-
-    const removeLineItem = async (itemId: string) => {
-        if (!job || !confirm("Remove this line item?")) return;
-        await api.delete(`/jobs/${job.id}/line-items/${itemId}`);
         fetchJob();
     };
 
@@ -284,7 +268,9 @@ export default function JobDetailPage() {
     const isOffice = !!role && role !== "TECHNICIAN";
     // Mirrors the API: only these roles may add, flag or remove checklist items.
     const canManageChecklist = role === "ADMIN" || role === "OFFICE" || role === "DISPATCHER";
-    const canPriceLines = role === "ADMIN" || role === "OFFICE" || role === "DISPATCHER";
+    const planQuery = useCompanyPlan();
+    const canEditLines =
+        (role === "ADMIN" || role === "OFFICE" || role === "DISPATCHER") && planQuery.data?.readOnly !== true;
 
     const expensesQuery = useQuery<Expense[]>({
         queryKey: ["job-expenses", id],
@@ -307,7 +293,10 @@ export default function JobDetailPage() {
     const photos = photosQuery.data ?? [];
     const { data: documents = [] } = useJobDocuments(isOffice ? (id as string) : undefined);
 
-    const fetchJob = () => queryClient.invalidateQueries({ queryKey: ["job", id] });
+    const fetchJob = () => {
+        void queryClient.invalidateQueries({ queryKey: ["job-site-payments", id] });
+        return queryClient.invalidateQueries({ queryKey: ["job", id] });
+    };
     const fetchExpenses = () => queryClient.invalidateQueries({ queryKey: ["job-expenses", id] });
     const fetchPhotos = () => queryClient.invalidateQueries({ queryKey: ["job-photos", id] });
     const [photoTag, setPhotoTag] = useState<PhotoTag | null>(null);
@@ -570,6 +559,7 @@ export default function JobDetailPage() {
                                 scheduledStart: job.scheduledStart,
                                 scheduledEnd: job.scheduledEnd,
                                 invoice: job.invoice ? { id: job.invoice.id } : null,
+                                updatedAt: job.updatedAt,
                             }}
                             role={role!}
                             onChanged={fetchJob}
@@ -627,6 +617,14 @@ export default function JobDetailPage() {
             {/* Content */}
             <div className="grid lg:grid-cols-3 gap-6">
                 <div className="min-w-0 lg:col-span-2 space-y-4">
+                    {role && ["ADMIN", "OFFICE", "DISPATCHER", "ACCOUNTANT"].includes(role) && (
+                        <SitePaymentsBanner
+                            jobId={job.id}
+                            hasInvoice={!!job.invoice && job.invoice.status !== "VOID"}
+                            canceled={job.status === "CANCELED"}
+                            canEdit={role === "ADMIN" || role === "OFFICE"}
+                        />
+                    )}
                     {isOffice && <JobQuoteRequestBanner jobId={job.id} />}
                     <Tabs defaultValue="overview">
                         <TabsList className="max-w-full justify-start overflow-x-auto bg-slate-100/70">
@@ -776,6 +774,11 @@ export default function JobDetailPage() {
                                                     {n.kind === "quote_request" && (
                                                         <span className="mb-1 inline-block rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
                                                             Quote requested from site
+                                                        </span>
+                                                    )}
+                                                    {n.officeOnly && (
+                                                        <span className="mb-1 inline-block rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200">
+                                                            Office only
                                                         </span>
                                                     )}
                                                     <p className="text-sm whitespace-pre-line">{n.message}</p>
@@ -937,71 +940,14 @@ export default function JobDetailPage() {
                                     ) : (
                                         <div className="space-y-1">
                                             {job.lineItems.map((item) => (
-                                                <div
+                                                <JobLineItemRow
                                                     key={item.id}
-                                                    className="flex items-center justify-between p-3 rounded-lg hover:bg-slate-50 group"
-                                                >
-                                                    <div className="flex items-center gap-3 min-w-0">
-                                                        <div className="icon-tile h-9 w-9 bg-slate-100 text-slate-600">
-                                                            {lineItemTypeIcon(item.type)}
-                                                        </div>
-                                                        <div className="min-w-0">
-                                                            <div className="flex items-center gap-2">
-                                                                <span className="font-medium text-sm truncate">{item.name}</span>
-                                                                {item.needsPricing && (
-                                                                    <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
-                                                                        Needs price
-                                                                    </span>
-                                                                )}
-                                                            </div>
-                                                            <div className="text-xs text-muted-foreground">
-                                                                {item.quantity} × {formatZAR(item.unitPrice)} · {item.type.toLowerCase()}
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                    <div className="flex items-center gap-3">
-                                                        {item.needsPricing && canPriceLines && (
-                                                            <form
-                                                                className="flex items-center gap-1.5"
-                                                                onSubmit={(e) => {
-                                                                    e.preventDefault();
-                                                                    priceLineItem(item.id);
-                                                                }}
-                                                            >
-                                                                <Label htmlFor={`price-${item.id}`} className="sr-only">
-                                                                    Unit price for {item.name}
-                                                                </Label>
-                                                                <Input
-                                                                    id={`price-${item.id}`}
-                                                                    type="number"
-                                                                    inputMode="decimal"
-                                                                    min={0}
-                                                                    step="0.01"
-                                                                    placeholder="Unit R"
-                                                                    value={linePrices[item.id] ?? ""}
-                                                                    onChange={(e) => setLinePrices((p) => ({ ...p, [item.id]: e.target.value }))}
-                                                                    className="h-9 w-24"
-                                                                />
-                                                                <Button
-                                                                    type="submit"
-                                                                    size="sm"
-                                                                    disabled={savingPriceId === item.id || !linePrices[item.id]}
-                                                                >
-                                                                    Save
-                                                                </Button>
-                                                            </form>
-                                                        )}
-                                                        <div className="font-medium text-sm">
-                                                            {formatZAR(item.total)}
-                                                        </div>
-                                                        <button
-                                                            onClick={() => removeLineItem(item.id)}
-                                                            className="opacity-0 group-hover:opacity-100 transition text-rose-500 hover:text-rose-600"
-                                                        >
-                                                            <Trash2 className="h-4 w-4" />
-                                                        </button>
-                                                    </div>
-                                                </div>
+                                                    jobId={job.id}
+                                                    item={item}
+                                                    icon={lineItemTypeIcon(item.type)}
+                                                    editable={canEditLines && !linesLocked(job.invoice)}
+                                                    onChanged={fetchJob}
+                                                />
                                             ))}
                                             <div className="flex justify-between p-3 pt-4 border-t border-border/60 mt-2">
                                                 <span className="font-semibold text-sm">Subtotal</span>

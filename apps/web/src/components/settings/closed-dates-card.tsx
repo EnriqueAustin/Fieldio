@@ -21,6 +21,7 @@ export function ClosedDatesCard() {
     const alreadyListed = closedDates.some((c) => c.date === date);
 
     const save = useMutation({
+        meta: { inlineError: true },
         mutationFn: (next: ClosedDate[]) => api.patch("/company/me", { settings: { closedDates: next } }),
         onSuccess: () => queryClient.invalidateQueries({ queryKey: ["company-settings"] }),
     });

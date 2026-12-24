@@ -13,6 +13,22 @@ export interface StatementLine {
 }
 
 const DATE_RE = /^\d{4}[-/]\d{1,2}[-/]\d{1,2}$|^\d{1,2}[-/]\d{1,2}[-/]\d{4}$|^20\d{6}$/;
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** A bank's date as yyyy-mm-dd (day first unless the year leads), or undefined when it isn't a full, real date. */
+export function statementDate(raw: string | undefined): string | undefined {
+    const t = raw?.trim() ?? "";
+    const yearFirst = /^(\d{4})[-/]?(\d{1,2})[-/]?(\d{1,2})$/.exec(t);
+    const dayFirst = /^(\d{1,2})[-/ ](\d{1,2}|[a-z]{3,9})[-/ ](\d{4})$/i.exec(t);
+    const parts = yearFirst ? yearFirst.slice(1) : dayFirst ? dayFirst.slice(1).reverse() : null;
+    if (!parts) return undefined;
+    const [y, m, d] = parts;
+    const month = /\d/.test(m) ? Number(m) : MONTHS.indexOf(m.slice(0, 3).toLowerCase()) + 1;
+    const date = new Date(Date.UTC(Number(y), month - 1, Number(d)));
+    const real = month >= 1 && date.getUTCMonth() === month - 1 && date.getUTCDate() === Number(d);
+    return real ? date.toISOString().slice(0, 10) : undefined;
+}
+
 const HAS_CENTS = /[.,]\d{2}\D*$/;
 
 /** Signed value of "1 234,56", "1,234.56", "R 1234.56", "(120.00)", "500.00Cr" or "80.00-"; null when not money. */

@@ -51,14 +51,22 @@ export async function fieldAccess(
     });
     const removal = removals.find((r) => (r.metadata as { userIds?: string[] } | null)?.userIds?.includes(userId));
     if (!removal) return null;
-    await alertOffice(companyId, job.id, userId, removal.createdAt);
+    await alertOfficeOnce(companyId, job.id, userId, removal.createdAt, {
+        title: 'Check a reassigned job',
+        message: (person, title) =>
+            `${person} worked on "${title}" without signal before you reassigned it. The work is saved on the job. Check it before someone else goes out.`,
+    });
     return { removedAt: removal.createdAt };
 }
 
-async function alertOffice(companyId: string, jobId: string, userId: string, removedAt: Date) {
+/** Tells the office about late work once per person and job since the office changed it at `since`. */
+export async function alertOfficeOnce(
+    companyId: string, jobId: string, userId: string, since: Date,
+    alert: { title: string; message: (person: string, jobTitle: string) => string },
+) {
     try {
         const told = await prisma.auditLog.findFirst({
-            where: { companyId, entityId: jobId, userId, action: LATE_WORK, createdAt: { gt: removedAt } },
+            where: { companyId, entityId: jobId, userId, action: LATE_WORK, createdAt: { gt: since } },
         });
         if (told) return;
         await prisma.auditLog.create({
@@ -70,8 +78,8 @@ async function alertOffice(companyId: string, jobId: string, userId: string, rem
         ]);
         await notificationService.notifyStaff(
             companyId,
-            'Check a reassigned job',
-            `${tech ? personName(tech) : 'A technician'} worked on "${job?.title ?? 'a job'}" without signal before you reassigned it. The work is saved on the job. Check it before someone else goes out.`,
+            alert.title,
+            alert.message(tech ? personName(tech) : 'A technician', job?.title ?? 'a job'),
         );
     } catch (err) {
         logger.warn({ jobId, err: (err as Error).message }, 'Late field work alert failed');

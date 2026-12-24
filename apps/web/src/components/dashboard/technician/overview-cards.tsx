@@ -6,7 +6,7 @@ import { Button } from "../../ui/button";
 import { getAddress, getJobTiming, type TechnicianJob } from "./types";
 
 interface OverviewCardsProps {
-    nextJob: TechnicianJob;
+    nextJob: TechnicianJob | null;
     openJobsCount: number;
     checklistCompleted: number;
     checklistRequired: number;
@@ -34,30 +34,34 @@ export function OverviewCards({
                         Up next
                     </CardTitle>
                 </CardHeader>
-                <CardContent className="space-y-3">
-                    <div>
-                        <div className="text-lg font-semibold">{nextJob.title}</div>
-                        <div className="text-sm text-muted-foreground">{nextJob.customer.name}</div>
-                    </div>
-                    <div className="flex items-start gap-2 text-sm text-muted-foreground">
-                        <Calendar className="mt-0.5 h-4 w-4" />
-                        <span>{getJobTiming(nextJob)}</span>
-                    </div>
-                    <div className="flex items-start gap-2 text-sm text-muted-foreground">
-                        <MapPin className="mt-0.5 h-4 w-4" />
-                        <span>{getAddress(nextJob)}</span>
-                    </div>
-                    <div className="flex gap-2 pt-2">
-                        <Button className="flex-1" onClick={() => onOpenJob(nextJob.id)}>
-                            Open job
-                        </Button>
-                        <Button asChild variant="outline" className="flex-1">
-                            <a href={mapsHref} target="_blank" rel="noreferrer">
-                                Navigate
-                            </a>
-                        </Button>
-                    </div>
-                </CardContent>
+                {nextJob ? (
+                    <CardContent className="space-y-3">
+                        <div>
+                            <div className="text-lg font-semibold">{nextJob.title}</div>
+                            <div className="text-sm text-muted-foreground">{nextJob.customer.name}</div>
+                        </div>
+                        <div className="flex items-start gap-2 text-sm text-muted-foreground">
+                            <Calendar className="mt-0.5 h-4 w-4" />
+                            <span>{getJobTiming(nextJob)}</span>
+                        </div>
+                        <div className="flex items-start gap-2 text-sm text-muted-foreground">
+                            <MapPin className="mt-0.5 h-4 w-4" />
+                            <span>{getAddress(nextJob)}</span>
+                        </div>
+                        <div className="flex gap-2 pt-2">
+                            <Button className="flex-1" onClick={() => onOpenJob(nextJob.id)}>
+                                Open job
+                            </Button>
+                            <Button asChild variant="outline" className="flex-1">
+                                <a href={mapsHref} target="_blank" rel="noreferrer">
+                                    Navigate
+                                </a>
+                            </Button>
+                        </div>
+                    </CardContent>
+                ) : (
+                    <CardContent className="text-sm text-muted-foreground">Nothing else planned.</CardContent>
+                )}
             </Card>
 
             <Card>

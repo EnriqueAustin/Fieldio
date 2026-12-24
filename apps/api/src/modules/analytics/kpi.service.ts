@@ -1,5 +1,6 @@
 import { prisma } from '@fieldio/database';
 import { getCompanyTimezone, startOfDayInTimeZone } from '../../utils/timezone';
+import { appliedCredits } from './applied-credits';
 
 // Midnight `offsetDays` ago in the company's zone (not the server's).
 const startOf = (tz: string, offsetDays = 0) => startOfDayInTimeZone(new Date(), tz, -offsetDays);
@@ -20,8 +21,8 @@ export const kpiService = {
         const prevSince = new Date(since.getTime() - spanMs);
 
         // Revenue EX-VAT: sum the invoice subtotal, not the VAT-inclusive total,
-        // so KPI revenue reconciles with Sage (~15% lower than total).
-        const [thisRevenue, prevRevenue] = await Promise.all([
+        // less credit notes applied in the window, so KPI revenue reconciles with Sage.
+        const [thisRevenue, prevRevenue, thisCredits, prevCredits] = await Promise.all([
             prisma.invoice.aggregate({
                 _sum: { subtotal: true },
                 _count: true,
@@ -32,6 +33,8 @@ export const kpiService = {
                 _count: true,
                 where: { companyId, deletedAt: null, createdAt: { gte: prevSince, lt: since }, status: { in: ['SENT', 'PAID', 'PARTIAL', 'OVERDUE'] } },
             }),
+            appliedCredits(companyId, { gte: since, lte: to }),
+            appliedCredits(companyId, { gte: prevSince, lt: since }),
         ]);
 
         const [estSent, estApproved, prevEstSent, prevEstApproved] = await Promise.all([
@@ -69,14 +72,16 @@ export const kpiService = {
 
         const pctChange = (curr: number, prev: number) => (prev > 0 ? (curr - prev) / prev : 0);
 
-        const totalRevenue = Number(thisRevenue._sum.subtotal ?? 0);
+        const net = (gross: unknown, credited: number) => Math.round((Number(gross ?? 0) - credited) * 100) / 100;
+        const totalRevenue = net(thisRevenue._sum.subtotal, thisCredits.exVat);
+        const previousRevenue = net(prevRevenue._sum.subtotal, prevCredits.exVat);
         const invoiceCount = thisRevenue._count;
         const avgTicket = invoiceCount > 0 ? totalRevenue / invoiceCount : 0;
         const closeRate = estSent > 0 ? estApproved / estSent : 0;
-        const revenueChange = pctChange(totalRevenue, Number(prevRevenue._sum.subtotal ?? 0));
+        const revenueChange = pctChange(totalRevenue, previousRevenue);
 
         const prevInvoiceCount = prevRevenue._count;
-        const prevAvgTicket = prevInvoiceCount > 0 ? Number(prevRevenue._sum.subtotal ?? 0) / prevInvoiceCount : 0;
+        const prevAvgTicket = prevInvoiceCount > 0 ? previousRevenue / prevInvoiceCount : 0;
         const prevCloseRate = prevEstSent > 0 ? prevEstApproved / prevEstSent : 0;
         const avgTicketChange = pctChange(avgTicket, prevAvgTicket);
         const closeRateChange = pctChange(closeRate, prevCloseRate);
@@ -86,11 +91,17 @@ export const kpiService = {
         const salesByTech = await prisma.$queryRaw<Array<{ techId: string; name: string; revenue: number; jobs: bigint }>>`
             SELECT j."techId" as "techId",
                    COALESCE(u."firstName" || ' ' || u."lastName", u."firstName", u.email) as name,
-                   COALESCE(SUM(i.subtotal), 0)::float as revenue,
+                   COALESCE(SUM(i.subtotal - COALESCE(c.credited, 0)), 0)::float as revenue,
                    COUNT(j.id) as jobs
             FROM "Job" j
             JOIN "User" u ON u.id = j."techId"
             LEFT JOIN "Invoice" i ON i."jobId" = j.id AND i.status IN ('PAID', 'PARTIAL', 'SENT', 'OVERDUE')
+            LEFT JOIN (
+                SELECT "invoiceId", SUM(subtotal) AS credited
+                FROM "CreditNote"
+                WHERE "companyId" = ${companyId} AND status = 'APPLIED'
+                GROUP BY "invoiceId"
+            ) c ON c."invoiceId" = i.id
             WHERE j."companyId" = ${companyId}
               AND j."deletedAt" IS NULL
               AND j."actualEnd" >= ${since}

@@ -9,6 +9,8 @@ import { endOfDayInTimeZone, getCompanyTimezone, startOfDayInTimeZone } from '..
 
 // Drafts were never issued and voids are cancelled: neither is owed.
 const RECEIVABLE = { notIn: ['DRAFT', 'VOID'] as ('DRAFT' | 'VOID')[] };
+/** Money on a draft shows once that invoice does, so it can't look like a credit nobody explains. */
+const paidOnIssued = (customerId: string) => ({ ...invoiceOfCustomer(customerId), status: { not: 'DRAFT' as const } });
 const CREDITED = { in: ['ISSUED', 'APPLIED'] as ('ISSUED' | 'APPLIED')[] };
 
 /** Whole local days in the company's timezone, so invoices issued on the end date count. */
@@ -37,7 +39,7 @@ const gatherStatement = async (
         select: { total: true },
     });
     const priorPayments = await prisma.payment.findMany({
-        where: { companyId, status: 'SUCCEEDED', createdAt: { lt: start }, invoice: invoiceOfCustomer(customerId) },
+        where: { companyId, status: 'SUCCEEDED', paidAt: { lt: start }, invoice: paidOnIssued(customerId) },
         select: { amount: true },
     });
     const priorCredits = await prisma.creditNote.findMany({
@@ -61,9 +63,9 @@ const gatherStatement = async (
         },
     });
     const payments = await prisma.payment.findMany({
-        where: { companyId, status: 'SUCCEEDED', createdAt: inPeriod, invoice: invoiceOfCustomer(customerId) },
-        orderBy: { createdAt: 'asc' },
-        select: { id: true, amount: true, method: true, createdAt: true, invoiceId: true },
+        where: { companyId, status: 'SUCCEEDED', paidAt: inPeriod, invoice: paidOnIssued(customerId) },
+        orderBy: { paidAt: 'asc' },
+        select: { id: true, amount: true, method: true, paidAt: true, createdAt: true, invoiceId: true },
     });
     const credits = await prisma.creditNote.findMany({
         where: { companyId, customerId, status: CREDITED, createdAt: inPeriod },

@@ -15,15 +15,30 @@ interface FieldPaymentVariables {
     reference?: string;
 }
 
+const PENDING_TOAST: Record<string, { title: string; description: string }> = {
+    JOB_CANCELED: {
+        title: "Payment recorded",
+        description: "This job was cancelled, so the office will sort it out with the customer.",
+    },
+    INVOICE_VOID: {
+        title: "Payment recorded",
+        description: "The office is changing this job's invoice and will add the payment.",
+    },
+};
+
 /**
  * Cash / EFT / card machine taken on site. Runs through the offline queue
  * (OFFLINE_KEYS.fieldPayment) like the field invoice, so a tap with no signal is
  * kept and replayed once, never twice.
  */
 export function useFieldPayment() {
-    const mutation = useMutation<{ data?: { settled?: boolean } }, any, FieldPaymentVariables>({
+    const mutation = useMutation<{ data?: { settled?: boolean; pending?: boolean; pendingReason?: string } }, any, FieldPaymentVariables>({
         mutationKey: OFFLINE_KEYS.fieldPayment,
         onSuccess: (res) => {
+            if (res?.data?.pending) {
+                toast(PENDING_TOAST[res.data.pendingReason ?? ""] ?? { title: "Recorded, the office will finish the invoice" });
+                return;
+            }
             toast({
                 title: "Payment recorded",
                 description: res?.data?.settled

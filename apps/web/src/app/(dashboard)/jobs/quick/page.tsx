@@ -11,7 +11,8 @@ import { ArrowLeft, Zap, Search } from "lucide-react";
 import Link from "next/link";
 import { toLocalInput } from "@/lib/schedule-utils";
 import { NextFreeSlots } from "@/components/jobs/next-free-slots";
-import { showScheduleWarnings } from "@/components/schedule/schedule-conflict";
+import { getScheduleConflict, showScheduleWarnings, useOverlapConfirm } from "@/components/schedule/schedule-conflict";
+import { jobTypeFill, type JobTypeField } from "@/lib/job-type-defaults";
 import { displayName, isFieldStaff } from "@/lib/utils";
 
 const DEFAULT_DURATION_MS = 60 * 60 * 1000;
@@ -75,6 +76,13 @@ export default function QuickJobPage() {
     const [customerProperties, setCustomerProperties] = useState<CustomerProperty[]>([]);
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const { confirmOverlap, overlapDialog } = useOverlapConfirm();
+    // Fields typed or picked by hand; a job type never overwrites these.
+    const touched = useRef(new Set<JobTypeField>());
+    const touch = (field: JobTypeField, value: string) => {
+        if (value) touched.current.add(field);
+        else touched.current.delete(field);
+    };
 
     const [form, setForm] = useState({
         existingCustomerId: "",
@@ -194,9 +202,7 @@ export default function QuickJobPage() {
         if (!tpl) return;
         setForm((f) => ({
             ...f,
-            title: f.title || tpl.name,
-            description: f.description || tpl.defaultDescription || "",
-            priority: tpl.defaultPriority || f.priority,
+            ...jobTypeFill(f, touched.current, tpl),
             scheduledEnd: f.scheduledStart ? endAfter(f.scheduledStart, durationOf(templateId)) : f.scheduledEnd,
         }));
     };
@@ -299,7 +305,18 @@ export default function QuickJobPage() {
             if (selectedTemplateId) {
                 payload.templateId = selectedTemplateId;
             }
-            const res = await api.post("/jobs/quick", payload);
+            let res;
+            try {
+                res = await api.post("/jobs/quick", payload);
+            } catch (e) {
+                const conflict = getScheduleConflict(e);
+                if (!conflict) throw e;
+                if (!(await confirmOverlap(conflict))) {
+                    setSubmitting(false);
+                    return;
+                }
+                res = await api.post("/jobs/quick", { ...payload, allowOverlap: true });
+            }
             showScheduleWarnings(res);
             router.push(`/jobs/${res.data.data.job.id}`);
         } catch (e: any) {
@@ -526,7 +543,10 @@ export default function QuickJobPage() {
                         <Input
                             placeholder="e.g. Burst pipe repair"
                             value={form.title}
-                            onChange={(e) => setForm({ ...form, title: e.target.value })}
+                            onChange={(e) => {
+                                touch("title", e.target.value);
+                                setForm({ ...form, title: e.target.value });
+                            }}
                         />
                     </div>
                     <div className="col-span-full space-y-2">
@@ -535,7 +555,10 @@ export default function QuickJobPage() {
                             rows={3}
                             placeholder="Describe the issue…"
                             value={form.description}
-                            onChange={(e) => setForm({ ...form, description: e.target.value })}
+                            onChange={(e) => {
+                                touch("description", e.target.value);
+                                setForm({ ...form, description: e.target.value });
+                            }}
                         />
                     </div>
                     <div className="space-y-2">
@@ -543,7 +566,10 @@ export default function QuickJobPage() {
                         <select
                             className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
                             value={form.priority}
-                            onChange={(e) => setForm({ ...form, priority: e.target.value })}
+                            onChange={(e) => {
+                                touched.current.add("priority");
+                                setForm({ ...form, priority: e.target.value });
+                            }}
                         >
                             <option value="LOW">Low</option>
                             <option value="MEDIUM">Medium</option>
@@ -558,6 +584,7 @@ export default function QuickJobPage() {
                 <h2 className="font-semibold">Schedule</h2>
                 <NextFreeSlots
                     durationMin={durationMin}
+                    priority={form.priority}
                     techId={form.vanId ? undefined : form.techId || undefined}
                     selectedStart={form.scheduledStart ? new Date(form.scheduledStart).toISOString() : null}
                     onPick={(slot) =>
@@ -657,6 +684,7 @@ export default function QuickJobPage() {
                     <Button variant="outline">Cancel</Button>
                 </Link>
             </div>
+            {overlapDialog}
         </div>
     );
 }

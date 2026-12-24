@@ -93,7 +93,6 @@ export function RecordPaymentDialog({
                         method: method.value,
                         note: composedNote,
                         reference: reference.trim() ? reference.trim().slice(0, 100) : undefined,
-                        // Effective date the money was received (stored as metadata.paidAt).
                         paidAt: date || undefined,
                     },
                     { headers: { "Idempotency-Key": idemKey } }
@@ -178,6 +177,7 @@ export function RecordPaymentDialog({
                             <Input
                                 id="pay-date"
                                 type="date"
+                                max={todayInJohannesburg()}
                                 value={date}
                                 onChange={(e) => setDate(e.target.value)}
                             />

@@ -122,6 +122,7 @@ export default function DunningPage() {
       failed: number;
       scanned: number;
       enabled: boolean;
+      quietHours?: boolean;
     }) => {
       refresh();
       if (!d.enabled) {
@@ -129,6 +130,14 @@ export default function DunningPage() {
           title: "Nothing sent",
           description: "Automatic reminders are switched off.",
           variant: "destructive",
+        });
+        return;
+      }
+      if (d.quietHours) {
+        toast({
+          title: "Nothing sent yet",
+          description:
+            "Reminders only go out from 08:00 to 18:00, Monday to Saturday. Due ones will go then.",
         });
         return;
       }

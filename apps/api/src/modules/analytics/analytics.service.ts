@@ -2,14 +2,22 @@ import { FIELD_STAFF } from '../../utils/field-staff';
 import { personName } from '../../utils/person-name';
 import { prisma } from '@fieldio/database';
 import { getCompanyTimezone, startOfWeekInTimeZone, zonedParts, zonedTimeToUtc } from '../../utils/timezone';
+import { localDateString } from '../../utils/local-date';
+import { appliedCredits, creditedByJob, REVENUE_STATUSES } from './applied-credits';
 import { loadJobCostings, timeEntrySeconds } from './job-costing';
 
-// Invoice statuses that represent real, issued revenue — DRAFT (not issued) and
-// VOID (cancelled) are excluded from invoice-based revenue. Job margins bill from
-// the job's line items, so a completed job with no invoice or a DRAFT counts as
-// work done, while a VOID invoice takes the job out of revenue and margin.
-const REVENUE_STATUSES = ['SENT', 'PAID', 'PARTIAL', 'OVERDUE'] as const;
+const round2 = (v: number) => Math.round(v * 100) / 100;
 
+type InvoicedJob = { id: string; invoice: { subtotal: unknown; status: string } | null };
+
+/** Ex-VAT income from a job's issued invoice, less credit notes applied to it. */
+const jobRevenue = (job: InvoicedJob, credited: Map<string, number>) =>
+    job.invoice && (REVENUE_STATUSES as readonly string[]).includes(job.invoice.status)
+        ? Number(job.invoice.subtotal) - (credited.get(job.id) ?? 0)
+        : 0;
+
+// Job margins bill from the job's line items, so a completed job with no invoice or a DRAFT
+// counts as work done, while a VOID invoice takes the job out of revenue and margin.
 const countsTowardMargin = (job: { invoice: { status: string } | null }) => job.invoice?.status !== 'VOID';
 
 // Start of the current month in the company's timezone (not the server's UTC).
@@ -106,6 +114,7 @@ export const analyticsService = {
             },
             _sum: { subtotal: true },
         });
+        const credits = await appliedCredits(companyId, { gte: from, lte: to });
 
         // Outstanding = balances still owed on open invoices only (SENT / PARTIAL /
         // OVERDUE). `status != PAID` would wrongly fold in DRAFT and VOID.
@@ -203,7 +212,7 @@ export const analyticsService = {
             range: { from, to },
             revenue: {
                 // EX-VAT (invoice subtotal). Label surfaced so the UI can say so.
-                total: Number(totalRevenue._sum.subtotal || 0),
+                total: round2(Number(totalRevenue._sum.subtotal || 0) - credits.exVat),
                 outstanding: Number(outstandingRevenue._sum.balance || 0),
                 label: 'Revenue (ex VAT)',
             },
@@ -258,7 +267,6 @@ export const analyticsService = {
             };
         });
 
-        const round2 = (v: number) => Math.round(v * 100) / 100;
         const totalRevenue = round2(report.reduce((s, r) => s + r.invoiceTotal, 0));
         const totalCosts = round2(report.reduce((s, r) => s + r.costs.total, 0));
         const totalProfit = round2(totalRevenue - totalCosts);
@@ -296,9 +304,9 @@ export const analyticsService = {
         const from = range?.from ?? startOfWeekInTimeZone(now, tz);
         const to = range?.to ?? now;
 
-        const [payments, refunds, invoiced, openInvoices, costed] = await Promise.all([
+        const [payments, refunds, invoiced, credits, openInvoices, costed] = await Promise.all([
             prisma.payment.findMany({
-                where: { companyId, status: 'SUCCEEDED', createdAt: { gte: from, lte: to } },
+                where: { companyId, status: 'SUCCEEDED', paidAt: { gte: from, lte: to } },
                 select: { amount: true },
             }),
             prisma.refund.findMany({
@@ -314,6 +322,7 @@ export const analyticsService = {
                 },
                 select: { subtotal: true, tax: true, total: true },
             }),
+            appliedCredits(companyId, { gte: from, lte: to }),
             prisma.invoice.findMany({
                 where: { companyId, deletedAt: null, status: { in: ['SENT', 'PARTIAL', 'OVERDUE'] } },
                 select: { balance: true, dueDate: true },
@@ -322,7 +331,6 @@ export const analyticsService = {
         ]);
 
         const sum = (values: unknown[]) => values.reduce<number>((s, v) => s + Number(v ?? 0), 0);
-        const round2 = (v: number) => Math.round(v * 100) / 100;
 
         const overdueInvoices = openInvoices.filter((i) => i.dueDate && i.dueDate < now);
 
@@ -345,12 +353,14 @@ export const analyticsService = {
         return {
             range: { from, to },
             cashCollected: round2(sum(payments.map((p) => p.amount)) - sum(refunds.map((r) => r.amount))),
+            // Net of credit notes applied in the period.
             invoiced: {
                 count: invoiced.length,
-                exVat: round2(sum(invoiced.map((i) => i.subtotal))),
-                vat: round2(sum(invoiced.map((i) => i.tax))),
-                total: round2(sum(invoiced.map((i) => i.total))),
+                exVat: round2(sum(invoiced.map((i) => i.subtotal)) - credits.exVat),
+                vat: round2(sum(invoiced.map((i) => i.tax)) - credits.vat),
+                total: round2(sum(invoiced.map((i) => i.total)) - credits.total),
             },
+            credited: { count: credits.rows.length, exVat: round2(credits.exVat), total: round2(credits.total) },
             outstanding: {
                 count: openInvoices.length,
                 amount: round2(sum(openInvoices.map((i) => i.balance))),
@@ -434,7 +444,7 @@ export const analyticsService = {
                 jobId: job.id,
                 title: job.title,
                 customer: job.customer.name,
-                date: start.toISOString().split('T')[0],
+                date: localDateString(start, tz),
                 startTime: start.toISOString(),
                 endTime: end.toISOString(),
                 hours: rounded,
@@ -488,6 +498,7 @@ export const analyticsService = {
         }>();
 
         const crewByJob = await crewForJobs(companyId, jobs);
+        const credited = await creditedByJob(companyId, jobs.map((j) => j.id));
 
         for (const job of jobs) {
             const crew = crewByJob.get(job.id) ?? [];
@@ -509,11 +520,7 @@ export const analyticsService = {
                     });
                 }
 
-                // Revenue EX-VAT (invoice subtotal); exclude DRAFT / VOID invoices.
-                const revenue =
-                    (job.invoice && REVENUE_STATUSES.includes(job.invoice.status as any)
-                        ? Number(job.invoice.subtotal)
-                        : 0) * portion;
+                const revenue = jobRevenue(job, credited) * portion;
                 const laborValue =
                     job.lineItems
                         .filter((li) => li.type === 'LABOR')
@@ -546,7 +553,7 @@ export const analyticsService = {
 
     getTechScorecards: async (companyId: string, range?: { from?: Date; to?: Date }) => {
         const now = new Date();
-        const from = range?.from ?? new Date(now.getFullYear(), now.getMonth(), 1);
+        const from = range?.from ?? monthStartInTz(await getCompanyTimezone(companyId));
         const to = range?.to ?? now;
 
         const technicians = await prisma.user.findMany({
@@ -584,11 +591,8 @@ export const analyticsService = {
                 }),
             ]);
 
-            // Revenue EX-VAT (subtotal), counting only issued invoices (not DRAFT / VOID).
-            const revenue = completedJobs.reduce(
-                (sum, j) => sum + (j.invoice && REVENUE_STATUSES.includes(j.invoice.status as any) ? Number(j.invoice.subtotal) : 0),
-                0,
-            );
+            const credited = await creditedByJob(companyId, completedJobs.map((j) => j.id));
+            const revenue = completedJobs.reduce((sum, j) => sum + jobRevenue(j, credited), 0);
             const avgTicket = completedJobs.length > 0 ? revenue / completedJobs.length : 0;
 
             const sentEstimates = estimates.filter((e) => ['SENT', 'APPROVED', 'DECLINED'].includes(e.status));
@@ -640,7 +644,7 @@ export const analyticsService = {
 
     getRevenueByServiceType: async (companyId: string, range?: { from?: Date; to?: Date }) => {
         const now = new Date();
-        const from = range?.from ?? new Date(now.getFullYear(), now.getMonth(), 1);
+        const from = range?.from ?? monthStartInTz(await getCompanyTimezone(companyId));
         const to = range?.to ?? now;
 
         const jobs = await prisma.job.findMany({
@@ -676,7 +680,7 @@ export const analyticsService = {
 
     getEstimateConversionReport: async (companyId: string, range?: { from?: Date; to?: Date }) => {
         const now = new Date();
-        const from = range?.from ?? new Date(now.getFullYear(), now.getMonth(), 1);
+        const from = range?.from ?? monthStartInTz(await getCompanyTimezone(companyId));
         const to = range?.to ?? now;
 
         const estimates = await prisma.estimate.findMany({
@@ -717,7 +721,7 @@ export const analyticsService = {
     },
 
     /**
-     * Weekly time-series for the dashboard charts: revenue trend, jobs-by-status
+     * Weekly time-series for the dashboard charts: revenue trend (ex VAT, net of credit notes), jobs-by-status
      * over time, and a quote funnel (sent -> approved -> converted). Built from
      * findMany + in-JS bucketing (no raw SQL) so it stays portable and testable.
      */
@@ -736,16 +740,17 @@ export const analyticsService = {
             return Math.min(weekCount - 1, Math.floor((t - from.getTime()) / weekMs));
         };
 
-        const [invoices, jobs, estimates] = await Promise.all([
+        const [invoices, credits, jobs, estimates] = await Promise.all([
             prisma.invoice.findMany({
                 where: {
                     companyId,
                     deletedAt: null,
                     createdAt: { gte: from, lte: to },
-                    status: { in: ['SENT', 'PAID', 'PARTIAL', 'OVERDUE'] },
+                    status: { in: [...REVENUE_STATUSES] },
                 },
-                select: { total: true, createdAt: true },
+                select: { subtotal: true, createdAt: true },
             }),
+            appliedCredits(companyId, { gte: from, lte: to }),
             prisma.job.findMany({
                 where: { companyId, deletedAt: null, createdAt: { gte: from, lte: to } },
                 select: { status: true, createdAt: true },
@@ -766,7 +771,11 @@ export const analyticsService = {
 
         for (const inv of invoices) {
             const i = weekIndex(inv.createdAt);
-            if (i >= 0) weeks[i].revenue += Number(inv.total);
+            if (i >= 0) weeks[i].revenue += Number(inv.subtotal);
+        }
+        for (const credit of credits.rows) {
+            const i = weekIndex(credit.appliedAt);
+            if (i >= 0) weeks[i].revenue -= credit.exVat;
         }
         for (const job of jobs) {
             const i = weekIndex(job.createdAt);
@@ -818,9 +827,10 @@ export const analyticsService = {
         const from = range?.from ?? new Date(now.getTime() - (range?.days ?? 30) * 86_400_000);
 
         // Available working hours across the range: weekdays * 8h.
+        const tz = await getCompanyTimezone(companyId);
         let workingDays = 0;
         for (let t = from.getTime(); t <= to.getTime(); t += 86_400_000) {
-            const day = new Date(t).getUTCDay();
+            const day = zonedParts(new Date(t), tz).weekday;
             if (day !== 0 && day !== 6) workingDays += 1;
         }
         const availableHours = Math.max(workingDays, 1) * 8;
@@ -852,6 +862,7 @@ export const analyticsService = {
             }),
         ]);
 
+        const credited = await creditedByJob(companyId, completedJobs.map((j) => j.id));
         const claimedJobIds = new Set(
             warrantyClaims.map((c: { jobId: string | null }) => c.jobId).filter(Boolean)
         );
@@ -883,11 +894,7 @@ export const analyticsService = {
             if (!job.techId) continue;
             const acc = ensure(job.techId);
             acc.jobsCompleted += 1;
-            // Revenue EX-VAT (subtotal), excluding DRAFT / VOID invoices.
-            acc.revenue +=
-                job.invoice && REVENUE_STATUSES.includes(job.invoice.status as any)
-                    ? Number(job.invoice.subtotal)
-                    : 0;
+            acc.revenue += jobRevenue(job, credited);
             if (job.actualStart && job.actualEnd) {
                 const hours =
                     (new Date(job.actualEnd).getTime() - new Date(job.actualStart).getTime()) /
@@ -937,25 +944,34 @@ export const analyticsService = {
     },
 
     getAvgTicketTrend: async (companyId: string, months = 6) => {
-        const now = new Date();
+        const tz = await getCompanyTimezone(companyId);
+        const today = zonedParts(new Date(), tz);
         const trends = [];
 
         for (let i = months - 1; i >= 0; i--) {
-            const monthStart = new Date(now.getFullYear(), now.getMonth() - i, 1);
-            const monthEnd = new Date(now.getFullYear(), now.getMonth() - i + 1, 0, 23, 59, 59);
+            const first = new Date(Date.UTC(today.year, today.month - 1 - i, 1));
+            const month = first.toISOString().slice(0, 7);
+            const monthStart = zonedTimeToUtc(first.getUTCFullYear(), first.getUTCMonth() + 1, 1, 0, 0, tz);
+            const nextMonth = zonedTimeToUtc(first.getUTCFullYear(), first.getUTCMonth() + 2, 1, 0, 0, tz);
 
             const invoices = await prisma.invoice.aggregate({
-                where: { companyId, deletedAt: null, createdAt: { gte: monthStart, lte: monthEnd } },
-                _avg: { total: true },
-                _count: { id: true },
-                _sum: { total: true },
+                where: {
+                    companyId,
+                    deletedAt: null,
+                    createdAt: { gte: monthStart, lt: nextMonth },
+                    status: { in: [...REVENUE_STATUSES] },
+                },
+                _count: true,
+                _sum: { subtotal: true },
             });
+            const credits = await appliedCredits(companyId, { gte: monthStart, lt: nextMonth });
+            const revenue = Number(invoices._sum.subtotal ?? 0) - credits.exVat;
 
             trends.push({
-                month: monthStart.toISOString().slice(0, 7),
-                avgTicket: Math.round(Number(invoices._avg.total ?? 0) * 100) / 100,
-                totalRevenue: Math.round(Number(invoices._sum.total ?? 0) * 100) / 100,
-                invoiceCount: invoices._count.id,
+                month,
+                avgTicket: invoices._count > 0 ? round2(revenue / invoices._count) : 0,
+                totalRevenue: round2(revenue),
+                invoiceCount: invoices._count,
             });
         }
 

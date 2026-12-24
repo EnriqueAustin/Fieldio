@@ -6,14 +6,18 @@ import { Button } from "../../ui/button";
 
 export function SignaturePad({
     disabled,
+    initialValue,
     onChange,
 }: {
     disabled?: boolean;
+    /** A signature drawn earlier (image data URL). Read once, when the pad opens. */
+    initialValue?: string;
     onChange: (value: string | null) => void;
 }) {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const isDrawingRef = useRef(false);
     const hasStrokeRef = useRef(false);
+    const initialRef = useRef(initialValue);
 
     useEffect(() => {
         const canvas = canvasRef.current;
@@ -27,6 +31,18 @@ export function SignaturePad({
         context.strokeStyle = "#0f172a";
         context.fillStyle = "#ffffff";
         context.fillRect(0, 0, canvas.width, canvas.height);
+
+        if (!initialRef.current) return;
+        const image = new Image();
+        image.onload = () => {
+            if (hasStrokeRef.current) return;
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
+            hasStrokeRef.current = true;
+        };
+        image.src = initialRef.current;
+        return () => {
+            image.onload = null;
+        };
     }, []);
 
     const pointFromEvent = (event: ReactPointerEvent<HTMLCanvasElement>) => {

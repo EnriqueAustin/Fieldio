@@ -28,6 +28,7 @@ type CustomerType =
     | 'PAYMENT_RECEIPT'
     | 'APPOINTMENT_REMINDER'
     | 'ESTIMATE_SENT'
+    | 'ESTIMATE_APPROVED'
     | 'REVIEW_REQUEST'
     | 'JOB_CANCELED'
     | 'JOB_RESCHEDULED';
@@ -61,7 +62,14 @@ const EVENT_FOR_TYPE: Partial<Record<CustomerType, NotificationEvent>> = {
     INVOICE_SENT: 'INVOICE_SENT',
     ESTIMATE_SENT: 'QUOTE_SENT',
 };
-const MASTER_GATED_TYPES: CustomerType[] = ['JOB_STARTED', 'APPOINTMENT_REMINDER', 'JOB_CANCELED', 'JOB_RESCHEDULED', 'PAYMENT_RECEIPT'];
+const MASTER_GATED_TYPES: CustomerType[] = [
+    'JOB_STARTED',
+    'APPOINTMENT_REMINDER',
+    'JOB_CANCELED',
+    'JOB_RESCHEDULED',
+    'PAYMENT_RECEIPT',
+    'ESTIMATE_APPROVED',
+];
 
 type GateResult =
     | { send: false }
@@ -359,6 +367,13 @@ export const notificationService = {
             if (r?.ok) delivered.add('EMAIL');
         };
 
+        // A short phone message that reached nobody (landline, no number, provider refusal) goes by email instead.
+        const emailIfUnreached = async (subject: string, body: string, template: string) => {
+            if (delivered.size > 0 || !customer.email) return;
+            const r = await emailService.sendRaw(customer.email, subject, body, companyId, company.name, template);
+            if (r?.ok) delivered.add('EMAIL');
+        };
+
         // The company edited this template: send their text on their channel.
         if (gate.customized && gate.event && gate.template) {
             let payUrl = '';
@@ -414,12 +429,19 @@ export const notificationService = {
                 break;
             }
 
-            case 'JOB_STARTED':
+            case 'JOB_STARTED': {
+                const techName = payload.techName ?? 'Your technician';
                 await viaPhone(
-                    () => whatsappService.sendJobStarted(customer.phone!, payload.techName ?? 'Your technician', companyId),
-                    () => smsService.sendJobStarted(customer.phone!, payload.techName ?? 'Your technician', companyId, company.name)
+                    () => whatsappService.sendJobStarted(customer.phone!, techName, companyId),
+                    () => smsService.sendJobStarted(customer.phone!, techName, companyId, company.name)
+                );
+                await emailIfUnreached(
+                    `Your ${company.name} technician has arrived`,
+                    `${techName} has arrived and started work on your service request.\n\n${company.name}`,
+                    'job_started'
                 );
                 break;
+            }
 
             case 'JOB_COMPLETED':
                 await viaPhone(
@@ -515,7 +537,37 @@ export const notificationService = {
                     () => whatsappService.sendAppointmentReminder(customer.phone!, payload.when, company.name, companyId),
                     () => smsService.sendAppointmentReminder(customer.phone!, payload.when, companyId, company.name)
                 );
+                await emailIfUnreached(
+                    `Appointment reminder from ${company.name}`,
+                    `Reminder: your appointment with ${company.name} is on ${payload.when}.\n\n${company.name}`,
+                    'appointment_reminder'
+                );
                 break;
+
+            case 'ESTIMATE_APPROVED': {
+                const quoteNumber = payload.quoteNumber ?? String(payload.estimateId ?? '').slice(0, 8);
+                const text =
+                    `Thank you, we received your signed quote ${quoteNumber} for ${formatMoney(payload.total)}.` +
+                    (payload.viewUrl ? ` You can view it here: ${payload.viewUrl}` : '');
+                await viaEmail(() =>
+                    emailService.sendRaw(
+                        customer.email!,
+                        `Quote ${quoteNumber} accepted - ${company.name}`,
+                        `Hi ${customer.name},\n\n${text}\n\nWe will be in touch to schedule the work.\n\nKind regards,\n${company.name}`,
+                        companyId,
+                        company.name,
+                        'estimate_approved'
+                    )
+                );
+                await viaPhone(
+                    () => whatsappService.sendUpdate(customer.phone!, {
+                        companyName: company.name, body: text, companyId, template: 'estimate_approved',
+                    }),
+                    () => smsService.sendText(customer.phone!, `${company.name}: ${text}`, companyId, 'estimate_approved'),
+                    false
+                );
+                break;
+            }
 
             case 'ESTIMATE_SENT': {
                 const total = formatMoney(payload.total);

@@ -12,7 +12,7 @@ import {
     DialogTitle,
     DialogDescription,
 } from "../ui/dialog";
-import { parseStatementText, type StatementLine } from "./statement-parser";
+import { parseStatementText, statementDate, type StatementLine } from "./statement-parser";
 import { createRequestKeys } from "../../lib/request-key";
 import { formatZAR } from "../../lib/utils";
 
@@ -50,6 +50,13 @@ interface MatchResult {
     ambiguous: AmbiguousRow[];
     unmatched: UnmatchedRow[];
     openInvoiceCount: number;
+}
+
+interface EftMatch {
+    invoiceId: string;
+    amount: number;
+    reference?: string;
+    date?: string;
 }
 
 const fmt = formatZAR;
@@ -99,7 +106,7 @@ export function EftBatchDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     });
 
     const record = useMutation({
-        mutationFn: (matches: { invoiceId: string; amount: number; reference?: string }[]) =>
+        mutationFn: (matches: EftMatch[]) =>
             api
                 .post("/finance/payments/bulk-record", { matches }, { headers: { "Idempotency-Key": requestKeys.current.keyFor(matches) } })
                 .then((r) => r.data.data),
@@ -133,15 +140,15 @@ export function EftBatchDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
     const confirmMatches = () => {
         if (!result) return;
-        const matches: { invoiceId: string; amount: number; reference?: string }[] = [];
+        const matches: EftMatch[] = [];
         for (const m of result.matched) {
             if (accepted[m.index]) {
-                matches.push({ invoiceId: m.invoice.id, amount: m.line.amount, reference: m.line.reference });
+                matches.push({ invoiceId: m.invoice.id, amount: m.line.amount, reference: m.line.reference, date: statementDate(m.line.date) });
             }
         }
         for (const a of result.ambiguous) {
             const invoiceId = resolved[a.index];
-            if (invoiceId) matches.push({ invoiceId, amount: a.line.amount, reference: a.line.reference });
+            if (invoiceId) matches.push({ invoiceId, amount: a.line.amount, reference: a.line.reference, date: statementDate(a.line.date) });
         }
         if (matches.length === 0) {
             setError("Nothing selected to record.");
