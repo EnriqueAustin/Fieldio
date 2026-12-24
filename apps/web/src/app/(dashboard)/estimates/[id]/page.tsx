@@ -98,6 +98,8 @@ export default function EstimateDetailPage() {
         queryKey: ["estimate", id],
         queryFn: () => api.get(`/finance/estimates/${id}`).then((r) => r.data.data.estimate as Estimate),
         enabled: !!id,
+        // The customer can answer a sent quote at any moment.
+        refetchInterval: (query) => (query.state.data?.status === "SENT" ? 30_000 : false),
     });
 
     const invalidate = () => {

@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { AppError } from '../../middleware/error';
+import { forField } from '../../utils/field-customer';
 import { jobsService, PAUSE_REASONS, type JobListFilters } from './jobs.service';
 import { runBulkJobAction } from './jobs-bulk';
 import { z } from 'zod';
@@ -115,7 +116,10 @@ export const jobsController = {
             req.params.id, req.user!.companyId, status, req.user!.userId, clientAt, req.user!.role, location,
             status === 'PAUSED' ? pause : undefined,
         );
-        res.status(StatusCodes.OK).json({ status: 'success', data: { job } });
+        res.status(StatusCodes.OK).json({
+            status: 'success',
+            data: { job: req.user!.role === 'TECHNICIAN' ? forField(job) : job },
+        });
     },
 
     toggleChecklist: async (req: Request, res: Response) => {

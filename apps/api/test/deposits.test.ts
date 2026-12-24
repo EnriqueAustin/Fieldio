@@ -322,6 +322,8 @@ describe('work that does not go ahead', () => {
         ['the job is cancelled', () => { job().status = 'CANCELED'; }],
         ['the job is deleted', () => { job().deletedAt = new Date(); }],
         ['the quote is declined', () => { Object.assign(quote(), { status: 'DECLINED', jobId: null }); }],
+        ['the quote expires', () => { Object.assign(quote(), { status: 'EXPIRED', jobId: null }); }],
+        ['a sent quote is past its date', () => { Object.assign(quote(), { status: 'SENT', jobId: null, validUntil: new Date(Date.now() - 3 * 86_400_000) }); }],
     ])('shows the office the deposit to refund when %s', async (_why, callOff) => {
         await pay();
         expect((await get('/finance/deposits/to-refund')).body.data.deposits).toEqual([]);
@@ -334,6 +336,16 @@ describe('work that does not go ahead', () => {
         expect((await refund(300)).status).toBe(201);
         expect((await get('/finance/deposits/to-refund')).body.data.deposits).toEqual([]);
         expect((await refund(1)).status).toBeGreaterThanOrEqual(400);
+    });
+
+    it.each([
+        ['the job of an expired quote is still on', () => { quote().status = 'EXPIRED'; }],
+        ['the quote is still open', () => { Object.assign(quote(), { status: 'SENT', jobId: null, validUntil: new Date(Date.now() + 86_400_000) }); }],
+    ])('keeps the deposit off the refund list while %s', async (_why, change) => {
+        await pay();
+        change();
+        expect(await deposit()).toMatchObject({ toRefund: 0 });
+        expect((await get('/finance/deposits/to-refund')).body.data.deposits).toEqual([]);
     });
 });
 

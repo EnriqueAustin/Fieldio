@@ -3,6 +3,7 @@ import { Server } from 'socket.io';
 import { prisma } from '@fieldio/database';
 import { config } from '../config/env';
 import { logger } from '../utils/logger';
+import { forField } from '../utils/field-customer';
 import { mayActAs } from '../utils/session-role';
 import { isCurrentPassword, passwordVersion, verifyAccessToken, type SessionTokenPayload } from '../utils/jwt';
 
@@ -225,11 +226,13 @@ class SocketService {
                 VAN_INVENTORY_EVENTS.has(event)
                     ? this.vanInventoryRecipients(companyId, data)
                     : this.jobRecipients(companyId, data),
-            stripped);
+            forField(stripped));
             return;
         }
         const others = ALL_ROLES.filter((r) => !(OFFICE_ROLES as readonly string[]).includes(r));
-        this.emitToRoles(companyId, others, event, stripPriceFields(data));
+        const priceless = stripPriceFields(data);
+        this.emitToRoles(companyId, others.filter((r) => r !== 'TECHNICIAN'), event, priceless);
+        this.emitToRoles(companyId, ['TECHNICIAN'], event, forField(priceless));
     }
 
     // Per-company chain so a tech receives a company's job events in the order

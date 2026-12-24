@@ -35,7 +35,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
                         <ul className="space-y-3 text-sm text-slate-300">
                             {[
                                 "Real-time dispatch with live GPS tracking",
-                                "Online payments via Stripe — get paid 3× faster",
+                                "Card, EFT and cash payments on one invoice",
                                 "Automated SMS & email customer updates",
                                 "Recurring service plans on autopilot",
                             ].map((item) => (

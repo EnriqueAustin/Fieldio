@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -39,9 +40,19 @@ const customerSchema = z.object({
 
 type CustomerForm = z.infer<typeof customerSchema>;
 
+interface PossibleDuplicate {
+    id: string;
+    name: string;
+    phone: string | null;
+    email: string | null;
+    status: string;
+}
+
 export default function NewCustomerPage() {
     const router = useRouter();
     const [submitError, setSubmitError] = useState<string | null>(null);
+    const [duplicates, setDuplicates] = useState<PossibleDuplicate[]>([]);
+    const accepted = useRef("");
     const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<CustomerForm>({
         resolver: zodResolver(customerSchema),
         defaultValues: { customerType: "RESIDENTIAL" },
@@ -49,6 +60,19 @@ export default function NewCustomerPage() {
 
     const onSubmit = async (data: CustomerForm) => {
         setSubmitError(null);
+        const identity = JSON.stringify([data.name, data.email, data.phone]);
+        if (accepted.current !== identity) {
+            // A failed check must not stop the customer from being created.
+            const found: PossibleDuplicate[] = await api
+                .post("/customers/duplicates", { name: data.name, email: data.email || undefined, phone: data.phone || undefined })
+                .then((r) => r.data.data.customers)
+                .catch(() => []);
+            setDuplicates(found);
+            if (found.length > 0) {
+                accepted.current = identity;
+                return;
+            }
+        }
         try {
             const res = await api.post("/customers", {
                 ...data,
@@ -174,6 +198,23 @@ export default function NewCustomerPage() {
                     </CardContent>
                 </Card>
 
+                {duplicates.length > 0 && (
+                    <div role="alert" className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                        <p className="font-medium">
+                            {duplicates.length === 1 ? "This customer may already exist" : "These customers may already exist"}
+                        </p>
+                        <ul className="space-y-1">
+                            {duplicates.map((c) => (
+                                <li key={c.id} className="break-words">
+                                    <Link href={`/customers/${c.id}`} className="font-medium underline">{c.name}</Link>
+                                    {[c.phone, c.email, c.status === "ARCHIVED" ? "archived" : null].filter(Boolean).map((d) => ` · ${d}`)}
+                                </li>
+                            ))}
+                        </ul>
+                        <p>Open the existing one, or create a second record if this is someone else.</p>
+                    </div>
+                )}
+
                 {submitError && (
                     <p className="text-sm text-destructive text-right" role="alert">{submitError}</p>
                 )}
@@ -181,7 +222,7 @@ export default function NewCustomerPage() {
                 <div className="flex justify-end gap-3">
                     <Button type="button" variant="outline" onClick={() => router.back()}>Cancel</Button>
                     <Button type="submit" disabled={isSubmitting}>
-                        {isSubmitting ? "Creating..." : "Create Customer"}
+                        {isSubmitting ? "Creating..." : duplicates.length > 0 ? "Create anyway" : "Create Customer"}
                     </Button>
                 </div>
             </form>

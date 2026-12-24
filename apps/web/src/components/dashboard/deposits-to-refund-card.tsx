@@ -12,7 +12,7 @@ interface DepositToRefund {
     amount: number;
 }
 
-/** Deposits held for work that was declined or cancelled. Renders nothing when there are none. */
+/** Deposits held for work that was declined, cancelled or never accepted. Renders nothing when there are none. */
 export function DepositsToRefundCard() {
     const { data = [] } = useQuery<DepositToRefund[]>({
         queryKey: ["deposits-to-refund"],
@@ -25,7 +25,7 @@ export function DepositsToRefundCard() {
         <section aria-labelledby="deposits-to-refund" className="surface-card overflow-hidden">
             <div className="border-b border-border/60 px-6 py-4">
                 <h3 id="deposits-to-refund" className="font-semibold">Deposits to refund</h3>
-                <p className="mt-0.5 text-xs text-muted-foreground">The quote was declined or the job cancelled</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">The quote was declined or expired, or the job cancelled</p>
             </div>
             <ul className="divide-y divide-border/60">
                 {data.map((d) => (

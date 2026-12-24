@@ -633,7 +633,7 @@ export default function CustomerPortalPage() {
                                 )}
                             </div>
                         ))}
-                        {data.estimates.length === 0 && <p className="text-center py-12 text-sm text-muted-foreground">No estimates found</p>}
+                        {data.estimates.length === 0 && <p className="text-center py-12 text-sm text-muted-foreground">No quotes to show right now. If you were sent one, it may be getting updated: we will send you the new version.</p>}
                     </div>
                 )}
             </div>

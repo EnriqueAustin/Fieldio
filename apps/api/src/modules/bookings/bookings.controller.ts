@@ -56,7 +56,10 @@ async function openWindows(company: { id: string; settings: unknown }, now = new
     return { timeZone, windows };
 }
 
-const BOOKINGS_CLOSED = 'This business is not taking online bookings right now. Please phone them instead.';
+const bookingsClosed = (company: { name: string; settings: unknown }) => {
+    const { phone } = normalizeCompanySettings(company.settings).contact;
+    return `${company.name} is not taking online bookings right now. Please phone them${phone ? ` on ${phone}` : ''} instead.`;
+};
 const PHONE_HINT = 'Enter a valid phone number, for example 082 123 4567';
 
 /** South African numbers in any common format, or an international number with a leading +. */
@@ -121,7 +124,7 @@ export const bookingsController = {
         const company = await prisma.company.findUnique({ where: { id: companyId } });
         if (!company) throw new AppError('Company not found', StatusCodes.NOT_FOUND);
 
-        if (isReadOnly(company)) throw new AppError(BOOKINGS_CLOSED, StatusCodes.CONFLICT);
+        if (isReadOnly(company)) throw new AppError(bookingsClosed(company), StatusCodes.CONFLICT);
 
         const { captchaToken, ...body } = publicSubmitSchema.parse(req.body);
         await assertHuman(captchaToken, req.ip);
@@ -157,7 +160,7 @@ export const bookingsController = {
             select: { id: true, name: true, settings: true, billingStatus: true, trialEndsAt: true },
         });
         if (!company) throw new AppError('Company not found', StatusCodes.NOT_FOUND);
-        if (isReadOnly(company)) throw new AppError(BOOKINGS_CLOSED, StatusCodes.CONFLICT);
+        if (isReadOnly(company)) throw new AppError(bookingsClosed(company), StatusCodes.CONFLICT);
         const { timeZone, windows } = await openWindows(company);
         res.status(StatusCodes.OK).json({
             status: 'success',

@@ -195,8 +195,8 @@ function NewCreditNoteDialog({
 
                 {/* Line items — same columns as the invoice line-item table */}
                 <div className="rounded border overflow-hidden">
-                    <table className="w-full text-sm">
-                        <thead className="bg-slate-50 text-xs uppercase text-slate-500 text-left">
+                    <table className="block w-full text-sm sm:table">
+                        <thead className="hidden bg-slate-50 text-xs uppercase text-slate-500 text-left sm:table-header-group">
                             <tr>
                                 <th className="px-3 py-2">Item</th>
                                 <th className="px-2 py-2 w-20 text-right">Qty</th>
@@ -205,14 +205,15 @@ function NewCreditNoteDialog({
                                 <th className="w-8"></th>
                             </tr>
                         </thead>
-                        <tbody>
+                        <tbody className="block sm:table-row-group">
                             {items.map((it, idx) => (
-                                <tr key={idx} className="border-t align-top">
-                                    <td className="px-3 py-2">
+                                <tr key={idx} className="flex flex-wrap items-center border-t px-1 align-top first:border-t-0 sm:table-row sm:px-0">
+                                    <td className="w-full px-2 py-2 sm:w-auto sm:px-3">
                                         <input
                                             value={it.name}
                                             onChange={(e) => updateItem(idx, { name: e.target.value })}
                                             placeholder="Description"
+                                            aria-label="Item"
                                             className="w-full rounded border px-2 py-1 text-sm"
                                         />
                                         <input
@@ -222,30 +223,33 @@ function NewCreditNoteDialog({
                                             className="mt-1 w-full rounded border px-2 py-1 text-xs text-slate-500"
                                         />
                                     </td>
-                                    <td className="px-2 py-2 text-right">
+                                    <td className="px-1 py-2 text-right sm:px-2">
                                         <NumberInput
                                             min={0}
                                             value={it.quantity}
                                             onChange={(e) => updateItem(idx, { quantity: Number(e.target.value) })}
-                                            className="w-16 rounded border px-2 py-1 text-sm text-right"
+                                            aria-label="Quantity"
+                                            className="w-12 rounded border sm:w-16 px-2 py-1 text-sm text-right"
                                         />
                                     </td>
-                                    <td className="px-2 py-2 text-right">
+                                    <td className="px-1 py-2 text-right sm:px-2">
                                         <NumberInput
                                             min={0}
                                             step="0.01"
                                             value={it.unitPrice}
                                             onChange={(e) => updateItem(idx, { unitPrice: Number(e.target.value) })}
+                                            aria-label="Unit price"
                                             className="w-24 rounded border px-2 py-1 text-sm text-right"
                                         />
                                     </td>
-                                    <td className="px-2 py-2 text-right font-medium">
+                                    <td className="ml-auto whitespace-nowrap px-1 py-2 text-right font-medium tabular-nums sm:px-2">
                                         {money(lineTotal(it))}
                                     </td>
-                                    <td className="px-2 py-2 text-right">
+                                    <td className="px-1 py-2 text-right sm:px-2">
                                         {items.length > 1 && (
                                             <button
                                                 onClick={() => setItems((p) => p.filter((_, i) => i !== idx))}
+                                                aria-label="Remove line"
                                                 className="text-slate-400 hover:text-rose-600"
                                             >
                                                 <Trash2 className="h-4 w-4" />

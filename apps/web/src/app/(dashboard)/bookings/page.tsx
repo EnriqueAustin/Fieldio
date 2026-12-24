@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import api from "../../../lib/api";
+import { socket } from "../../../lib/socket";
 import {
     AlertTriangle,
     Inbox,
@@ -79,7 +80,12 @@ export default function BookingsPage() {
     };
 
     useEffect(() => {
-        load();
+        const refresh = () => void load();
+        refresh();
+        socket.on("booking:received", refresh);
+        return () => {
+            socket.off("booking:received", refresh);
+        };
     }, []);
 
     const [converting, setConverting] = useState<null | "job" | "quote">(null);

@@ -9,6 +9,7 @@ import { logger } from '../../utils/logger';
 import { quoteRef } from '../../utils/doc-numbers';
 import { resolveReceivedAt } from '../../utils/local-date';
 import { getCompanyTimezone } from '../../utils/timezone';
+import { isQuoteExpired } from '../estimates/quote-expiry';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { BalanceConflictError, fromCents, toCents } from '../payments/invoice-money';
 import {
@@ -24,6 +25,7 @@ type QuoteRow = {
     id: string;
     status: string;
     jobId?: string | null;
+    validUntil: Date | null;
     depositRequired?: boolean | null;
     depositPercent?: unknown;
     depositAmount?: unknown;
@@ -48,7 +50,7 @@ export interface QuoteDeposit {
     due: number;
     /** Signed, still going ahead and not invoiced yet: the customer can pay it now. */
     payable: boolean;
-    /** Money to give back because the quote was declined or its job cancelled. */
+    /** Money to give back because the quote was declined or expired, or its job cancelled. */
     toRefund: number;
     payments: DepositPayment[];
 }
@@ -86,7 +88,11 @@ export async function depositsForQuotes(companyId: string, quotes: QuoteRow[]): 
         const own = payments.filter((p) => p.estimateId === quote.id);
         const job = jobs.find((j) => j.id === quote.jobId);
         const invoice = invoices.find((i) => i.jobId === quote.jobId);
-        const calledOff = quote.status === 'DECLINED' || (!!job && (job.status === 'CANCELED' || !!job.deletedAt));
+        const calledOff =
+            quote.status === 'DECLINED' ||
+            // An expired quote whose job is still live is work going ahead.
+            (!job && isQuoteExpired(quote)) ||
+            (!!job && (job.status === 'CANCELED' || !!job.deletedAt));
         const amountCents = quote.depositRequired ? toCents(quote.depositAmount) : 0;
         const paidCents = own.reduce((sum, p) => sum + net.get(p.id)!, 0);
         // Money on an invoice that went out pays for what that invoice bills.
@@ -328,13 +334,13 @@ export const depositsService = {
         return quote && deposit ? { estimateId: quote.id, quoteNumber: quoteRef(quote), ...deposit } : null;
     },
 
-    /** Deposits held for work that was declined or cancelled. */
+    /** Deposits held for work that was declined, cancelled or whose quote expired. */
     toRefund: async (companyId: string) => {
         const quotes = await prisma.estimate.findMany({
             where: {
                 companyId,
                 payments: { some: { status: 'SUCCEEDED' } },
-                OR: [{ status: 'DECLINED' }, { job: { OR: [{ status: 'CANCELED' }, { deletedAt: { not: null } }] } }],
+                OR: [{ status: { in: ['DECLINED', 'EXPIRED', 'SENT'] } }, { job: { OR: [{ status: 'CANCELED' }, { deletedAt: { not: null } }] } }],
             },
             include: { customer: { select: { name: true } } },
             orderBy: { updatedAt: 'desc' },
