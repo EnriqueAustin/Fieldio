@@ -81,7 +81,7 @@ const adminGroups: NavGroup[] = [
             { label: "Permits", href: "/permits", icon: ClipboardCheck, module: "permits" },
             { label: "Warranties", href: "/warranty-claims", icon: Shield, module: "warrantyClaims" },
             { label: "Certifications", href: "/certifications", icon: Award, module: "certifications" },
-            { label: "Job Templates", href: "/job-templates", icon: FilePlus },
+            { label: "Job Types", href: "/job-templates", icon: FilePlus },
             { label: "Digital Forms", href: "/forms", icon: FileSignature },
             { label: "CoC Register", href: "/coc-register", icon: ShieldCheck },
             { label: "Flat Rate", href: "/flat-rate", icon: Wrench, module: "flatRate" },
@@ -125,7 +125,7 @@ const dispatcherGroups: NavGroup[] = [
         items: [
             { label: "Vans / Teams", href: "/vans", icon: Truck },
             { label: "Subcontractors", href: "/subcontractors", icon: HardHat, module: "subcontractors" },
-            { label: "Job Templates", href: "/job-templates", icon: FilePlus },
+            { label: "Job Types", href: "/job-templates", icon: FilePlus },
             { label: "Permits", href: "/permits", icon: ClipboardCheck, module: "permits" },
         ],
     },
@@ -167,7 +167,7 @@ const officeGroups: NavGroup[] = [
         items: [
             { label: "Vans / Teams", href: "/vans", icon: Truck },
             { label: "Labour Hours", href: "/time-tracking", icon: Clock },
-            { label: "Job Templates", href: "/job-templates", icon: FilePlus },
+            { label: "Job Types", href: "/job-templates", icon: FilePlus },
             { label: "Digital Forms", href: "/forms", icon: FileSignature },
             { label: "CoC Register", href: "/coc-register", icon: ShieldCheck },
             { label: "Price Book", href: "/settings/price-book", icon: BookOpen },

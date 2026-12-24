@@ -15,6 +15,7 @@ import { NotificationBell } from "../notifications/notification-bell";
 import { CallerIdPopup } from "../notifications/caller-id-popup";
 import { filterNavGroups, getNavGroupsForRole } from "../../lib/nav-config";
 import { useCompanySettings } from "../dashboard/technician/use-company-settings";
+import { OfficeUnsentBanner } from "../offline/office-unsent-banner";
 import { OfflineBanner } from "../offline/offline-banner";
 import { InstallPrompt } from "../offline/install-prompt";
 import { TemporaryPasswordBanner } from "../auth/temporary-password-banner";
@@ -362,6 +363,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 </header>
 
                 <PlanBanner />
+                <OfficeUnsentBanner />
                 <TemporaryPasswordBanner />
                 {user?.role === "TECHNICIAN" && <OfflineBanner />}
 

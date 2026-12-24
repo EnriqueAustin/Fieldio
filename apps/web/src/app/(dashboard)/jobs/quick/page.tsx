@@ -528,7 +528,7 @@ export default function QuickJobPage() {
                 )}
                 {templates.length > 0 && (
                     <div className="space-y-2">
-                        <Label>Use template (optional)</Label>
+                        <Label>Job type (optional)</Label>
                         <select
                             className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
                             value={selectedTemplateId}
@@ -543,7 +543,7 @@ export default function QuickJobPage() {
                         </select>
                         {selectedTemplateId && (
                             <p className="text-xs text-muted-foreground">
-                                Template will pre-fill title, description, line items, and checklist on the new job.
+                                Fills in the title, description, line items and checklist.
                             </p>
                         )}
                     </div>
