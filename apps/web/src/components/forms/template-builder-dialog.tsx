@@ -369,7 +369,7 @@ export function TemplateBuilderDialog({
                                 </p>
                                 {jobTypes.length === 0 ? (
                                     <p className="mt-2 text-xs text-muted-foreground">
-                                        No job types yet. Add them under Job templates to scope this form.
+                                        No job types yet. Add them under Job Types to scope this form.
                                     </p>
                                 ) : (
                                     <div className="mt-2 flex flex-wrap gap-1.5">

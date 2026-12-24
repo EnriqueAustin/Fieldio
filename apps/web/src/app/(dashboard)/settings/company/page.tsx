@@ -211,7 +211,9 @@ export default function CompanySettingsPage() {
                 </p>
             </div>
             <PlanCard />
-            <CompanyLogoCard />
+            <div id="logo" className="scroll-mt-24">
+                <CompanyLogoCard />
+            </div>
             <Card className="surface-card">
                 <CardHeader>
                     <CardTitle>Organization Details</CardTitle>
@@ -312,7 +314,7 @@ export default function CompanySettingsPage() {
                             </div>
                         </div>
 
-                        <div className="space-y-4 rounded-2xl border border-border/80 bg-slate-50/70 p-5">
+                        <div id="bank" className="scroll-mt-24 space-y-4 rounded-2xl border border-border/80 bg-slate-50/70 p-5">
                             <div>
                                 <h4 className="text-sm font-semibold">EFT / bank transfer details</h4>
                                 <p className="text-xs text-muted-foreground">Especially important for South African customers who prefer EFT.</p>

@@ -70,14 +70,14 @@ async function loadSteps(): Promise<Step[]> {
       key: "bank",
       label: "Bank details",
       hint: "So invoices show where to pay by EFT",
-      href: "/settings/company",
+      href: "/settings/company#bank",
       done: Boolean(billing.eftDetails?.accountNumber),
     },
     {
       key: "logo",
       label: "Logo",
       hint: "Shown on quotes, invoices and certificates",
-      href: "/settings/company",
+      href: "/settings/company#logo",
       done: Boolean(settings.branding?.logoDataUrl),
     },
     {
