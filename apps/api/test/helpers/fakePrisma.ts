@@ -10,8 +10,13 @@ const nextId = (prefix: string) => `${prefix}_${(++idCounter).toString(16).padSt
 
 type Row = Record<string, any>;
 
+// Always later than the one before, so two writes in the same millisecond still differ.
+let lastUpdatedAt = 0;
+const nextUpdatedAt = () => new Date((lastUpdatedAt = Math.max(Date.now(), lastUpdatedAt + 1)));
+
 const matchScalar = (rowVal: any, cond: any): boolean => {
     if (cond === null) return rowVal === null || rowVal === undefined;
+    if (cond instanceof Date) return rowVal != null && new Date(rowVal).getTime() === cond.getTime();
     // Prisma JSON path filter: { path: ['a', 'b'], equals: x }
     if (cond && typeof cond === 'object' && Array.isArray(cond.path)) {
         const v = cond.path.reduce((o: any, k: string) => (o == null ? undefined : o[k]), rowVal);
@@ -34,6 +39,7 @@ const matchScalar = (rowVal: any, cond: any): boolean => {
         const RANGE_OPS = ['gt', 'gte', 'lt', 'lte'] as const;
         const ops = RANGE_OPS.filter((op) => op in cond);
         if (ops.length > 0) {
+            if (rowVal === null || rowVal === undefined) return false;
             const asNumber = (v: any) => (v instanceof Date ? v.getTime() : Number(v));
             const left = asNumber(rowVal);
             if (Number.isNaN(left)) return false;
@@ -110,8 +116,13 @@ class Table {
     // real Prisma — this is what the concurrent-replay path relies on.
     constructor(private prefix: string, private uniqueBy: string[][] = []) {}
 
+    // Payment.paidAt is never null in the database, so a seeded row without one takes its createdAt.
+    private withDefaults(row: Row): Row {
+        return this.prefix === 'payment' && row.paidAt === undefined ? { ...row, paidAt: row.createdAt } : row;
+    }
+
     seed(rows: Row[]) {
-        for (const r of rows) this.rows.push({ deletedAt: null, ...r });
+        for (const r of rows) this.rows.push(this.withDefaults({ deletedAt: null, ...r }));
         return this;
     }
 
@@ -129,13 +140,13 @@ class Table {
     }
 
     async create(args: any) {
-        const row: Row = {
+        const row: Row = this.withDefaults({
             id: args.data.id ?? nextId(this.prefix),
             createdAt: new Date('2026-07-14T00:00:00.000Z'),
             updatedAt: new Date('2026-07-14T00:00:00.000Z'),
             deletedAt: null,
             ...args.data,
-        };
+        });
         // Enforce registered compound unique keys (no await before the push keeps
         // this atomic for concurrent inserts) so a duplicate throws P2002.
         for (const keys of this.uniqueBy) {
@@ -198,6 +209,7 @@ class Table {
                 else if (op && 'decrement' in op) row[k] = Number(row[k] ?? 0) - op.decrement;
                 else row[k] = v;
             }
+            row.updatedAt = nextUpdatedAt();
         }
         return { count: affected.length };
     }
@@ -266,6 +278,7 @@ export function createFakePrisma() {
         creditNote: table('creditNote', [['companyId', 'number']]),
         customerStatement: table('customerStatement'),
         payment: table('payment'),
+        sitePayment: table('sitePayment', [['paymentId']]),
         refund: table('refund'),
         expense: table('expense'),
         notification: table('notification'),

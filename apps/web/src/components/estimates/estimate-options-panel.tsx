@@ -51,12 +51,15 @@ export function EstimateOptionsPanel({ estimateId }: Props) {
 
     const addOption = useMutation({
         mutationFn: (payload: typeof newOption) => {
-            const items = payload.items.map(item => ({
-                ...item,
-                total: item.quantity * item.unitPrice,
-                type: 'SERVICE',
-            }));
-            const total = items.reduce((acc, i) => acc + i.total, 0);
+            const items = payload.items
+                .filter(item => item.name.trim())
+                .map(item => ({
+                    ...item,
+                    name: item.name.trim(),
+                    total: Math.round(item.quantity * item.unitPrice * 100) / 100,
+                    type: 'SERVICE',
+                }));
+            const total = Math.round(items.reduce((acc, i) => acc + i.total, 0) * 100) / 100;
             return api.post(`/finance/estimates/${estimateId}/options`, { ...payload, items, total });
         },
         onSuccess: () => {
@@ -281,7 +284,7 @@ export function EstimateOptionsPanel({ estimateId }: Props) {
                                 <Button
                                     size="sm"
                                     id="save-option-btn"
-                                    disabled={!newOption.name || addOption.isPending}
+                                    disabled={!newOption.name || !newOption.items.some(i => i.name.trim()) || addOption.isPending}
                                     onClick={() => addOption.mutate(newOption)}
                                 >
                                     {addOption.isPending && <Loader2 className="mr-2 h-3 w-3 animate-spin" />}

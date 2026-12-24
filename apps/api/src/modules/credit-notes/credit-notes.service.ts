@@ -1,10 +1,13 @@
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { assertOwned } from '../../utils/ownership';
 import { round2, supplierChargesVat } from '../invoices/invoices.service';
 import { normalizeCompanySettings } from '../company/company-settings';
+import { fromCents, toCents } from '../payments/invoice-money';
 import { emailService } from '../../services/notifications/email.service';
+import { moneyFormatter } from '../../services/notifications/notification.service';
 import { creditNotePdfService } from './credit-note-pdf.service';
 
 // Credit notes carry their own gap-free series, mirroring how invoices are
@@ -15,8 +18,8 @@ import { creditNotePdfService } from './credit-note-pdf.service';
 // schema migration — out of scope here.
 const CN_PREFIX = 'CN';
 
-const nextNumber = async (companyId: string) => {
-    const last = await prisma.creditNote.findFirst({
+const nextNumber = async (tx: Prisma.TransactionClient, companyId: string) => {
+    const last = await tx.creditNote.findFirst({
         where: { companyId, number: { not: null } },
         orderBy: { number: 'desc' },
         select: { number: true },
@@ -24,6 +27,74 @@ const nextNumber = async (companyId: string) => {
     const lastN = last?.number ? parseInt(last.number.replace(/\D/g, ''), 10) : 0;
     const next = (isNaN(lastN) ? 0 : lastN) + 1;
     return `${CN_PREFIX}-${String(next).padStart(5, '0')}`;
+};
+
+/** Rounding on invoices made before lines were rounded can put a full credit this far over. */
+const ROUNDING_CENTS = 2;
+
+/** Notes that already count against the invoice in the books, other than this one. */
+const issuedExcept = (id: string): Prisma.CreditNoteWhereInput => ({ id: { not: id }, status: { in: ['ISSUED', 'APPLIED'] } });
+
+type NoteLine = { quantity: number; unitPrice: number; total: number };
+
+/**
+ * Locks the invoice until the transaction ends, so two credit notes can't both pass the cap,
+ * then works out how much of it other credit notes leave open.
+ */
+const lockForCredit = async (
+    tx: Prisma.TransactionClient,
+    companyId: string,
+    invoiceId: string,
+    counted: Prisma.CreditNoteWhereInput,
+) => {
+    await tx.$queryRaw`SELECT "id" FROM "Invoice" WHERE "id" = ${invoiceId} AND "companyId" = ${companyId} FOR UPDATE`;
+    const invoice = await tx.invoice.findFirst({ where: { id: invoiceId, companyId } });
+    if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
+    if (invoice.status === 'VOID') {
+        throw new AppError('This invoice is void, so it can\'t be credited', StatusCodes.CONFLICT);
+    }
+    const others = await tx.creditNote.findMany({ where: { companyId, invoiceId, ...counted }, select: { total: true, status: true } });
+    const creditedCents = others.reduce((sum, n) => sum + toCents(n.total), 0);
+    // An applied note can't be voided any more.
+    const canVoidOther = others.some((n) => n.status === 'DRAFT' || n.status === 'ISSUED');
+    return { invoice, creditedCents, canVoidOther, openCents: Math.max(0, toCents(invoice.total) - creditedCents) };
+};
+
+const assertWithinInvoice = async (
+    totalCents: number,
+    { invoice, openCents, creditedCents, canVoidOther }: Awaited<ReturnType<typeof lockForCredit>>,
+) => {
+    if (totalCents <= openCents + (openCents > 0 ? ROUNDING_CENTS : 0)) return;
+    const settings = normalizeCompanySettings(
+        (await prisma.company.findFirst({ where: { id: invoice.companyId }, select: { settings: true } }))?.settings,
+    );
+    const money = moneyFormatter(settings.regional.currency);
+    const number = invoice.invoiceNumber ?? 'This invoice';
+    throw new AppError(
+        openCents > 0 || creditedCents === 0
+            ? `${number} is for ${money(invoice.total)}. At most ${money(fromCents(openCents))} can still be credited.`
+            : canVoidOther
+            ? `${number} is already credited in full. Void the other credit note first if this one should replace it.`
+            : `${number} is already credited in full, and that credit has been applied, so it can't be credited again.`,
+        StatusCodes.CONFLICT,
+    );
+};
+
+/** The note repeats every line of the invoice, so it is meant as a credit for the whole amount. */
+const mirrorsInvoice = (items: NoteLine[], taxRate: number, invoice: { items: unknown; taxRate: unknown }) => {
+    const lines = Array.isArray(invoice.items) ? (invoice.items as Record<string, unknown>[]) : [];
+    return (
+        lines.length === items.length &&
+        Number(invoice.taxRate) === taxRate &&
+        lines.every((l, i) => Number(l?.quantity) === items[i].quantity && Number(l?.unitPrice) === items[i].unitPrice)
+    );
+};
+
+/** Moves a rounding difference onto the last charged line, so the lines still add up to the subtotal. */
+const absorbRounding = <T extends NoteLine>(items: T[], subtotal: number): T[] => {
+    const diff = round2(subtotal - items.reduce((s, i) => s + i.total, 0));
+    const last = items.map((i) => i.total > 0).lastIndexOf(true);
+    return diff === 0 ? items : items.map((i, idx) => (idx === last ? { ...i, total: round2(i.total + diff) } : i));
 };
 
 export const creditNotesService = {
@@ -90,27 +161,54 @@ export const creditNotesService = {
         }
         const tax = round2((subtotal * taxRate) / 100);
         const total = round2(subtotal + tax);
+        if (!(total > 0)) throw new AppError('A credit note must be for more than zero', StatusCodes.BAD_REQUEST);
 
         // Gap-free numbering with a unique-constraint backstop: retry if a
         // concurrent note grabbed the same number first.
         for (let attempt = 0; ; attempt++) {
-            const number = await nextNumber(companyId);
             try {
-                return await prisma.creditNote.create({
-                    data: {
-                        companyId,
-                        customerId: input.customerId,
-                        invoiceId: input.invoiceId,
-                        number,
-                        status: 'DRAFT',
-                        reason: input.reason,
-                        items: items as any,
-                        subtotal,
-                        tax,
-                        total,
-                        taxLabel: taxLabel ?? 'VAT',
-                        taxRate,
-                    },
+                return await prisma.$transaction(async (tx) => {
+                    let money = { items, subtotal, tax, total };
+                    if (input.invoiceId) {
+                        const open = await lockForCredit(tx, companyId, input.invoiceId, { status: { not: 'VOID' } });
+                        const wholeInvoice = open.creditedCents === 0 && mirrorsInvoice(items, taxRate, open.invoice);
+                        if (!wholeInvoice) await assertWithinInvoice(toCents(total), open);
+                        if (wholeInvoice) {
+                            const invoiced = round2(Number(open.invoice.subtotal));
+                            money = {
+                                items: absorbRounding(items, invoiced),
+                                subtotal: invoiced,
+                                tax: round2(Number(open.invoice.tax)),
+                                total: round2(Number(open.invoice.total)),
+                            };
+                        } else if (toCents(total) > open.openCents) {
+                            const capped = fromCents(open.openCents);
+                            const cappedTax = round2((capped * taxRate) / (100 + taxRate));
+                            const cappedSubtotal = round2(capped - cappedTax);
+                            money = {
+                                items: absorbRounding(items, cappedSubtotal),
+                                subtotal: cappedSubtotal,
+                                tax: cappedTax,
+                                total: capped,
+                            };
+                        }
+                    }
+                    return tx.creditNote.create({
+                        data: {
+                            companyId,
+                            customerId: input.customerId,
+                            invoiceId: input.invoiceId,
+                            number: await nextNumber(tx, companyId),
+                            status: 'DRAFT',
+                            reason: input.reason,
+                            items: money.items as any,
+                            subtotal: money.subtotal,
+                            tax: money.tax,
+                            total: money.total,
+                            taxLabel: taxLabel ?? 'VAT',
+                            taxRate,
+                        },
+                    });
                 });
             } catch (e: any) {
                 if (e?.code === 'P2002' && attempt < 4) continue;
@@ -122,12 +220,17 @@ export const creditNotesService = {
     issue: async (id: string, companyId: string) => {
         const cn = await prisma.creditNote.findFirst({ where: { id, companyId } });
         if (!cn) throw new AppError('Credit note not found', StatusCodes.NOT_FOUND);
-        const { count } = await prisma.creditNote.updateMany({
-            where: { id, companyId, status: 'DRAFT' },
-            data: { status: 'ISSUED', issuedAt: new Date() },
+        return prisma.$transaction(async (tx) => {
+            const { count } = await tx.creditNote.updateMany({
+                where: { id, companyId, status: 'DRAFT' },
+                data: { status: 'ISSUED', issuedAt: new Date() },
+            });
+            if (count === 0) throw new AppError('Only a draft credit note can be issued', StatusCodes.CONFLICT);
+            if (cn.invoiceId) {
+                await assertWithinInvoice(toCents(cn.total), await lockForCredit(tx, companyId, cn.invoiceId, issuedExcept(id)));
+            }
+            return tx.creditNote.findFirst({ where: { id, companyId } });
         });
-        if (count === 0) throw new AppError('Only a draft credit note can be issued', StatusCodes.CONFLICT);
-        return prisma.creditNote.findFirst({ where: { id, companyId } });
     },
 
     /** Apply credit to an invoice (reduce balance + create payment record). */
@@ -144,9 +247,10 @@ export const creditNotesService = {
                 data: { status: 'APPLIED', appliedAt: new Date() },
             });
             if (claimed.count === 0) throw new AppError('Already applied', StatusCodes.CONFLICT);
-            const invoice = await tx.invoice.findFirst({ where: { id: cn.invoiceId!, companyId } });
-            if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
-            const newBalance = Math.max(0, Number(invoice.balance) - Number(cn.total));
+            const open = await lockForCredit(tx, companyId, cn.invoiceId!, issuedExcept(id));
+            await assertWithinInvoice(toCents(cn.total), open);
+            const { invoice } = open;
+            const newBalance = Math.max(0, round2(Number(invoice.balance) - Number(cn.total)));
             const fullyPaid = newBalance <= 0;
             const written = await tx.invoice.updateMany({
                 where: { id: invoice.id, balance: invoice.balance },

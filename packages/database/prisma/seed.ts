@@ -83,6 +83,7 @@ async function main() {
   await prisma.notification.deleteMany();
   await prisma.auditLog.deleteMany();
   await prisma.expense.deleteMany();
+  await prisma.sitePayment.deleteMany();
   await prisma.payment.deleteMany();
   await prisma.invoice.deleteMany();
   await prisma.estimate.deleteMany();
@@ -1266,32 +1267,32 @@ async function main() {
         companyId: cid, invoiceId: inv1.id,
         amount: 960.25, method: 'EFT', status: 'SUCCEEDED',
         metadata: { reference: 'FNB-REF-44210' },
-        createdAt: daysAgo(3, 10, 0),
+        createdAt: daysAgo(3, 10, 0), paidAt: daysAgo(3, 10, 0),
       },
       {
         companyId: cid, invoiceId: inv2.id,
         amount: 1610, method: 'CARD', status: 'SUCCEEDED',
         metadata: { last4: '4532' },
-        createdAt: daysAgo(2, 9, 0),
+        createdAt: daysAgo(2, 9, 0), paidAt: daysAgo(2, 9, 0),
       },
       {
         companyId: cid, invoiceId: inv4.id,
         amount: 1518, method: 'EFT', status: 'SUCCEEDED',
         metadata: { reference: 'ABSA-REF-88123' },
-        createdAt: daysAgo(2, 14, 0),
+        createdAt: daysAgo(2, 14, 0), paidAt: daysAgo(2, 14, 0),
       },
       {
         companyId: cid, invoiceId: inv6.id,
         amount: 2000, method: 'CASH', status: 'SUCCEEDED',
         metadata: { note: 'Partial payment on site' },
-        createdAt: daysAgo(2, 12, 30),
+        createdAt: daysAgo(2, 12, 30), paidAt: daysAgo(2, 12, 30),
       },
       {
         companyId: cid, invoiceId: inv8.id,
         amount: 2300, method: 'EFT', status: 'FAILED',
         failureReason: 'Insufficient funds',
         metadata: { reference: 'STD-REF-FAILED-001' },
-        createdAt: daysAgo(1, 15, 0),
+        createdAt: daysAgo(1, 15, 0), paidAt: daysAgo(1, 15, 0),
       },
     ],
   });

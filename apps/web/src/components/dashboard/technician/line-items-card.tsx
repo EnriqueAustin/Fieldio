@@ -1,11 +1,12 @@
 "use client";
 
 import type { Dispatch, SetStateAction } from "react";
-import { Lock, Minus, Package, Plus, Search, Trash2, Wrench } from "lucide-react";
+import { Lock, Package, Plus, Search, Trash2, Wrench } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../../ui/card";
 import { Button } from "../../ui/button";
-import type { PriceBookItem, TechnicianJob } from "./types";
+import type { JobLineItem, PriceBookItem, TechnicianJob } from "./types";
 import { NumberInput } from "../../../components/ui/number-input";
+import { LineQuantity } from "./line-quantity";
 
 interface NewLineItemDraft {
     name: string;
@@ -40,6 +41,7 @@ export function LineItemsCard({
     onSetQuantity,
 }: LineItemsCardProps) {
     const locked = Boolean(job.lineItemsLocked);
+    const canSetQuantity = (item: JobLineItem) => !locked && (item.type === "LABOR" || item.type === "MATERIAL");
     return (
         <Card>
             <CardHeader>
@@ -54,13 +56,24 @@ export function LineItemsCard({
                 )}
                 {!locked && (
                 <div className="rounded-xl border p-4 space-y-3">
-                    <div className="relative">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                        <input
-                            placeholder="Search price book (parts, services)…"
-                            value={pbSearch}
-                            onChange={(e) => setPbSearch(e.target.value)}
-                            className="w-full rounded-lg border border-border bg-background pl-9 pr-3 h-11 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                    <div className="grid grid-cols-[1fr,84px] gap-2">
+                        <div className="relative">
+                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                            <input
+                                placeholder="Search price book (parts, services)…"
+                                value={pbSearch}
+                                onChange={(e) => setPbSearch(e.target.value)}
+                                className="w-full rounded-lg border border-border bg-background pl-9 pr-3 h-11 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                            />
+                        </div>
+                        <NumberInput
+                            aria-label="Quantity to add"
+                            placeholder="Qty"
+                            min="0"
+                            value={newItem.quantity || ""}
+                            onChange={(e) => setNewItem({ ...newItem, quantity: Number(e.target.value) })}
+                            onFocus={(e) => e.target.select()}
+                            className="w-full rounded-lg border border-border bg-background px-2 h-11 text-center text-base font-semibold focus:outline-none focus:ring-2 focus:ring-ring"
                         />
                     </div>
                     {filteredPB.length > 0 && (
@@ -75,28 +88,23 @@ export function LineItemsCard({
                                         {item.type === "MATERIAL" ? <Package className="h-4 w-4 text-slate-400 shrink-0" /> : <Wrench className="h-4 w-4 text-slate-400 shrink-0" />}
                                         <span className="font-medium truncate">{item.name}</span>
                                     </div>
-                                    {item.sku && <span className="text-xs text-muted-foreground shrink-0">{item.sku}</span>}
+                                    <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+                                        {item.sku}
+                                        <span className="font-semibold text-primary">Add {newItem.quantity > 0 ? newItem.quantity : 1}</span>
+                                    </span>
                                 </button>
                             ))}
                         </div>
                     )}
 
-                    <div className="grid grid-cols-[1fr,72px,auto] gap-2 items-end">
+                    <div className="grid grid-cols-[1fr,auto] gap-2 items-end">
                         <div className="space-y-1">
-                            <label className="text-xs font-medium">Item</label>
+                            <label className="text-xs font-medium" htmlFor="new-line-item">Not in the price book? Type it</label>
                             <input
+                                id="new-line-item"
                                 placeholder="Name"
                                 value={newItem.name}
                                 onChange={(e) => setNewItem({ ...newItem, name: e.target.value, priceBookItemId: "" })}
-                                className="w-full rounded-lg border border-border px-3 h-11 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                            />
-                        </div>
-                        <div className="space-y-1">
-                            <label className="text-xs font-medium">Qty</label>
-                            <NumberInput
-                                min="0"
-                                value={newItem.quantity}
-                                onChange={(e) => setNewItem({ ...newItem, quantity: Number(e.target.value) })}
                                 className="w-full rounded-lg border border-border px-3 h-11 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
                             />
                         </div>
@@ -125,37 +133,19 @@ export function LineItemsCard({
                                     {item.type === "MATERIAL" ? <Package className="h-4 w-4 text-slate-400 shrink-0" /> : <Wrench className="h-4 w-4 text-slate-400 shrink-0" />}
                                     <div className="min-w-0">
                                         <div className="font-medium text-sm leading-snug break-words">{item.name}</div>
-                                        {(locked || item.pending || (item.type !== "LABOR" && item.type !== "MATERIAL")) && (
+                                        {(!canSetQuantity(item) || item.pending) && (
                                             <div className="text-xs text-muted-foreground">
-                                                Qty: {item.quantity}
-                                                {item.pending ? " · syncing" : ""}
+                                                {[!canSetQuantity(item) && `Qty: ${item.quantity}`, item.pending && "Waiting to send"]
+                                                    .filter(Boolean)
+                                                    .join(" · ")}
                                             </div>
                                         )}
                                     </div>
                                 </div>
                                 {!locked && (
                                     <div className="ml-auto flex shrink-0 items-center gap-1">
-                                        {!item.pending && (item.type === "LABOR" || item.type === "MATERIAL") && (
-                                            <div className="flex items-center rounded-lg border" role="group" aria-label={`Quantity of ${item.name}`}>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onSetQuantity(item.id, item.quantity - 1)}
-                                                    disabled={item.quantity <= 1}
-                                                    aria-label={`One less ${item.name}`}
-                                                    className="flex h-11 w-11 items-center justify-center rounded-l-lg active:scale-95 disabled:opacity-30"
-                                                >
-                                                    <Minus className="h-4 w-4" />
-                                                </button>
-                                                <span className="min-w-[2rem] text-center text-sm font-semibold tabular-nums">{item.quantity}</span>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => onSetQuantity(item.id, item.quantity + 1)}
-                                                    aria-label={`One more ${item.name}`}
-                                                    className="flex h-11 w-11 items-center justify-center rounded-r-lg active:scale-95"
-                                                >
-                                                    <Plus className="h-4 w-4" />
-                                                </button>
-                                            </div>
+                                        {canSetQuantity(item) && (
+                                            <LineQuantity item={item} onChange={(quantity) => onSetQuantity(item.id, quantity)} />
                                         )}
                                         <button
                                             type="button"

@@ -30,11 +30,14 @@ import api from "../../../lib/api";
 import { Button } from "../../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../../components/ui/card";
 import { DispatchMap } from "../../../components/schedule/dispatch-map";
+import { dropMinutes } from "@/components/schedule/job-drag";
 import { DispatchBoard, type BoardEvent, type BoardLane } from "../../../components/schedule/dispatch-board";
 import { UnscheduledJobsPanel } from "../../../components/schedule/unscheduled-jobs-panel";
 import { TechSuggestModal } from "../../../components/schedule/tech-suggest-modal";
 import { ReassignDialog } from "../../../components/schedule/reassign-dialog";
+import { createSavedSlots, loadedSlot, type Slot } from "../../../components/schedule/loaded-slot";
 import { patchJobSchedule, useOverlapConfirm } from "../../../components/schedule/schedule-conflict";
+import { isChangedElsewhere } from "../../../lib/edit-merge";
 import { JobQuickView, type QuickViewJob } from "../../../components/schedule/job-quick-view";
 import { TechRoutePanel } from "../../../components/schedule/tech-route-panel";
 import { WeekBoard, type LeaveBlock } from "../../../components/schedule/week-board";
@@ -136,7 +139,13 @@ type LivePing = {
 
 type RecurringPlan = { id: string; active: boolean; isDue: boolean };
 
-type UnscheduledJob = { id: string; priority?: string };
+type UnscheduledJob = {
+    id: string;
+    priority?: string;
+    techId?: string | null;
+    vanId?: string | null;
+    scheduledStart?: string | null;
+};
 
 type ViewMode = "board" | "week" | "calendar";
 
@@ -651,6 +660,37 @@ export default function SchedulePage() {
         );
     }, [allLanes, selectedTechId, vanIdsByTech]);
 
+    const savedSlots = useRef(createSavedSlots()).current;
+
+    const shownSlot = (jobId: string): Slot | undefined => {
+        const shown = view === "board" ? boardSource : view === "week" ? weekQuery.data ?? [] : events;
+        const event = shown.find((e) => e.id === jobId);
+        if (event) {
+            const { techId, vanId } = event.extendedProps;
+            return { techId, vanId, start: event.start, end: event.end };
+        }
+        const waiting = unscheduledJobs.find((j) => j.id === jobId);
+        return waiting && { techId: waiting.techId, vanId: waiting.vanId, start: waiting.scheduledStart };
+    };
+
+    /** Saves a move, guarded by the booking it starts from. */
+    const moveJob = (jobId: string, payload: Record<string, unknown>, onSaved?: (job: any) => void) => {
+        const shown = shownSlot(jobId);
+        const from = savedSlots.current(jobId, shown);
+        return patchJobSchedule(
+            jobId,
+            { ...payload, ...(from ? { loaded: loadedSlot(from) } : {}) },
+            confirmOverlap,
+            (job) => {
+                savedSlots.remember(jobId, shown, job);
+                onSaved?.(job);
+            }
+        ).catch((err) => {
+            savedSlots.forget(jobId);
+            throw err;
+        });
+    };
+
     const patchSchedule = async (
         move: {
             jobId: string;
@@ -663,18 +703,14 @@ export default function SchedulePage() {
         failureTitle: string
     ) => {
         try {
-            const result = await patchJobSchedule(
-                move.jobId,
-                {
-                    scheduledStart: new Date(move.start).toISOString(),
-                    scheduledEnd: new Date(move.end).toISOString(),
-                    // Explicit nulls so a drop on "Unassigned" really unassigns.
-                    techId: move.techId ?? null,
-                    vanId: move.vanId ?? null,
-                    notifyCustomer: notifyOnMove,
-                },
-                confirmOverlap
-            );
+            const result = await moveJob(move.jobId, {
+                scheduledStart: new Date(move.start).toISOString(),
+                scheduledEnd: new Date(move.end).toISOString(),
+                // Explicit nulls so a drop on "Unassigned" really unassigns.
+                techId: move.techId ?? null,
+                vanId: move.vanId ?? null,
+                notifyCustomer: notifyOnMove,
+            });
             if (result === "saved") toast({ title: successTitle });
         } catch (err) {
             toast({ title: errorMessage(err, failureTitle), variant: "destructive" });
@@ -776,11 +812,11 @@ export default function SchedulePage() {
         const end = new Date(start.getTime() + durationMs);
 
         try {
-            const result = await patchJobSchedule(
-                info.event.id,
-                { scheduledStart: start.toISOString(), scheduledEnd: end.toISOString(), notifyCustomer: notifyOnMove },
-                confirmOverlap
-            );
+            const result = await moveJob(info.event.id, {
+                scheduledStart: start.toISOString(),
+                scheduledEnd: end.toISOString(),
+                notifyCustomer: notifyOnMove,
+            });
             if (result === "declined") {
                 info.revert();
                 return;
@@ -797,6 +833,7 @@ export default function SchedulePage() {
             // of silently snapping the event back with no explanation.
             info.revert();
             toast({ title: errorMessage(err, "Could not reschedule job"), variant: "destructive" });
+            if (isChangedElsewhere(err)) refreshSchedule();
         }
     };
 
@@ -805,7 +842,7 @@ export default function SchedulePage() {
         const title = info.event.title;
         const droppedStart = info.event.start;
         if (!droppedStart) return;
-        // Month view drops onto a whole day: book it at opening time for an hour.
+        // Month view drops onto a whole day: book it at opening time, for as long as the job takes.
         const isDayDrop = info.event.allDay || isCalendarMidnight(droppedStart);
         const start = fromCalendarDate(
             isDayDrop
@@ -816,12 +853,13 @@ export default function SchedulePage() {
         const end =
             !isDayDrop && info.event.end
                 ? fromCalendarDate(info.event.end, timeZone)
-                : new Date(start.getTime() + HOUR_MS);
+                : new Date(start.getTime() + dropMinutes(info.draggedEl.getAttribute("data-job-minutes")) * 60_000);
+        let assigned: { techId: string | null; vanId: string | null } = { techId: null, vanId: null };
         try {
-            const result = await patchJobSchedule(
+            const result = await moveJob(
                 jobId,
                 { scheduledStart: start.toISOString(), scheduledEnd: end.toISOString() },
-                confirmOverlap
+                (job) => (assigned = { techId: job.techId ?? null, vanId: job.vanId ?? null })
             );
             if (result === "declined") {
                 info.event.remove();
@@ -843,12 +881,13 @@ export default function SchedulePage() {
                 title,
                 start: start.toISOString(),
                 end: end.toISOString(),
-                extendedProps: { techId: null, vanId: null, status: "REQUESTED" },
+                extendedProps: { ...assigned, status: "REQUESTED" },
             });
             toast({ title: "Scheduled — now assign a technician" });
         } catch (err) {
             info.event.remove();
             toast({ title: errorMessage(err, "Could not schedule job"), variant: "destructive" });
+            refreshSchedule();
         }
     };
 

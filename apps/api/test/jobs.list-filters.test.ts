@@ -13,6 +13,7 @@ vi.mock('../src/services/notifications/notification.service', () => ({
     notificationService: { notifyCustomer: vi.fn(), notifyUser: vi.fn(), notify: vi.fn() },
 }));
 
+import { fakePrisma } from './helpers/db';
 import { buildJobListWhere } from '../src/modules/jobs/jobs.service';
 import { authHeader } from './helpers/app';
 import { deserializeUser } from '../src/middleware/auth';
@@ -52,6 +53,25 @@ describe('buildJobListWhere (office jobs list filters)', () => {
     it('IN_PROGRESS covers en route, on site and paused', () => {
         const where = buildJobListWhere('co-1', { status: 'IN_PROGRESS' });
         expect(clauses(where)).toContainEqual({ status: { in: ['EN_ROUTE', 'ON_SITE', 'PAUSED'] } });
+    });
+
+    it('OPEN before today leaves out finished, undated and later jobs, and one at midnight today', async () => {
+        const midnight = new Date('2026-12-22T22:00:00Z');
+        const where = buildJobListWhere('co-1', { status: 'OPEN', to: midnight });
+        const seed = (id: string, status: string, scheduledStart: Date | null) => ({ id, companyId: 'co-1', status, scheduledStart });
+        const yesterday = new Date('2026-12-22T08:00:00Z');
+        fakePrisma.$reset();
+        fakePrisma.job.seed([
+            seed('late', 'ASSIGNED', yesterday),
+            seed('late_on_site', 'ON_SITE', yesterday),
+            seed('done', 'COMPLETED', yesterday),
+            seed('off', 'CANCELED', yesterday),
+            seed('midnight', 'ASSIGNED', midnight),
+            seed('undated', 'REQUESTED', null),
+        ]);
+        const found = await fakePrisma.job.findMany({ where });
+        expect(found.map((j: any) => j.id)).toEqual(['late', 'late_on_site']);
+        expect(clauses(where)).toContainEqual({ scheduledStart: { lt: midnight } });
     });
 
     it('ignores unknown status values instead of passing them to Prisma', () => {

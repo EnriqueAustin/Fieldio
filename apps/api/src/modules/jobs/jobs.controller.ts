@@ -6,6 +6,8 @@ import { runBulkJobAction } from './jobs-bulk';
 import { z } from 'zod';
 import { locationFixSchema } from '../tracking/location-ping';
 import { scheduleWarningsForJob } from '../scheduling/schedule-warnings';
+import { assertMayOverride, sendConflict } from '../scheduling/scheduling.controller';
+import { ScheduleConflictError } from '../scheduling/scheduling.service';
 
 const updateStatusSchema = z.object({
     // CANCELED is accepted here only so the service can point the caller at
@@ -54,9 +56,15 @@ export const jobsController = {
     },
 
     quickCreate: async (req: Request, res: Response) => {
-        const job = await jobsService.quickCreate(req.user!.companyId, req.user!.userId, req.body);
-        const warnings = await scheduleWarningsForJob(req.user!.companyId, job);
-        res.status(StatusCodes.CREATED).json({ status: 'success', data: { job, warnings } });
+        try {
+            assertMayOverride(req);
+            const job = await jobsService.quickCreate(req.user!.companyId, req.user!.userId, req.body);
+            const warnings = await scheduleWarningsForJob(req.user!.companyId, job);
+            res.status(StatusCodes.CREATED).json({ status: 'success', data: { job, warnings } });
+        } catch (err) {
+            if (err instanceof ScheduleConflictError) return void sendConflict(req, res, err);
+            throw err;
+        }
     },
 
     update: async (req: Request, res: Response) => {
@@ -120,11 +128,15 @@ export const jobsController = {
     },
 
     addNote: async (req: Request, res: Response) => {
-        const { message, kind } = z
-            .object({ message: z.string().min(1).max(2000), kind: z.enum(['internal_note', 'quote_request']).optional() })
+        const { message, kind, officeOnly } = z
+            .object({
+                message: z.string().min(1).max(2000),
+                kind: z.enum(['internal_note', 'quote_request']).optional(),
+                officeOnly: z.boolean().optional(),
+            })
             .parse(req.body);
         const note = await jobsService.addNote(
-            req.params.id, req.user!.companyId, req.user!.userId, message, req.user!.role, kind
+            req.params.id, req.user!.companyId, req.user!.userId, message, req.user!.role, kind, officeOnly
         );
         res.status(StatusCodes.CREATED).json({ status: 'success', data: { note } });
     },
@@ -154,11 +166,13 @@ export const jobsController = {
     },
 
     reopen: async (req: Request, res: Response) => {
-        const { reason } = z.object({ reason: z.string().min(1) }).parse(req.body);
-        const job = await jobsService.reopen(
-            req.params.id, req.user!.companyId, req.user!.userId, reason
+        const { reason, notifyCustomer } = z
+            .object({ reason: z.string().min(1), notifyCustomer: z.boolean().optional() })
+            .parse(req.body);
+        const { job, unscheduledReason } = await jobsService.reopen(
+            req.params.id, req.user!.companyId, req.user!.userId, reason, { notifyCustomer }
         );
-        res.status(StatusCodes.OK).json({ status: 'success', data: { job } });
+        res.status(StatusCodes.OK).json({ status: 'success', data: { job, unscheduledReason } });
     },
 
     followUp: async (req: Request, res: Response) => {

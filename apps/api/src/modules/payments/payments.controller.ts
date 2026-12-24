@@ -3,7 +3,9 @@ import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 import { paymentsService } from './payments.service';
 import { recordFieldPayment } from './field-payment.service';
+import { sitePaymentsService } from './site-payments';
 import { refundsService } from './refunds.service';
+import { dateInput } from '../../utils/date-range';
 
 const refundSchema = z.object({
     amount: z.number().positive().multipleOf(0.01, 'Use at most two decimals'),
@@ -62,9 +64,8 @@ export const paymentsController = {
                 method: z.enum(['CASH', 'CHECK', 'EFT', 'OTHER']),
                 reference: z.string().max(100).optional(),
                 note: z.string().optional(),
-                // Effective date the money was received (office form). Accepts a
-                // yyyy-mm-dd or a full ISO datetime; stored in Payment.metadata.paidAt.
-                paidAt: z.string().optional(),
+                // Effective date the money was received (office form).
+                paidAt: dateInput.optional(),
             })
             .parse(req.body);
         const result = await paymentsService.recordManualPayment({
@@ -91,14 +92,34 @@ export const paymentsController = {
             actor: { userId: req.user!.userId, role: req.user!.role },
             ...body,
         });
+        const outcome = { recorded: true, settled: result.settled, ...(result.pending ? { pending: true, pendingReason: result.pendingReason } : {}) };
         if (req.user!.role === 'TECHNICIAN') {
-            res.status(StatusCodes.CREATED).json({ status: 'success', data: { recorded: true, settled: result.settled } });
+            res.status(StatusCodes.CREATED).json({ status: 'success', data: outcome });
             return;
         }
         res.status(StatusCodes.CREATED).json({
             status: 'success',
-            data: { recorded: true, settled: result.settled, payment: result.payment, invoice: result.invoice },
+            data: { ...outcome, payment: result.payment, invoice: result.invoice },
         });
+    },
+
+    listSitePayments: async (req: Request, res: Response) => {
+        const payments = await sitePaymentsService.list(req.params.jobId, req.user!.companyId);
+        res.status(StatusCodes.OK).json({ status: 'success', data: { payments } });
+    },
+
+    attachSitePayment: async (req: Request, res: Response) => {
+        const { amount } = z.object({ amount: z.number().min(0.01).optional() }).parse(req.body ?? {});
+        const data = await sitePaymentsService.attach(
+            req.params.id, req.params.jobId, req.user!.companyId, req.user!.userId, amount,
+        );
+        res.status(StatusCodes.OK).json({ status: 'success', data });
+    },
+
+    removeSitePayment: async (req: Request, res: Response) => {
+        const { reason } = z.object({ reason: z.string().trim().min(3).max(500) }).parse(req.body);
+        await sitePaymentsService.remove(req.params.id, req.params.jobId, req.user!.companyId, req.user!.userId, reason);
+        res.status(StatusCodes.OK).json({ status: 'success' });
     },
 
     // Reverse a recorded payment (ADMIN / OFFICE / ACCOUNTANT). Recomputes the
@@ -159,6 +180,7 @@ export const paymentsController = {
                             invoiceId: z.string().min(1),
                             amount: z.number().positive(),
                             reference: z.string().optional(),
+                            date: dateInput.optional(),
                         })
                     )
                     .min(1)

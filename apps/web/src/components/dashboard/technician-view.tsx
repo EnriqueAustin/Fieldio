@@ -11,6 +11,7 @@ import {
     getAddress,
     getJobTimeGroup,
     JOB_STATUS_FLOW,
+    pickNextJob,
     type TechnicianJob,
     type TechnicianViewProps,
 } from "./technician/types";
@@ -80,6 +81,8 @@ export function TechnicianView({ user }: TechnicianViewProps) {
 
     const assignedJobs = useMemo(() => assignedJobsQuery.data ?? [], [assignedJobsQuery.data]);
 
+    const nextJob = useMemo(() => pickNextJob(assignedJobs), [assignedJobs]);
+
     // Office assigns/moves work → refetch live instead of waiting for the poll.
     const isMyJob = useCallback(
         (push: { id?: string; vanId?: string | null }) =>
@@ -109,13 +112,10 @@ export function TechnicianView({ user }: TechnicianViewProps) {
     }, [assignedJobs, queryClient]);
 
     useEffect(() => {
-        if (!selectedJobId && assignedJobs.length > 0) {
-            setSelectedJobId(assignedJobs[0].id);
+        if (!selectedJobId || !assignedJobs.some((job) => job.id === selectedJobId)) {
+            setSelectedJobId((nextJob ?? assignedJobs[0])?.id ?? null);
         }
-        if (selectedJobId && !assignedJobs.some((job) => job.id === selectedJobId)) {
-            setSelectedJobId(assignedJobs[0]?.id ?? null);
-        }
-    }, [assignedJobs, selectedJobId]);
+    }, [assignedJobs, nextJob, selectedJobId]);
 
     // Deep link from My Schedule ("Finish" → /?job=<id>) opens that job's field
     // flow once the list has it. The param is dropped so a reload or back
@@ -167,18 +167,6 @@ export function TechnicianView({ user }: TechnicianViewProps) {
         return assignedJobs.find((job) => job.id === selectedJobId) ?? assignedJobs[0];
     }, [assignedJobs, selectedJobId]);
 
-    const nextJob = useMemo(() => {
-        return (
-            assignedJobs.find((job) => job.status === "ON_SITE") ??
-            assignedJobs.find((job) => job.status === "EN_ROUTE") ??
-            assignedJobs.find((job) => job.status === "ASSIGNED") ??
-            // Prefer any still-open job over a completed one for the "Up next" hero.
-            assignedJobs.find((job) => job.status !== "COMPLETED" && job.status !== "CANCELED") ??
-            assignedJobs[0] ??
-            null
-        );
-    }, [assignedJobs]);
-
     const mobileJob = useMemo(
         () => (mobileJobId ? assignedJobs.find((job) => job.id === mobileJobId) ?? null : null),
         [assignedJobs, mobileJobId]
@@ -223,7 +211,7 @@ export function TechnicianView({ user }: TechnicianViewProps) {
         );
     }
 
-    if (!activeJob || !nextJob) {
+    if (!activeJob) {
         return null;
     }
 
@@ -295,7 +283,7 @@ export function TechnicianView({ user }: TechnicianViewProps) {
                             nextJob={nextJob}
                             onOpenJob={openMobileJob}
                             statusMutation={statusMutation}
-                            canCompleteNext={jobCanComplete(nextJob)}
+                            canCompleteNext={nextJob ? jobCanComplete(nextJob) : false}
                         />
                     </PullToRefresh>
                 )}

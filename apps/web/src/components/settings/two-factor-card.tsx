@@ -39,6 +39,7 @@ export function TwoFactorCard() {
     };
 
     const start = useMutation({
+        meta: { inlineError: true },
         mutationFn: () => api.post("/auth/two-factor/setup", { password }).then((r) => r.data.data as Setup),
         onSuccess: (data) => {
             setSetup(data);
@@ -46,6 +47,7 @@ export function TwoFactorCard() {
         },
     });
     const enable = useMutation({
+        meta: { inlineError: true },
         mutationFn: () =>
             api.post("/auth/two-factor/enable", { code }).then((r) => r.data.data.recoveryCodes as string[]),
         onSuccess: (codes) => {
@@ -56,6 +58,7 @@ export function TwoFactorCard() {
         },
     });
     const disable = useMutation({
+        meta: { inlineError: true },
         mutationFn: () => api.post("/auth/two-factor/disable", { password, code }),
         onSuccess: () => {
             setRecoveryCodes(null);

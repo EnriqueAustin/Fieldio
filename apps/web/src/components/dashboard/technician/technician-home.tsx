@@ -28,7 +28,8 @@ import { PauseReasonSheet } from "./pause-reason-sheet";
 interface TechnicianHomeProps {
     name: string;
     jobs: TechnicianJob[];
-    nextJob: TechnicianJob;
+    /** Null when only overdue or finished jobs are left. */
+    nextJob: TechnicianJob | null;
     onOpenJob: (jobId: string, tab?: JobDetailTab) => void;
     statusMutation: ReturnType<typeof useJobProgress>["statusMutation"];
     canCompleteNext: boolean;
@@ -50,7 +51,7 @@ export function TechnicianHome({
     canCompleteNext,
 }: TechnicianHomeProps) {
     // The hero already shows this job in full, directly above the list.
-    const sections = groupJobs(jobs.filter((job) => job.id !== nextJob.id));
+    const sections = groupJobs(jobs.filter((job) => job.id !== nextJob?.id));
     const allSections = groupJobs(jobs);
     const countOf = (group: JobTimeGroup) => allSections.find((s) => s.group === group)?.jobs.length ?? 0;
     const todayCount = countOf("today");
@@ -58,19 +59,6 @@ export function TechnicianHome({
     const doneCount = getDoneToday(jobs).length;
 
     const [expanded, setExpanded] = useState<Partial<Record<JobTimeGroup, boolean>>>({});
-    const [pauseOpen, setPauseOpen] = useState(false);
-
-    // Keep the hero "Complete job" gate consistent with the job screen: a required
-    // compliance form blocks completion too. Cached, so no duplicate fetch.
-    const { requiredPending: nextJobFormsPending } = useJobForms(nextJob.id);
-    const primary = getPrimaryAction(nextJob);
-    const secondary = getSecondaryAction(nextJob);
-    const completeBlocked =
-        primary?.nextStatus === "COMPLETED" && (!canCompleteNext || nextJobFormsPending);
-    // Send the tech to whatever is actually blocking: the forms live on Work,
-    // the checklist summary + signature on Done.
-    const blockedTab: JobDetailTab = canCompleteNext && nextJobFormsPending ? "work" : "closeout";
-    const priority = PRIORITY_BADGE[nextJob.priority];
 
     return (
         <div className="space-y-5 pb-4">
@@ -111,93 +99,20 @@ export function TechnicianHome({
             {/* Opt-in for phone alerts (hides itself when not applicable) */}
             <PushOptIn />
 
-            {/* Up next */}
-            <section className="overflow-hidden rounded-2xl border bg-card shadow-sm">
-                <button
-                    type="button"
-                    onClick={() => onOpenJob(nextJob.id)}
-                    className="block w-full space-y-3 p-4 pb-3 text-left active:bg-slate-50"
-                >
-                    <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold uppercase tracking-wide text-blue-600">Up next</span>
-                        <span className="inline-flex items-center gap-0.5 text-xs font-medium text-muted-foreground">
-                            Open job
-                            <ChevronRight className="h-3.5 w-3.5" />
-                        </span>
-                    </div>
-                    <div>
-                        {priority && (
-                            <span
-                                className={`mb-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${priority.className}`}
-                            >
-                                {priority.label}
-                            </span>
-                        )}
-                        <div className="text-lg font-semibold leading-snug">{nextJob.title}</div>
-                        <div className="text-sm text-muted-foreground">{nextJob.customer.name}</div>
-                    </div>
-                    <div className="space-y-1 text-sm text-muted-foreground">
-                        <div className="flex items-center gap-2">
-                            <Clock className="h-4 w-4 shrink-0" />
-                            <span>{getJobTiming(nextJob)}</span>
-                        </div>
-                        <div className="flex items-start gap-2">
-                            <MapPin className="mt-0.5 h-4 w-4 shrink-0" />
-                            <span>{getAddress(nextJob)}</span>
-                        </div>
-                    </div>
-                    <StatusStepper status={nextJob.status} />
-                </button>
-
-                <div className="space-y-3 border-t bg-slate-50/60 p-4">
-                    <QuickActions job={nextJob} />
-
-                    {primary &&
-                        (completeBlocked ? (
-                            <div className="space-y-1.5">
-                                <button
-                                    type="button"
-                                    onClick={() => onOpenJob(nextJob.id, blockedTab)}
-                                    className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-primary text-base font-semibold text-primary-foreground transition active:scale-[0.99]"
-                                >
-                                    Finish closeout
-                                    <ChevronRight className="h-4 w-4" />
-                                </button>
-                                <p className="flex items-center justify-center gap-1.5 text-center text-xs text-amber-700">
-                                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                                    {blockedTab === "work"
-                                        ? "A required form is still open."
-                                        : "Checklist and customer signature needed to complete."}
-                                </p>
-                            </div>
-                        ) : (
-                            <button
-                                type="button"
-                                // Never blocked by an earlier change still syncing: it queues
-                                // behind it (FIFO) and the status is already applied optimistically.
-                                onClick={() =>
-                                    statusMutation.mutate({ jobId: nextJob.id, status: primary.nextStatus })
-                                }
-                                className="flex min-h-[52px] w-full items-center justify-center rounded-xl bg-primary text-base font-semibold text-primary-foreground transition active:scale-[0.99]"
-                            >
-                                {primary.label}
-                            </button>
-                        ))}
-                    {secondary && (
-                        <button
-                            type="button"
-                            onClick={() =>
-                                secondary.nextStatus === "PAUSED"
-                                    ? setPauseOpen(true)
-                                    : statusMutation.mutate({ jobId: nextJob.id, status: secondary.nextStatus })
-                            }
-                            className="flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-300 bg-background text-sm font-semibold transition active:scale-[0.99]"
-                        >
-                            {secondary.label}
-                        </button>
-                    )}
-                </div>
-            </section>
+            {nextJob ? (
+                <UpNextCard
+                    job={nextJob}
+                    canComplete={canCompleteNext}
+                    onOpenJob={onOpenJob}
+                    statusMutation={statusMutation}
+                />
+            ) : (
+                <p className="rounded-2xl border bg-card p-4 text-sm text-muted-foreground">
+                    {overdueCount > 0
+                        ? "Nothing else planned. The jobs below are from earlier days and still open."
+                        : "Nothing else planned."}
+                </p>
+            )}
 
             {/* Suggested visiting order for today (renders nothing without stops) */}
             <TodaysRouteCard jobs={jobs} onOpenJob={onOpenJob} />
@@ -251,12 +166,130 @@ export function TechnicianHome({
             {/* Finished today: collapsed, so the tech can reopen a job to send the
                 pay link/summary or add after-photos without it crowding the list. */}
             <DoneTodaySection jobs={jobs} onOpenJob={onOpenJob} />
+        </div>
+    );
+}
+
+/** The next job in full: progress, quick actions and the one status button. */
+function UpNextCard({
+    job,
+    canComplete,
+    onOpenJob,
+    statusMutation,
+}: {
+    job: TechnicianJob;
+    canComplete: boolean;
+    onOpenJob: TechnicianHomeProps["onOpenJob"];
+    statusMutation: TechnicianHomeProps["statusMutation"];
+}) {
+    const [pauseOpen, setPauseOpen] = useState(false);
+
+    // Keep the hero "Complete job" gate consistent with the job screen: a required
+    // compliance form blocks completion too. Cached, so no duplicate fetch.
+    const { requiredPending: formsPending } = useJobForms(job.id);
+    const primary = getPrimaryAction(job);
+    const secondary = getSecondaryAction(job);
+    const completeBlocked =
+        primary?.nextStatus === "COMPLETED" && (!canComplete || formsPending);
+    // Send the tech to whatever is actually blocking: the forms live on Work,
+    // the checklist summary + signature on Done.
+    const blockedTab: JobDetailTab = canComplete && formsPending ? "work" : "closeout";
+    const priority = PRIORITY_BADGE[job.priority];
+
+    return (
+        <>
+            <section className="overflow-hidden rounded-2xl border bg-card shadow-sm">
+                <button
+                    type="button"
+                    onClick={() => onOpenJob(job.id)}
+                    className="block w-full space-y-3 p-4 pb-3 text-left active:bg-slate-50"
+                >
+                    <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold uppercase tracking-wide text-blue-600">Up next</span>
+                        <span className="inline-flex items-center gap-0.5 text-xs font-medium text-muted-foreground">
+                            Open job
+                            <ChevronRight className="h-3.5 w-3.5" />
+                        </span>
+                    </div>
+                    <div>
+                        {priority && (
+                            <span
+                                className={`mb-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${priority.className}`}
+                            >
+                                {priority.label}
+                            </span>
+                        )}
+                        <div className="text-lg font-semibold leading-snug">{job.title}</div>
+                        <div className="text-sm text-muted-foreground">{job.customer.name}</div>
+                    </div>
+                    <div className="space-y-1 text-sm text-muted-foreground">
+                        <div className="flex items-center gap-2">
+                            <Clock className="h-4 w-4 shrink-0" />
+                            <span>{getJobTiming(job)}</span>
+                        </div>
+                        <div className="flex items-start gap-2">
+                            <MapPin className="mt-0.5 h-4 w-4 shrink-0" />
+                            <span>{getAddress(job)}</span>
+                        </div>
+                    </div>
+                    <StatusStepper status={job.status} />
+                </button>
+
+                <div className="space-y-3 border-t bg-slate-50/60 p-4">
+                    <QuickActions job={job} />
+
+                    {primary &&
+                        (completeBlocked ? (
+                            <div className="space-y-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => onOpenJob(job.id, blockedTab)}
+                                    className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-primary text-base font-semibold text-primary-foreground transition active:scale-[0.99]"
+                                >
+                                    Finish closeout
+                                    <ChevronRight className="h-4 w-4" />
+                                </button>
+                                <p className="flex items-center justify-center gap-1.5 text-center text-xs text-amber-700">
+                                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                    {blockedTab === "work"
+                                        ? "A required form is still open."
+                                        : "Checklist and customer signature needed to complete."}
+                                </p>
+                            </div>
+                        ) : (
+                            <button
+                                type="button"
+                                // Never blocked by an earlier change still syncing: it queues
+                                // behind it (FIFO) and the status is already applied optimistically.
+                                onClick={() =>
+                                    statusMutation.mutate({ jobId: job.id, status: primary.nextStatus })
+                                }
+                                className="flex min-h-[52px] w-full items-center justify-center rounded-xl bg-primary text-base font-semibold text-primary-foreground transition active:scale-[0.99]"
+                            >
+                                {primary.label}
+                            </button>
+                        ))}
+                    {secondary && (
+                        <button
+                            type="button"
+                            onClick={() =>
+                                secondary.nextStatus === "PAUSED"
+                                    ? setPauseOpen(true)
+                                    : statusMutation.mutate({ jobId: job.id, status: secondary.nextStatus })
+                            }
+                            className="flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-300 bg-background text-sm font-semibold transition active:scale-[0.99]"
+                        >
+                            {secondary.label}
+                        </button>
+                    )}
+                </div>
+            </section>
 
             <PauseReasonSheet
                 open={pauseOpen}
                 onOpenChange={setPauseOpen}
-                onPause={(pause) => statusMutation.mutate({ jobId: nextJob.id, status: "PAUSED", pause })}
+                onPause={(pause) => statusMutation.mutate({ jobId: job.id, status: "PAUSED", pause })}
             />
-        </div>
+        </>
     );
 }

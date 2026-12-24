@@ -9,8 +9,10 @@ import { socketService } from '../../services/socket.service';
 import { logger } from '../../utils/logger';
 import { normalizeCompanySettings, type CompanySettings } from '../company/company-settings';
 import { resyncDraftInTx, snapshotLineIds } from '../invoices/invoices.service';
-import { BalanceConflictError, fromCents, invoiceMoney, settledState, toCents, isRetryableMoneyError } from './invoice-money';
+import { BalanceConflictError, fromCents, invoiceMoney, settledState, toCents, isRetryableMoneyError, documentCredits } from './invoice-money';
 import { countUnpricedLines, unpricedMessage } from '../invoices/unpriced-lines';
+import { getCompanyTimezone } from '../../utils/timezone';
+import { resolveReceivedAt } from '../../utils/local-date';
 
 type PaymentMethodName = 'CARD' | 'ACH' | 'CASH' | 'CHECK' | 'EFT' | 'PAYFAST' | 'OTHER';
 
@@ -184,13 +186,14 @@ const toPublicInvoice = (invoice: any) => {
             .map((p: any) => ({
                 amount: Number(p.amount ?? 0),
                 method: p.method as string,
-                date: p.createdAt ?? null,
+                date: p.paidAt ?? null,
                 status: p.status as string,
             })),
         refunds: (Array.isArray(invoice.refunds) ? invoice.refunds : []).map((r: any) => ({
             amount: Number(r.amount ?? 0),
             date: r.refundedAt ?? null,
         })),
+        ...documentCredits(invoice),
     };
 };
 
@@ -250,8 +253,9 @@ export const paymentsService = {
                         property: true,
                     },
                 },
-                payments: { orderBy: { createdAt: 'desc' } },
+                payments: { orderBy: { paidAt: 'desc' } },
                 refunds: { orderBy: { refundedAt: 'desc' }, select: { amount: true, refundedAt: true } },
+                creditNotes: { select: { total: true, status: true } },
             },
         });
         if (!invoice || !isLivePublicInvoice(invoice)) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
@@ -451,9 +455,11 @@ export const paymentsService = {
         method: PaymentMethodName;
         pendingPaymentId?: string;
         metadata?: Record<string, unknown>;
+        /** When the money was received; now when not given. */
+        paidAt?: Date;
         /** Refuse an amount above the balance instead of recording an overpayment. */
         rejectOverpayment?: boolean;
-        /** Let an unsent DRAFT take the payment; it leaves the DRAFT state in the same transaction. */
+        /** Let an unsent DRAFT take the payment; paid in full, it leaves the DRAFT state in the same transaction. */
         allowDraft?: boolean;
         /** With allowDraft: rebuild the DRAFT from its job first, so items added since are paid too. */
         resyncDraftBy?: string;
@@ -463,6 +469,7 @@ export const paymentsService = {
             throw new AppError('Amount must be positive', StatusCodes.BAD_REQUEST);
         }
 
+        const paidAt = params.paidAt ?? new Date();
         const MAX_ATTEMPTS = 5;
         let result!: { payment: any; invoice: any; overpayment: number; amount: number };
         for (let attempt = 1; ; attempt++) {
@@ -513,6 +520,7 @@ export const paymentsService = {
                     const paymentData = {
                         amount: fromCents(amountCents),
                         status: 'SUCCEEDED' as const,
+                        paidAt,
                         stripePaymentIntentId: params.paymentIntentId,
                     };
 
@@ -547,8 +555,9 @@ export const paymentsService = {
                         where: { id: invoice.id, balance: invoice.balance },
                         data: {
                             balance: fromCents(newBalanceCents),
-                            status: fullyPaid ? 'PAID' : 'PARTIAL',
-                            paidAt: fullyPaid ? invoice.paidAt ?? new Date() : invoice.paidAt,
+                            // A part-paid draft was never sent, so it stays a draft and is not chased yet.
+                            status: fullyPaid ? 'PAID' : invoice.status === 'DRAFT' ? 'DRAFT' : 'PARTIAL',
+                            paidAt: fullyPaid ? invoice.paidAt ?? paidAt : invoice.paidAt,
                             stripePaymentId: params.paymentIntentId ?? invoice.stripePaymentId,
                         },
                     });
@@ -606,8 +615,7 @@ export const paymentsService = {
         method: 'CASH' | 'CHECK' | 'EFT' | 'OTHER';
         reference?: string;
         note?: string;
-        /** Effective payment date from the office form (ISO). Kept in metadata
-         * until a Payment.paidAt column exists (see service note / migration). */
+        /** "Date received" from the office form: yyyy-mm-dd or a full ISO datetime. */
         paidAt?: string;
     }) => {
         const invoice = await prisma.invoice.findFirst({
@@ -624,6 +632,7 @@ export const paymentsService = {
             amount: params.amount,
             paymentIntentId: null,
             method: params.method,
+            paidAt: resolveReceivedAt(params.paidAt, await getCompanyTimezone(params.companyId)),
             metadata: Object.keys(metadata).length ? metadata : undefined,
         });
     },
@@ -698,7 +707,7 @@ export const paymentsService = {
                             StatusCodes.CONFLICT,
                         );
                     }
-                    const next = settledState(remaining, invoice.paidAt);
+                    const next = settledState(remaining, invoice);
 
                     // Conditional on the balance we read — never clobber a concurrent write.
                     const written = await tx.invoice.updateMany({
@@ -871,8 +880,9 @@ export const paymentsService = {
      */
     bulkRecordEft: async (
         companyId: string,
-        matches: { invoiceId: string; amount: number; reference?: string }[]
+        matches: { invoiceId: string; amount: number; reference?: string; date?: string }[]
     ) => {
+        const tz = await getCompanyTimezone(companyId);
         const results: {
             invoiceId: string;
             ok: boolean;
@@ -896,6 +906,7 @@ export const paymentsService = {
                     amount: m.amount,
                     paymentIntentId: null,
                     method: 'EFT',
+                    paidAt: resolveReceivedAt(m.date, tz),
                     metadata: m.reference ? { reference: m.reference, source: 'bulk-eft' } : { source: 'bulk-eft' },
                 });
                 results.push({ invoiceId: m.invoiceId, ok: true, status: updated.status, amount: m.amount });

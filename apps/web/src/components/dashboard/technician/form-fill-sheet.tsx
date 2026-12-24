@@ -1,13 +1,26 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Camera, ChevronLeft, Lock, Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import { SignaturePad } from "./signature-pad";
 import { toast } from "../../ui/use-toast";
 import { resizeImageForUpload } from "../../../lib/image-resize";
-import { delFormPhotoBlob, putFormPhotoBlob } from "../../../lib/offline-db";
-import { newClientMutationId } from "../../../lib/offline-mutations";
-import { PASS_FAIL_OPTIONS, type FormColumn } from "../../forms/form-schema";
+import { getFormPhotoBlob, putFormPhotoBlob } from "../../../lib/offline-db";
+import { formDrafts, formPhotoBlobIds, isFormPhotoRef, type FormPhotoRef, type FormRef } from "../../../lib/form-drafts";
+import { newClientMutationId, releaseFormPhotos } from "../../../lib/offline-mutations";
+import {
+    emptyRow,
+    firstProblem,
+    isBlank,
+    limitProblem,
+    startingValues,
+    todayIn,
+    type FormProblem,
+    type TableRow,
+} from "./form-rules";
+import { useCompanySettings } from "./use-company-settings";
+import { PASS_FAIL_OPTIONS } from "../../forms/form-schema";
 import {
     fieldId,
     getFields,
@@ -18,6 +31,8 @@ import {
 } from "./use-forms";
 
 interface FormFillSheetProps {
+    /** Whose draft this is: phones are shared. */
+    userId: string;
     template: FormTemplate;
     /** Set when this corrects a voided one: its answers are the starting point. */
     voided?: VoidedForm;
@@ -30,133 +45,178 @@ interface FormFillSheetProps {
     onClose: () => void;
 }
 
-/** A photo captured in this sheet: bytes already in IndexedDB, preview in memory. */
-interface PhotoDraft {
-    blobId: string;
-    previewUrl: string;
-}
-
-type TableRow = Record<string, string>;
-
 const INPUT = "min-h-[48px] w-full rounded-xl border border-input bg-background px-3.5 text-base";
 const DEFAULT_MAX_PHOTOS = 6;
+const SAVE_DELAY_MS = 250;
+const SHEET = "fixed inset-0 z-[60] flex flex-col bg-background";
 
-const isBlank = (v: unknown) =>
-    v === undefined || v === null || (typeof v === "string" && v.trim() === "") || (Array.isArray(v) && v.length === 0);
-
-const isNumeric = (v: string) => /^[-+]?(\d+[.,]?\d*|[.,]\d+)$/.test(v.trim().replace(/\s/g, ""));
-
-const emptyRow = (columns: FormColumn[]): TableRow => Object.fromEntries(columns.map((c) => [c.key, ""]));
-
-function initialValue(field: FormField): unknown {
-    switch (field.type) {
-        case "checkbox":
-            return false;
-        case "boolean":
-            return null; // a Yes/No question starts unanswered
-        case "multiselect":
-        case "photo":
-            return [];
-        case "table": {
-            const columns = field.columns ?? [];
-            const rows = Math.max(field.minRows ?? 0, 1);
-            return Array.from({ length: rows }, () => emptyRow(columns));
-        }
-        default:
-            return "";
-    }
+interface OpenedDraft {
+    values: Record<string, unknown>;
+    lostPhotos: number;
 }
 
-/** Mirrors the server's validation so the tech sees problems before queueing. */
-function firstProblem(fields: FormField[], values: Record<string, unknown>): string | null {
-    for (const [index, f] of fields.entries()) {
-        if (f.type === "section") continue;
-        const v = values[fieldId(f, index)];
-        switch (f.type) {
-            case "checkbox":
-                // A tick-box is a confirmation: required = ticked.
-                if (f.required && v !== true) return `Confirm “${f.label}”`;
-                break;
-            case "boolean":
-                // A Yes/No question: required = answered; "No" is a valid answer.
-                if (f.required && typeof v !== "boolean") return `Answer “${f.label}”`;
-                break;
-            case "number":
-                if (!isBlank(v) && !isNumeric(String(v))) return `“${f.label}” must be a number`;
-                if (f.required && isBlank(v)) return `“${f.label}” is required`;
-                break;
-            case "photo": {
-                const count = Array.isArray(v) ? v.length : 0;
-                const min = Math.max(f.minCount ?? 0, f.required ? 1 : 0);
-                if (count < min) return `“${f.label}” needs ${min} photo${min === 1 ? "" : "s"}`;
-                break;
-            }
-            case "table": {
-                const columns = f.columns ?? [];
-                const rows = (Array.isArray(v) ? (v as TableRow[]) : []).filter((r) =>
-                    columns.some((c) => !isBlank(r[c.key]))
-                );
-                const min = Math.max(f.minRows ?? 0, f.required ? 1 : 0);
-                if (rows.length < min) return `“${f.label}” needs at least ${min} row${min === 1 ? "" : "s"}`;
-                for (const [r, row] of rows.entries()) {
-                    for (const c of columns) {
-                        const cell = row[c.key];
-                        if (c.required && isBlank(cell)) return `“${f.label}” row ${r + 1}: ${c.label} is required`;
-                        if (c.type === "number" && !isBlank(cell) && !isNumeric(cell)) {
-                            return `“${f.label}” row ${r + 1}: ${c.label} must be a number`;
-                        }
-                    }
-                }
-                break;
-            }
-            default:
-                if (f.required && isBlank(v)) return `“${f.label}” is required`;
-        }
+/** The saved draft, without photos whose bytes are no longer on this phone. */
+async function openDraft(form: FormRef, correcting: boolean): Promise<OpenedDraft | null> {
+    const draft = await formDrafts.load(form, correcting);
+    if (!draft) return null;
+    const ids = formPhotoBlobIds(draft.values);
+    const found = await Promise.all(ids.map((id) => getFormPhotoBlob(id)));
+    const lost = new Set(ids.filter((_, i) => !found[i]));
+    const values = Object.fromEntries(
+        Object.entries(draft.values).map(([key, v]) => [
+            key,
+            Array.isArray(v) ? v.filter((item) => !(isFormPhotoRef(item) && lost.has(item.blobId))) : v,
+        ])
+    );
+    return { values, lostPhotos: lost.size };
+}
+
+/** Opens the form with what this person had already filled in for this job, if anything. */
+export function FormFillSheet(props: FormFillSheetProps) {
+    const { userId, jobId, template, voided, onClose } = props;
+    const queryClient = useQueryClient();
+    const form = useMemo<FormRef>(() => ({ userId, jobId, templateId: template.id }), [userId, jobId, template.id]);
+    const correcting = Boolean(voided);
+    const [opened, setOpened] = useState<{ draft: OpenedDraft | null; round: number } | null>(null);
+
+    useEffect(() => {
+        let current = true;
+        openDraft(form, correcting)
+            .catch(() => null)
+            .then((draft) => {
+                if (current) setOpened({ draft, round: 0 });
+            });
+        return () => {
+            current = false;
+        };
+    }, [form, correcting]);
+
+    if (!opened) {
+        return (
+            <div className={SHEET}>
+                <SheetHeader template={template} onClose={onClose} />
+                <p role="status" className="p-4 text-sm text-muted-foreground">
+                    Opening form…
+                </p>
+            </div>
+        );
     }
-    return null;
+
+    const startOver = (photoIds: string[]) => {
+        void formDrafts
+            .clear(form)
+            .then((held) => releaseFormPhotos(queryClient, [...held, ...photoIds]))
+            .catch(() => undefined);
+        setOpened({ draft: null, round: opened.round + 1 });
+    };
+
+    return <FormFillBody key={opened.round} {...props} form={form} draft={opened.draft} onStartOver={startOver} />;
+}
+
+function SheetHeader({ template, onClose }: { template: FormTemplate; onClose: () => void }) {
+    return (
+        <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
+            <button
+                type="button"
+                onClick={onClose}
+                className="inline-flex h-11 items-center gap-1 pr-2 text-sm font-medium text-muted-foreground active:scale-95"
+            >
+                <ChevronLeft className="h-5 w-5" />
+                Back
+            </button>
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                {getSchema(template).requiresCoc && <ShieldCheck className="h-4 w-4 shrink-0 text-amber-600" />}
+                <h2 className="truncate text-base font-semibold">{template.name}</h2>
+            </div>
+        </div>
+    );
 }
 
 /** Full-screen mobile-first form renderer. Touch targets ≥44px, big Submit. */
-export function FormFillSheet({
+function FormFillBody({
     template,
     voided,
     jobId,
+    form,
+    draft,
     canSubmit,
     isSubmitting,
     onSubmit,
     onClose,
-}: FormFillSheetProps) {
+    onStartOver,
+}: FormFillSheetProps & { form: FormRef; draft: OpenedDraft | null; onStartOver: (photoIds: string[]) => void }) {
+    const queryClient = useQueryClient();
     const fields = useMemo(() => getFields(template), [template]);
-    const schema = getSchema(template);
-    const restricted = Boolean(schema.requiresCoc);
+    const restricted = Boolean(getSchema(template).requiresCoc);
+    const correcting = Boolean(voided);
+    const { settings } = useCompanySettings();
+    const today = todayIn(settings?.regional?.timezone);
 
-    const [values, setValues] = useState<Record<string, unknown>>(() => {
-        const init: Record<string, unknown> = {};
-        fields.forEach((f, i) => {
-            if (f.type !== "section") init[fieldId(f, i)] = voided?.answers[fieldId(f, i)] ?? initialValue(f);
-        });
-        return init;
-    });
+    const [values, setValues] = useState<Record<string, unknown>>(() => startingValues(fields, draft?.values ?? voided?.answers));
+    const [problem, setProblem] = useState<FormProblem | null>(null);
+    const [confirmStartOver, setConfirmStartOver] = useState(false);
+    const [previews, setPreviews] = useState<Record<string, string>>({});
 
-    // Blobs captured in this sheet. If the tech backs out without submitting, the
-    // bytes are removed from IndexedDB; once submitted, the queued mutation owns them.
-    const draftBlobsRef = useRef<Set<string>>(new Set());
-    const previewUrlsRef = useRef<Set<string>>(new Set());
-    const submittedRef = useRef(false);
+    const valuesRef = useRef(values);
+    valuesRef.current = values;
+    const changedRef = useRef(false);
+    // Set once the answers belong to a submission, or were thrown away: from then on this sheet must not save them again.
+    const letGoRef = useRef(false);
+
+    const saveNow = useCallback(() => {
+        if (!changedRef.current || letGoRef.current) return;
+        changedRef.current = false;
+        void formDrafts.save(form, valuesRef.current, correcting).catch(() => undefined);
+    }, [form, correcting]);
 
     useEffect(() => {
-        const blobs = draftBlobsRef.current;
-        const urls = previewUrlsRef.current;
-        return () => {
-            urls.forEach((u) => URL.revokeObjectURL(u));
-            if (!submittedRef.current) blobs.forEach((id) => void delFormPhotoBlob(id).catch(() => undefined));
-        };
-    }, []);
+        if (!changedRef.current) return;
+        const timer = setTimeout(saveNow, SAVE_DELAY_MS);
+        return () => clearTimeout(timer);
+    }, [values, saveNow]);
 
-    const setValue = (id: string, value: unknown) => setValues((prev) => ({ ...prev, [id]: value }));
+    // Phones close a background app without warning, so save as soon as it is hidden.
+    useEffect(() => {
+        window.addEventListener("pagehide", saveNow);
+        document.addEventListener("visibilitychange", saveNow);
+        return () => {
+            window.removeEventListener("pagehide", saveNow);
+            document.removeEventListener("visibilitychange", saveNow);
+            saveNow();
+        };
+    }, [saveNow]);
+
+    const previewUrlsRef = useRef<Set<string>>(new Set());
+    const showPreview = useCallback((blobId: string, blob: Blob) => {
+        const url = URL.createObjectURL(blob);
+        previewUrlsRef.current.add(url);
+        setPreviews((prev) => ({ ...prev, [blobId]: url }));
+    }, []);
+    useEffect(() => {
+        let current = true;
+        const urls = previewUrlsRef.current;
+        for (const id of formPhotoBlobIds(valuesRef.current)) {
+            void getFormPhotoBlob(id).then((photo) => {
+                if (current && photo) showPreview(id, photo.blob);
+            });
+        }
+        return () => {
+            current = false;
+            urls.forEach((u) => URL.revokeObjectURL(u));
+            urls.clear();
+        };
+    }, [showPreview]);
+
+    const changeValues = (update: (prev: Record<string, unknown>) => Record<string, unknown>) => {
+        changedRef.current = true;
+        setProblem(null);
+        setValues(update);
+    };
+
+    const setValue = (id: string, value: unknown) => changeValues((prev) => ({ ...prev, [id]: value }));
 
     const toggleMulti = (id: string, option: string) =>
-        setValues((prev) => {
+        changeValues((prev) => {
             const current = Array.isArray(prev[id]) ? (prev[id] as string[]) : [];
             return {
                 ...prev,
@@ -185,29 +245,28 @@ export function FormFillSheet({
             });
             return;
         }
-        draftBlobsRef.current.add(blobId);
-        const previewUrl = URL.createObjectURL(resized);
-        previewUrlsRef.current.add(previewUrl);
-        setValues((prev) => ({
+        showPreview(blobId, resized);
+        changeValues((prev) => ({
             ...prev,
-            [id]: [...((prev[id] as PhotoDraft[] | undefined) ?? []), { blobId, previewUrl }],
+            [id]: [...((prev[id] as FormPhotoRef[] | undefined) ?? []), { blobId }],
         }));
     };
 
     const removePhoto = (id: string, blobId: string) => {
-        draftBlobsRef.current.delete(blobId);
-        void delFormPhotoBlob(blobId).catch(() => undefined);
-        setValues((prev) => ({
+        void releaseFormPhotos(queryClient, [blobId]);
+        changeValues((prev) => ({
             ...prev,
-            [id]: ((prev[id] as PhotoDraft[] | undefined) ?? []).filter((p) => p.blobId !== blobId),
+            [id]: ((prev[id] as FormPhotoRef[] | undefined) ?? []).filter((p) => p.blobId !== blobId),
         }));
     };
 
     const handleSubmit = async () => {
         if (!canSubmit) return;
-        const problem = firstProblem(fields, values);
-        if (problem) {
-            toast({ title: problem, variant: "destructive" });
+        const found = firstProblem(fields, values, today);
+        if (found) {
+            setProblem(found);
+            toast({ title: found.message, variant: "destructive" });
+            document.getElementById(`form-field-${found.fieldId}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
             return;
         }
 
@@ -219,7 +278,7 @@ export function FormFillSheet({
             const id = fieldId(f, i);
             const v = values[id];
             if (f.type === "photo") {
-                data[id] = ((v as PhotoDraft[] | undefined) ?? []).map((p) => ({ blobId: p.blobId }));
+                data[id] = v ?? [];
             } else if (f.type === "table") {
                 const columns = f.columns ?? [];
                 data[id] = ((v as TableRow[] | undefined) ?? []).filter((r) => columns.some((c) => !isBlank(r[c.key])));
@@ -231,32 +290,19 @@ export function FormFillSheet({
         // A signature field doubles as the submission's signatureUrl.
         const sigIndex = fields.findIndex((f) => f.type === "signature");
         const signatureUrl = sigIndex >= 0 ? (values[fieldId(fields[sigIndex], sigIndex)] as string) || undefined : undefined;
-        // Mark first: the sheet unmounts as soon as a submission is accepted or
-        // queued, and the queued mutation then owns the photo blobs.
-        submittedRef.current = true;
+        // The draft stays until the submission is accepted or queued, so a phone that dies now loses nothing.
+        saveNow();
+        letGoRef.current = true;
         const ok = await onSubmit({ data, signatureUrl });
-        if (!ok) submittedRef.current = false;
+        if (!ok) {
+            letGoRef.current = false;
+            saveNow();
+        }
     };
 
     return (
-        <div className="fixed inset-0 z-[60] flex flex-col bg-background">
-            {/* Header */}
-            <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
-                <button
-                    type="button"
-                    onClick={onClose}
-                    className="inline-flex h-11 items-center gap-1 pr-2 text-sm font-medium text-muted-foreground active:scale-95"
-                >
-                    <ChevronLeft className="h-5 w-5" />
-                    Back
-                </button>
-                <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                        {restricted && <ShieldCheck className="h-4 w-4 shrink-0 text-amber-600" />}
-                        <h2 className="truncate text-base font-semibold">{template.name}</h2>
-                    </div>
-                </div>
-            </div>
+        <div className={SHEET}>
+            <SheetHeader template={template} onClose={onClose} />
 
             {/* Fields */}
             <div className="flex-1 overflow-y-auto px-4 py-4 pb-28">
@@ -264,10 +310,49 @@ export function FormFillSheet({
                     <p className="mb-4 text-sm text-muted-foreground">{template.description}</p>
                 )}
 
+                {draft && (
+                    <div className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900" role="status">
+                        <div className="flex items-center justify-between gap-3">
+                            <span className="font-medium">{confirmStartOver ? "Clear everything filled in?" : "Draft restored"}</span>
+                            <span className="flex shrink-0 gap-1">
+                                {confirmStartOver && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setConfirmStartOver(false)}
+                                        className="min-h-[44px] rounded-lg px-3 font-medium"
+                                    >
+                                        Keep
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    disabled={isSubmitting}
+                                    onClick={() => {
+                                        if (!confirmStartOver) return setConfirmStartOver(true);
+                                        letGoRef.current = true;
+                                        onStartOver(formPhotoBlobIds(values));
+                                    }}
+                                    className={`min-h-[44px] rounded-lg px-3 font-semibold ${confirmStartOver ? "text-rose-700" : "underline underline-offset-2"}`}
+                                >
+                                    {confirmStartOver ? "Clear" : "Start over"}
+                                </button>
+                            </span>
+                        </div>
+                        {draft.lostPhotos > 0 && (
+                            <p className="mt-1">
+                                {draft.lostPhotos === 1 ? "1 photo is" : `${draft.lostPhotos} photos are`} no longer on this phone. Please take{" "}
+                                {draft.lostPhotos === 1 ? "it" : "them"} again.
+                            </p>
+                        )}
+                    </div>
+                )}
+
                 {voided && (
                     <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-                        The office voided the last one: {voided.reason ?? "ask them why"}. Its answers are filled in below. Correct what
-                        was wrong, then take the photos and signatures again.
+                        The office voided the last one: {voided.reason ?? "ask them why"}.{" "}
+                        {draft
+                            ? "Correct what was wrong before you submit."
+                            : "Its answers are filled in below. Correct what was wrong, then take the photos and signatures again."}
                     </p>
                 )}
 
@@ -285,17 +370,27 @@ export function FormFillSheet({
                 <div className="space-y-5">
                     {fields.map((field, index) => {
                         const id = fieldId(field, index);
+                        const error = problem?.fieldId === id ? problem.message : limitProblem(field, values[id], today);
                         return (
-                            <FieldRow
-                                key={id}
-                                field={field}
-                                value={values[id]}
-                                disabled={!canSubmit}
-                                onChange={(v) => setValue(id, v)}
-                                onToggleMulti={(opt) => toggleMulti(id, opt)}
-                                onAddPhoto={(file) => void addPhoto(id, field, file)}
-                                onRemovePhoto={(blobId) => removePhoto(id, blobId)}
-                            />
+                            <div key={id} id={`form-field-${id}`}>
+                                <FieldRow
+                                    field={field}
+                                    value={values[id]}
+                                    previews={previews}
+                                    invalid={Boolean(error)}
+                                    today={today}
+                                    disabled={!canSubmit}
+                                    onChange={(v) => setValue(id, v)}
+                                    onToggleMulti={(opt) => toggleMulti(id, opt)}
+                                    onAddPhoto={(file) => void addPhoto(id, field, file)}
+                                    onRemovePhoto={(blobId) => removePhoto(id, blobId)}
+                                />
+                                {error && (
+                                    <p role="alert" className="mt-1.5 text-sm font-medium text-rose-600">
+                                        {error}
+                                    </p>
+                                )}
+                            </div>
                         );
                     })}
                     {fields.length === 0 && (
@@ -489,18 +584,20 @@ function TableField({
 function PhotoField({
     field,
     value,
+    previews,
     disabled,
     onAdd,
     onRemove,
 }: {
     field: FormField;
     value: unknown;
+    previews: Record<string, string>;
     disabled: boolean;
     onAdd: (file: File) => void;
     onRemove: (blobId: string) => void;
 }) {
     const inputRef = useRef<HTMLInputElement | null>(null);
-    const photos = Array.isArray(value) ? (value as PhotoDraft[]) : [];
+    const photos = Array.isArray(value) ? (value as FormPhotoRef[]) : [];
     const max = field.maxCount ?? DEFAULT_MAX_PHOTOS;
     const min = Math.max(field.minCount ?? 0, field.required ? 1 : 0);
 
@@ -514,7 +611,9 @@ function PhotoField({
             <div className="grid grid-cols-3 gap-2">
                 {photos.map((p, i) => (
                     <div key={p.blobId} className="relative aspect-square overflow-hidden rounded-xl border border-border bg-slate-100">
-                        <img src={p.previewUrl} alt={`${field.label} photo ${i + 1}`} className="h-full w-full object-cover" />
+                        {previews[p.blobId] && (
+                            <img src={previews[p.blobId]} alt={`${field.label} photo ${i + 1}`} className="h-full w-full object-cover" />
+                        )}
                         {!disabled && (
                             <button
                                 type="button"
@@ -558,6 +657,9 @@ function PhotoField({
 function FieldRow({
     field,
     value,
+    previews,
+    invalid,
+    today,
     disabled,
     onChange,
     onToggleMulti,
@@ -566,6 +668,9 @@ function FieldRow({
 }: {
     field: FormField;
     value: unknown;
+    previews: Record<string, string>;
+    invalid: boolean;
+    today: string;
     disabled: boolean;
     onChange: (value: unknown) => void;
     onToggleMulti: (option: string) => void;
@@ -588,7 +693,7 @@ function FieldRow({
     }
 
     if (field.type === "photo") {
-        return <PhotoField field={field} value={value} disabled={disabled} onAdd={onAddPhoto} onRemove={onRemovePhoto} />;
+        return <PhotoField field={field} value={value} previews={previews} disabled={disabled} onAdd={onAddPhoto} onRemove={onRemovePhoto} />;
     }
 
     if (field.type === "passfail") {
@@ -730,7 +835,7 @@ function FieldRow({
         return (
             <div>
                 <FieldLabel field={field} />
-                <SignaturePad disabled={disabled} onChange={(v) => onChange(v ?? "")} />
+                <SignaturePad disabled={disabled} initialValue={String(value ?? "")} onChange={(v) => onChange(v ?? "")} />
             </div>
         );
     }
@@ -741,7 +846,10 @@ function FieldRow({
         <div>
             <FieldLabel field={field} />
             <input
-                className={INPUT}
+                className={`${INPUT} ${invalid ? "border-rose-400" : ""}`}
+                aria-label={field.label}
+                aria-invalid={invalid}
+                max={field.type === "date" && field.noFuture ? today : undefined}
                 type={field.type === "date" ? "date" : "text"}
                 inputMode={field.type === "number" ? "decimal" : undefined}
                 value={String(value ?? "")}

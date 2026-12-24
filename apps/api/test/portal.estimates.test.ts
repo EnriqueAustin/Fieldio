@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 
 vi.mock('@fieldio/database', async () => {
@@ -8,6 +8,7 @@ vi.mock('@fieldio/database', async () => {
 
 import { fakePrisma } from './helpers/db';
 import { buildTestApp } from './helpers/app';
+import { notificationService } from '../src/services/notifications/notification.service';
 
 const app = buildTestApp();
 
@@ -233,5 +234,52 @@ describe('portal approval of changed quotes', () => {
         const res = await approve('estA_sent');
         expect(res.status).toBeGreaterThanOrEqual(400);
         expect(fakePrisma.estimate.rows.find((r: any) => r.id === 'estA_sent').status).toBe('DRAFT');
+    });
+});
+
+describe('confirmation after a customer signs', () => {
+    const approve = (id = 'estA_sent') =>
+        request(app).post(`/public/portal/valid-token-A/estimates/${id}/approve`).send(sig);
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it('sends the customer one confirmation with the quote number, total and link', async () => {
+        const notify = vi.spyOn(notificationService, 'notifyCustomer').mockResolvedValue({ channels: ['EMAIL'] });
+        fakePrisma.estimate.rows.find((e: any) => e.id === 'estA_sent').number = 12;
+
+        const res = await approve();
+        expect(res.status).toBe(200);
+
+        const confirmations = notify.mock.calls.filter((c) => c[2] === 'ESTIMATE_APPROVED');
+        expect(confirmations).toHaveLength(1);
+        expect(confirmations[0][0]).toBe('custA');
+        expect(confirmations[0][3]).toMatchObject({
+            quoteNumber: 'Q-00012',
+            total: 500,
+            viewUrl: expect.stringContaining('/portal/valid-token-A?quote=estA_sent'),
+        });
+
+        const again = await approve();
+        expect(again.status).toBe(400);
+        expect(notify.mock.calls.filter((c) => c[2] === 'ESTIMATE_APPROVED')).toHaveLength(1);
+    });
+
+    it('still approves when the confirmation cannot be sent', async () => {
+        vi.spyOn(notificationService, 'notifyCustomer').mockRejectedValue(new Error('provider down'));
+        const res = await approve();
+        expect(res.status).toBe(200);
+        expect(res.body.data.estimate.status).toBe('APPROVED');
+    });
+
+    it('tells a second signer the quote was already accepted, and a withdrawn quote that it is closed', async () => {
+        const second = await approve('estA_approved');
+        expect(second.status).toBe(400);
+        expect(second.body.message).toMatch(/already been accepted/i);
+
+        fakePrisma.estimate.rows.find((e: any) => e.id === 'estA_sent').status = 'DRAFT';
+        const withdrawn = await approve();
+        expect(withdrawn.body.message).toMatch(/no longer open/i);
     });
 });

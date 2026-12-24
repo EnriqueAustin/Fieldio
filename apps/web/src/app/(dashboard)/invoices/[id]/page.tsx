@@ -421,7 +421,7 @@ export default function InvoiceDetailPage() {
               </Link>
             </Button>
           )}
-          {!isVoid && balance > 0 && (
+          {!isVoid && data.status !== "DRAFT" && balance > 0 && (
             <Button onClick={() => setRecording(true)} className="gap-1.5">
               <Banknote className="h-4 w-4" />
               Record payment

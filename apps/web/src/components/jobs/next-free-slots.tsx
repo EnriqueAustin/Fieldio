@@ -13,6 +13,8 @@ interface Slot {
 
 interface Props {
   durationMin: number;
+  /** An emergency can start now; other priorities need an hour's notice. */
+  priority?: string;
   /** When set, only slots where this tech is free. */
   techId?: string;
   selectedStart?: string | null;
@@ -22,15 +24,18 @@ interface Props {
 /** Earliest open times across the team, one click to fill start, end and tech. */
 export function NextFreeSlots({
   durationMin,
+  priority,
   techId,
   selectedStart,
   onPick,
 }: Props) {
   const { data, isLoading, isError } = useQuery({
-    queryKey: ["free-slots", durationMin, techId ?? null],
+    queryKey: ["free-slots", durationMin, techId ?? null, priority ?? null],
     queryFn: () =>
       api
-        .get("/schedule/free-slots", { params: techId ? { durationMin, techId } : { durationMin } })
+        .get("/schedule/free-slots", {
+          params: { durationMin, ...(techId ? { techId } : {}), ...(priority ? { priority } : {}) },
+        })
         .then((r) => r.data.data as { timeZone: string; slots: Slot[] }),
     staleTime: 60_000,
   });

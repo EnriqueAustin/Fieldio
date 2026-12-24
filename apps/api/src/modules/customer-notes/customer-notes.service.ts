@@ -88,8 +88,8 @@ export const customerNoteService = {
             }),
             prisma.payment.findMany({
                 where: { companyId, invoice: invoiceOfCustomer(customerId) },
-                orderBy: { createdAt: 'desc' },
-                select: { id: true, amount: true, method: true, status: true, createdAt: true },
+                orderBy: { paidAt: 'desc' },
+                select: { id: true, amount: true, method: true, status: true, paidAt: true },
             }),
             prisma.refund.findMany({
                 where: { companyId, customerId },
@@ -123,7 +123,7 @@ export const customerNoteService = {
             if (i.paidAt) timeline.push({ type: 'INVOICE_PAID', date: i.paidAt, data: { id: i.id, invoiceNumber: i.invoiceNumber, total: i.total } });
         }
         for (const p of payments) {
-            timeline.push({ type: 'PAYMENT_RECEIVED', date: p.createdAt, data: { id: p.id, amount: p.amount, method: p.method, status: p.status } });
+            timeline.push({ type: 'PAYMENT_RECEIVED', date: p.paidAt, data: { id: p.id, amount: p.amount, method: p.method, status: p.status } });
         }
         for (const r of refunds) {
             timeline.push({ type: 'REFUND_RECORDED', date: r.refundedAt, data: { id: r.id, amount: r.amount, method: r.method } });

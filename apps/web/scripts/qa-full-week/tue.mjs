@@ -96,7 +96,7 @@ function onRecord(id) {
             .map((e) => `${e.type} ${local(e.startTime)}-${local(e.endTime) ?? 'running'}`)
             .join(', '),
         parts: lane.sql(`SELECT name, quantity::float AS quantity FROM "JobLineItem" WHERE "jobId" = '${id}' ORDER BY name`),
-        photos: count('JobPhoto'),
+        photos: lane.sql(`SELECT count(*)::int AS n FROM "JobPhoto" WHERE "jobId" = '${id}' AND caption IS NULL`)[0].n,
         signatures: count('JobSignature'),
         notes: lane.sql(`SELECT count(*)::int AS n FROM "AuditLog" WHERE "entityId" = '${id}' AND action = 'JOB_NOTE_ADDED' AND metadata->>'kind' = 'internal_note'`)[0].n,
     };
@@ -277,6 +277,7 @@ async function kagisoAtTheBodyCorporate() {
     await openCoc(page);
     const serial = cocSheet(page).locator('input[type=text]').first();
     await serial.fill('COC-KZN-2027-00417');
+    await pause(page);
     await page.reload();
     await settle(page);
     await seen(page.getByText('Open job')).click();
@@ -362,7 +363,7 @@ async function thembaWithoutSignal() {
     await lane.setClock(`${DAY}08:20`);
     let page = await signIn('themba', SMALL_PHONE);
     const phoneContext = page.context();
-    const money = watchMoney(page);
+    let money = watchMoney(page);
     await seen(page.getByText('Open job')).click();
     await openCoc(page);
     check('Themba is told he may not issue a CoC', (await cocSheet(page).count()) === 0 && /Ask the office to give you/.test(await textOf(page)));
@@ -381,8 +382,10 @@ async function thembaWithoutSignal() {
         photos: [['Before', big], ['After', await picture('after', 2000, 1500)]],
     });
     await shot(page, 'offline-done');
+    const leaksBeforeReopening = await money();
     await page.close();
     page = await phoneContext.newPage();
+    money = watchMoney(page);
     page.setDefaultTimeout(12_000);
     await page.goto(`${lane.web}/`);
     await pause(page, 2500);
@@ -406,7 +409,7 @@ async function thembaWithoutSignal() {
     const record = onRecord(id);
     check('The hours are when he tapped, not when it synced', record.hours === 'TRAVEL 08:40-09:02, WRENCH 09:02-10:07', record.hours);
     check('Everything arrives exactly once', record.parts.length === 1 && record.photos === 2 && record.signatures === 1 && record.notes === 1, record);
-    const leaks = await money();
+    const leaks = [...leaksBeforeReopening, ...(await money())];
     check('Themba sees no money on screen, over the network or saved on his phone', leaks.length === 0, leaks);
     return page;
 }

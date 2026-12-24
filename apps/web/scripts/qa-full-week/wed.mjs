@@ -229,7 +229,7 @@ async function emergencies(priya, kagiso, themba) {
     await pick('Unassigned').selectOption({ label: 'Themba Ndlovu' });
     await starts.fill('2027-01-13T09:45');
     await priya.getByRole('button', { name: 'Create Job' }).click();
-    await priya.getByText(/already booked/).first().waitFor();
+    await dialog(priya).getByText('Double-book anyway?').waitFor();
     const anyway = await priya.getByRole('button', { name: /anyway/i }).count();
     check('She can put an emergency over a booked job', anyway, '"already booked" and no way to book anyway from this form');
 
@@ -283,7 +283,7 @@ async function sparGetsPowerBack(priya, kagiso, spar) {
     const manager = await open(PHONE);
     const press = async (name) => {
         await seen(kagiso.getByRole('button', { name })).click();
-        await kagiso.waitForTimeout(900);
+        await kagiso.waitForTimeout(1100);
     };
     const track = async () => {
         await go(manager, `/track/${row(`SELECT "customerTrackingToken" AS token FROM "Job" WHERE id = '${spar}'`).token}`);
@@ -352,10 +352,9 @@ async function twoPeopleOneJob(priya, zanele, { zondi, zondiCustomer }) {
 }
 
 async function thembaIsSick(priya, zanele) {
-    await go(priya, '/settings/users');
-    const refused = /isn't available for your role/.test(await textOf(priya));
-    const reachable = refused ? 0 : await priya.getByRole('button', { name: /leave/i }).count();
-    check('Priya can put a sick technician on leave', reachable, 'the leave button is on Settings > Team, which the office role cannot open');
+    await go(priya, '/schedule');
+    const reachable = await soon(() => priya.getByRole('button', { name: 'Book leave for Themba Ndlovu' }).isVisible());
+    check('Priya can put a sick technician on leave', reachable, 'no leave button on his row on the board');
     await go(zanele, '/settings/users');
     await zanele.getByRole('row', { name: /Themba/ }).getByRole('button', { name: 'Leave' }).click();
     await zanele.fill('#leave-reason', 'Off sick');
@@ -454,7 +453,7 @@ async function afterHours(zanele, phone) {
     await settle(phone);
     const press = async (name) => {
         await seen(phone.getByRole('button', { name })).click();
-        await phone.waitForTimeout(900);
+        await phone.waitForTimeout(1100);
     };
     await seen(phone.getByText('No power (emergency)')).click();
     await press(/Start route/);

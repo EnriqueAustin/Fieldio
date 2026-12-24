@@ -7,6 +7,7 @@ import { AlertOctagon, Briefcase, MapPin, Phone, Sparkles, Clock, GripVertical }
 import { formatDistanceToNow } from "date-fns";
 import { Draggable } from "@fullcalendar/interaction";
 import { JOB_DRAG_MIME } from "./dispatch-board";
+import { calendarDuration, durationDragType, dropMinutes } from "./job-drag";
 
 interface UnscheduledJob {
     id: string;
@@ -18,7 +19,9 @@ interface UnscheduledJob {
     requiredSkills: string[];
     createdAt: string;
     scheduledStart: string | null;
+    durationMin?: number;
     techId: string | null;
+    vanId?: string | null;
     status: string;
 }
 
@@ -63,7 +66,7 @@ export function UnscheduledJobsPanel({
                 return {
                     id: jobId,
                     title,
-                    duration: "01:00",
+                    duration: calendarDuration(dropMinutes(el.getAttribute("data-job-minutes"))),
                     create: true,
                 };
             },
@@ -106,14 +109,16 @@ export function UnscheduledJobsPanel({
                             data-draggable-job
                             data-job-id={j.id}
                             data-job-title={dragTitle}
+                            data-job-minutes={dropMinutes(j.durationMin)}
                             draggable={dragMode === "native"}
                             onDragStart={
                                 dragMode === "native"
                                     ? (e) => {
                                           e.dataTransfer.setData(
                                               JOB_DRAG_MIME,
-                                              JSON.stringify({ jobId: j.id, title: dragTitle })
+                                              JSON.stringify({ jobId: j.id, title: dragTitle, durationMin: dropMinutes(j.durationMin) })
                                           );
+                                          e.dataTransfer.setData(durationDragType(dropMinutes(j.durationMin)), "1");
                                           e.dataTransfer.effectAllowed = "move";
                                       }
                                     : undefined

@@ -1,5 +1,6 @@
 import { fieldAccess } from '../jobs/field-access';
 import { prisma } from '@fieldio/database';
+import type { Prisma } from '@prisma/client';
 import { assertSignatureSource } from '../../services/stored-file';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
@@ -10,12 +11,21 @@ import { normalizeCompanySettings } from '../company/company-settings';
 import { withUnitCosts } from '../jobs/jobs.service';
 import { addTemplateChecklistToJob, findJobTemplateForCompany } from '../job-templates/job-templates.service';
 import { quoteRef } from '../../utils/doc-numbers';
+import { signStoredUrl } from '../../services/photo-urls';
 import { expiredMessage, isQuoteExpired, renewedValidUntil } from './quote-expiry';
 import { logger } from '../../utils/logger';
 
 type NormalizedSettings = ReturnType<typeof normalizeCompanySettings>;
 
 const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+
+/** Each line is rounded to cents before it is saved, so the saved lines add up to the saved subtotal. */
+const roundQuoteLines = <T>(items: T[]): T[] =>
+    items.map((i: any) => {
+        if (!i || typeof i !== 'object') return i;
+        const line = i.total != null ? Number(i.total) : Number(i.quantity ?? 1) * Number(i.unitPrice ?? 0);
+        return { ...i, total: round2(Number.isFinite(line) ? line : 0) };
+    });
 
 /**
  * Sum of line totals, excl. VAT. Price-book unit prices (and therefore line
@@ -28,7 +38,7 @@ const sumLineTotals = (items: unknown): number => {
             i?.total != null
                 ? Number(i.total)
                 : Number(i?.quantity ?? 1) * Number(i?.unitPrice ?? 0);
-        return acc + (Number.isFinite(line) ? line : 0);
+        return acc + (Number.isFinite(line) ? round2(line) : 0);
     }, 0);
     return round2(raw);
 };
@@ -245,7 +255,8 @@ export const estimateService = {
         // Server owns the money math: subtotal is the sum of (VAT-exclusive) line
         // totals, and VAT is applied from company settings. When no itemised lines
         // are supplied we fall back to the caller's figure as the subtotal.
-        const lineSubtotal = sumLineTotals(input.items);
+        const items = roundQuoteLines(input.items);
+        const lineSubtotal = sumLineTotals(items);
         const vat = computeVat(lineSubtotal > 0 ? lineSubtotal : round2(input.total ?? 0), settings);
 
         return prisma.estimate.create({
@@ -254,7 +265,7 @@ export const estimateService = {
                 projectId: input.projectId,
                 customerId: input.customerId,
                 templateId: input.templateId ?? null,
-                items: input.items,
+                items,
                 subtotal: vat.subtotal,
                 tax: vat.tax,
                 taxRate: vat.taxRate,
@@ -347,7 +358,7 @@ export const estimateService = {
         const items = parsed.items.map((i) => {
             const pb = i.priceBookItemId ? priceMap.get(i.priceBookItemId) : undefined;
             const unitPrice = pb ? Number(pb.unitPrice) : 0;
-            const lineTotal = unitPrice * i.quantity;
+            const lineTotal = round2(unitPrice * i.quantity);
             subtotal += lineTotal;
             return {
                 name: i.name,
@@ -488,7 +499,54 @@ export const estimateService = {
             include: { customer: true, template: { select: { id: true, name: true, active: true } } }
         });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
-        return estimate;
+        return {
+            ...estimate,
+            signatureUrl: estimate.signatureUrl ? await signStoredUrl(estimate.signatureUrl, companyId) : null,
+        };
+    },
+
+    /**
+     * Copies a declined or expired quote into a new draft the office can edit and
+     * re-send. The original stays as the record; signature, link and dates are not carried over.
+     */
+    revise: async (id: string, companyId: string) => {
+        return prisma.$transaction(async (tx) => {
+            const source = await tx.estimate.findFirst({ where: { id, companyId } });
+            if (!source) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
+            if (source.status !== 'DECLINED' && !isQuoteExpired(source)) {
+                throw new AppError('Only a declined or expired quote can be revised', StatusCodes.CONFLICT);
+            }
+
+            const draft = await tx.estimate.create({
+                data: {
+                    companyId,
+                    projectId: source.projectId,
+                    customerId: source.customerId,
+                    templateId: source.templateId,
+                    items: source.items ?? [],
+                    subtotal: source.subtotal,
+                    tax: source.tax,
+                    taxRate: source.taxRate,
+                    taxLabel: source.taxLabel,
+                    total: source.total,
+                    status: 'DRAFT',
+                },
+            });
+            const options = await tx.estimateOption.findMany({ where: { estimateId: source.id }, orderBy: { createdAt: 'asc' } });
+            for (const option of options) {
+                await tx.estimateOption.create({
+                    data: {
+                        estimateId: draft.id,
+                        name: option.name,
+                        description: option.description,
+                        items: option.items as Prisma.InputJsonValue,
+                        total: option.total,
+                        accepted: option.accepted,
+                    },
+                });
+            }
+            return draft;
+        });
     },
 
     approveWithSignature: async (
@@ -649,13 +707,14 @@ export const estimateService = {
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
         assertQuoteEditable(estimate);
 
+        const items = roundQuoteLines(parsed.items);
         return prisma.estimateOption.create({
             data: {
                 estimateId,
                 name: parsed.name,
                 description: parsed.description,
-                items: parsed.items,
-                total: parsed.total,
+                items,
+                total: items.length > 0 ? sumLineTotals(items) : round2(parsed.total),
             },
         });
     },

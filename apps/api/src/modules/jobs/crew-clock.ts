@@ -1,5 +1,5 @@
 import { prisma } from '@fieldio/database';
-import { closeOpenEntries } from '../time-tracking/timeTracking.service';
+import { closeOpenEntries, isPastCap } from '../time-tracking/timeTracking.service';
 import { notificationService } from '../../services/notifications/notification.service';
 import { jobPushLink } from '../../utils/push-link';
 import { logger } from '../../utils/logger';
@@ -94,7 +94,8 @@ export async function clockCrewMates(
     const clockType = status === 'EN_ROUTE' ? 'TRAVEL' : status === 'ON_SITE' ? 'WRENCH' : null;
 
     for (const userId of mates) {
-        const open = await prisma.timeEntry.findMany({ where: { companyId, userId, endTime: null } });
+        const open = (await prisma.timeEntry.findMany({ where: { companyId, userId, endTime: null } }))
+            .filter((e) => !isPastCap(e, effective));
         const running = clockType ? open.find((e) => e.jobId === job.id && e.type === clockType) : undefined;
         await closeOpenEntries(companyId, userId, effective, running?.id, job.id);
 

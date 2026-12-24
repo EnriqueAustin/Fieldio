@@ -240,6 +240,26 @@ export async function delFormPhotoBlob(id: string): Promise<void> {
     await del(id, formPhotoStore);
 }
 
+export interface FormDraftStorage<T> {
+    get(key: string): Promise<T | undefined>;
+    set(key: string, value: T): Promise<void>;
+    del(key: string): Promise<void>;
+    keys(prefix: string): Promise<string[]>;
+}
+
+// Drafts share the cache's store: a store of their own needs a database upgrade, which another open tab can block.
+export const formDraftStorage: FormDraftStorage<any> = {
+    get: async (key) => (persisterStore ? get(key, persisterStore) : undefined),
+    set: async (key, value) => {
+        if (persisterStore) await set(key, value, persisterStore);
+    },
+    del: async (key) => {
+        if (persisterStore) await del(key, persisterStore);
+    },
+    keys: async (prefix) =>
+        persisterStore ? ((await keys(persisterStore)) as string[]).filter((k) => String(k).startsWith(prefix)) : [],
+};
+
 /** Photos (not receipts) still waiting to upload and not refused by the server. */
 export async function countPendingPhotos(): Promise<number> {
     return (await listQueuedPhotos()).filter(({ photo }) => !photo.rejected).length;
@@ -247,7 +267,7 @@ export async function countPendingPhotos(): Promise<number> {
 
 /**
  * Wipe this tech's on-device copy of company data at logout (POPIA): the saved
- * job/customer cache and any queued photo, receipt and form-photo bytes. Only
+ * job/customer cache, unfinished forms and any queued photo, receipt and form-photo bytes. Only
  * called after the tech has confirmed that nothing unsynced should be kept.
  */
 export async function clearDeviceDataForUser(cacheKey: string, userId: string): Promise<void> {
@@ -255,6 +275,10 @@ export async function clearDeviceDataForUser(cacheKey: string, userId: string): 
     await Promise.all([
         persisterStore ? del(`${cacheKey}:${userId}`, persisterStore).catch(() => undefined) : undefined,
         persisterStore ? del(cacheKey, persisterStore).catch(() => undefined) : undefined,
+        formDraftStorage
+            .keys(`form-draft:${userId}:`)
+            .then((found) => Promise.all(found.map((k) => formDraftStorage.del(k))))
+            .catch(() => undefined),
         ...stores.map(async (store) => {
             const all = await keys(store).catch(() => [] as IDBValidKey[]);
             await Promise.all(all.map((k) => del(k, store).catch(() => undefined)));

@@ -8,10 +8,12 @@ import { z } from 'zod';
 import { socketService } from '../../services/socket.service';
 import { notificationService } from '../../services/notifications/notification.service';
 import { PUBLIC_USER_SELECT } from '../../utils/publicSelects';
-import { closeOpenEntries, timeSplitByJob } from '../time-tracking/timeTracking.service';
+import { closeJobEntries, closeOpenEntries, isPastCap, noteTapAfterCut, timeSplitByJob } from '../time-tracking/timeTracking.service';
 import { fieldAccess, recordCrewRemoved } from './field-access';
 import { tappedAt } from '../../middleware/tap-time';
-import { clockCrewMates, notifyCrewMates } from './crew-clock';
+import { clockCrewMates, crewUserIds, notifyCrewMates } from './crew-clock';
+import { recordTapOnCanceledJob } from './canceled-job-taps';
+import { assertNotChangedElsewhere, editBasisSchema, withFreshJob, writeJobEdit } from './edit-conflict';
 import { formatInTimeZone, getCompanyTimezone, startOfDayInTimeZone } from '../../utils/timezone';
 import { getMissingRequiredForm } from '../digital-forms/digital-forms.service';
 import { config } from '../../config/env';
@@ -22,13 +24,16 @@ import { jobPushLink, jobRemovedPushLink } from '../../utils/push-link';
 import { previousAssignees } from '../../utils/reassignment';
 // scheduling.service imports jobsService too; the cycle is safe because neither
 // side touches the other at module load, only inside function calls.
-import { assertNoScheduleConflict } from '../scheduling/scheduling.service';
+import {
+    assertNoScheduleConflict, notifyCustomerOfBooking, recordOverride, ScheduleConflictError, type ScheduleConflict,
+} from '../scheduling/scheduling.service';
 import { sendCoalesced } from '../scheduling/notify-coalesce';
 import { signPhotoList, signStoredUrl } from '../../services/photo-urls';
 import { LINE_ITEM_NEEDS_PRICING, LINE_ITEM_PRICED, unpricedLineItemIds } from './line-pricing';
 import { addTemplateChecklistToJob, checklistFromTemplate, findJobTemplateForCompany } from '../job-templates/job-templates.service';
 import { jobRef } from '../../utils/doc-numbers';
-import { computeJobCosting } from '../analytics/job-costing';
+import { computeJobCosting, timeEntrySeconds } from '../analytics/job-costing';
+import { round2 } from '../invoices/invoices.service';
 import { findCustomerIdsByPhone } from '../customers/phone-search';
 
 const createJobSchema = z.object({
@@ -150,6 +155,8 @@ const quickCreateSchema = z.object({
     existingCustomerId: z.string().uuid().optional(),
     existingPropertyId: z.string().uuid().optional(),
     templateId: z.string().uuid().optional(),
+    // Book over a clash. The controller restricts this to dispatching roles.
+    allowOverlap: z.boolean().optional().default(false),
 }).superRefine((val, ctx) => {
     if (val.existingPropertyId) return;
     if (!val.addressLine1?.trim()) {
@@ -245,15 +252,20 @@ function resolveScheduledEnd(
  * Once an invoice has gone out (anything past DRAFT, other than a VOID one) the
  * job's line items are what the customer was billed. Changing them would leave
  * the job and the invoice disagreeing, so they are locked unless finance voids
- * it (a credit note corrects the money but leaves the lock). A DRAFT invoice is
- * still being prepared and stays editable.
+ * it (a credit note corrects the money but leaves the lock). A DRAFT invoice
+ * stays editable until money or a credit on it stops it being refreshed.
  */
+const linesLocked = (invoice: { status: string; total: unknown; balance: unknown } | null | undefined): boolean => {
+    if (!invoice || invoice.status === 'VOID') return false;
+    return invoice.status !== 'DRAFT' || Number(invoice.balance) < Number(invoice.total);
+};
+
 async function assertLineItemsEditable(jobId: string, companyId: string) {
     const invoice = await prisma.invoice.findFirst({
         where: { jobId, companyId },
-        select: { status: true },
+        select: { status: true, total: true, balance: true },
     });
-    if (invoice && invoice.status !== 'DRAFT' && invoice.status !== 'VOID') {
+    if (linesLocked(invoice)) {
         throw new AppError(
             'This job has been invoiced, so its line items are locked. Void the invoice to change them, or raise a credit note for corrections.',
             StatusCodes.CONFLICT,
@@ -301,6 +313,47 @@ async function notifyJobBooked(
                 ));
             }
         }
+    }
+}
+
+/** Tells the technician and van crew that a cancelled visit is back on at its old time. */
+async function notifyVisitRestored(
+    companyId: string,
+    job: { id: string; title: string; techId: string | null; vanId: string | null; scheduledStart: Date | null },
+) {
+    const when = job.scheduledStart ? formatInTimeZone(job.scheduledStart, await getCompanyTimezone(companyId)) : 'time to be confirmed';
+    for (const userId of await crewUserIds(companyId, job)) {
+        await pushCoalesced(companyId, userId, job.id, () => notificationService.notifyUser(
+            userId, companyId, 'JOB_ASSIGNED', 'Job is back on', `${job.title} → ${when}`, jobPushLink(job.id)
+        ));
+    }
+}
+
+/** Why a cancelled visit can't simply go back to its old slot, or null when it can. */
+async function whyVisitCannotReturn(
+    companyId: string,
+    job: { id: string; techId: string | null; vanId: string | null; scheduledStart: Date | null; scheduledEnd: Date | null },
+): Promise<string | null> {
+    if (!job.scheduledStart || (!job.techId && !job.vanId)) return null;
+    if (job.scheduledStart.getTime() <= Date.now()) return 'The time it was booked for has passed';
+    const [tech, van] = await Promise.all([
+        job.techId
+            ? prisma.user.findFirst({ where: { id: job.techId, companyId, ...FIELD_STAFF, status: 'ACTIVE' }, select: { id: true } })
+            : true,
+        job.vanId ? prisma.van.findFirst({ where: { id: job.vanId, companyId, active: true }, select: { id: true } }) : true,
+    ]);
+    if (!tech) return 'Its technician is no longer available';
+    if (!van) return 'Its van is no longer in use';
+    try {
+        await assertNoScheduleConflict(
+            companyId, job.id,
+            { start: job.scheduledStart, end: resolveScheduledEnd(job.scheduledStart, job.scheduledEnd)! },
+            { techId: job.techId, vanId: job.vanId },
+        );
+        return null;
+    } catch (err) {
+        if (err instanceof ScheduleConflictError) return err.message;
+        throw err;
     }
 }
 
@@ -462,7 +515,7 @@ async function clockLateStatus(
     const at = resolveEffectiveTime(clientAt, { createdAt: job.createdAt }, now);
     if (at !== now) {
         const type = status === 'EN_ROUTE' ? 'TRAVEL' : status === 'ON_SITE' ? 'WRENCH' : null;
-        await closeOpenEntries(companyId, userId, at);
+        await closeOpenEntries(companyId, userId, at, undefined, type ? undefined : job.id);
         if (type) {
             await prisma.timeEntry.create({
                 data: {
@@ -483,7 +536,8 @@ async function clockLateStatus(
     };
 }
 
-async function getJobNotes(companyId: string, jobIds: string[]) {
+/** `forTechnician` leaves out office-only notes. Every reader that serves the field must pass it. */
+async function getJobNotes(companyId: string, jobIds: string[], opts: { forTechnician: boolean }) {
     if (jobIds.length === 0) return [];
 
     const notes = await prisma.auditLog.findMany({
@@ -492,6 +546,7 @@ async function getJobNotes(companyId: string, jobIds: string[]) {
             entityType: 'JOB',
             entityId: { in: jobIds },
             action: JOB_NOTE_ACTION,
+            ...(opts.forTechnician ? { officeOnly: false } : {}),
         },
         orderBy: { createdAt: 'desc' },
         include: {
@@ -509,6 +564,7 @@ async function getJobNotes(companyId: string, jobIds: string[]) {
         message: String(meta.message ?? ''),
         kind: (typeof meta.kind === 'string' ? meta.kind : 'internal_note') as JobNoteKind,
         createdAt: note.createdAt,
+        ...(opts.forTechnician ? {} : { officeOnly: note.officeOnly }),
         author: {
             ...note.user,
             name: personName(note.user),
@@ -597,8 +653,9 @@ export interface JobListFilters {
 const JOB_STATUSES = ['REQUESTED', 'ASSIGNED', 'EN_ROUTE', 'ON_SITE', 'PAUSED', 'COMPLETED', 'CANCELED'];
 
 /** The office jobs-list filter, shared by the list and its tab counts. Always
- *  scoped to the caller's company. `status` also takes two virtual views:
- *  UNSCHEDULED (open, no start time) and TO_INVOICE (completed, not billed). */
+ *  scoped to the caller's company. `status` also takes virtual views: OPEN (not
+ *  finished or cancelled), IN_PROGRESS, UNSCHEDULED (open, no start time) and
+ *  TO_INVOICE (completed, not billed). */
 export function buildJobListWhere(
     companyId: string,
     f: JobListFilters & { status?: string; branchId?: string },
@@ -613,6 +670,8 @@ export function buildJobListWhere(
         and.push({ OR: [{ invoice: { is: null } }, { invoice: { is: { status: 'VOID' } } }] });
     } else if (f.status === 'IN_PROGRESS') {
         and.push({ status: { in: ['EN_ROUTE', 'ON_SITE', 'PAUSED'] } });
+    } else if (f.status === 'OPEN') {
+        and.push({ status: { notIn: ['COMPLETED', 'CANCELED'] } });
     } else if (f.status && JOB_STATUSES.includes(f.status)) {
         and.push({ status: f.status });
     }
@@ -727,7 +786,7 @@ export const jobsService = {
                         description: item.description,
                         quantity: item.quantity,
                         unitPrice: item.unitPrice,
-                        total: item.quantity * item.unitPrice,
+                        total: round2(item.quantity * item.unitPrice),
                         type: item.type,
                         unitCost: item.unitCost,
                         priceBookItemId: item.priceBookItemId,
@@ -767,7 +826,12 @@ export const jobsService = {
         return job;
     },
 
-    update: async (id: string, companyId: string, userId: string, input: z.infer<typeof updateJobSchema>) => {
+    /** An edit may carry what the caller had loaded (see edit-conflict), so it can't undo someone else's change. */
+    update: (id: string, companyId: string, userId: string, input: z.infer<typeof updateJobSchema>) =>
+        withFreshJob(() => jobsService._tryUpdate(id, companyId, userId, input)),
+
+    /** Null when the job changed between reading and writing it. */
+    _tryUpdate: async (id: string, companyId: string, userId: string, input: z.infer<typeof updateJobSchema>) => {
         const addressFields = typeof input === 'object' && input !== null
             ? PROPERTY_ADDRESS_FIELDS.filter((key) => key in input)
             : [];
@@ -778,8 +842,10 @@ export const jobsService = {
             );
         }
         const parsed = updateJobSchema.parse(input);
+        const basis = editBasisSchema.parse(input);
         const job = await prisma.job.findFirst({ where: { id, companyId, deletedAt: null } });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
+        assertNotChangedElsewhere(job, parsed, basis);
 
         if (parsed.techId) {
             const tech = await prisma.user.findFirst({
@@ -817,19 +883,20 @@ export const jobsService = {
         const startMoved = scheduledStart !== undefined
             && (scheduledStart?.getTime() ?? null) !== (job.scheduledStart?.getTime() ?? null);
         const wasUnassigned = !job.techId && !job.vanId;
-        const updated = await prisma.job.update({
-            where: { id },
-            data: {
+        const updated = await writeJobEdit(
+            job,
+            {
                 ...parsed,
-                projectId: parsed.projectId,
                 scheduledStart,
                 scheduledEnd,
                 // A moved appointment must get its 24h / 1h reminders again.
                 ...(startMoved ? { reminder24hSentAt: null, reminder1hSentAt: null } : {}),
                 status: wasUnassigned && (parsed.techId || parsed.vanId) ? 'ASSIGNED' : undefined,
             },
-            include: { customer: true, property: true, tech: { select: PUBLIC_USER_SELECT }, van: true },
-        });
+            basis,
+            { customer: true, property: true, tech: { select: PUBLIC_USER_SELECT }, van: true },
+        );
+        if (!updated) return null;
 
         await recordCrewRemoved(companyId, id, job, updated, userId);
 
@@ -937,7 +1004,7 @@ export const jobsService = {
                 description: parsed.description,
                 quantity: parsed.quantity,
                 unitPrice,
-                total: parsed.quantity * unitPrice,
+                total: round2(parsed.quantity * unitPrice),
                 type: parsed.type,
                 unitCost: cost.unitCost,
                 priceBookItemId: cost.priceBookItemId,
@@ -1029,7 +1096,7 @@ export const jobsService = {
                 ...(parsed.description !== undefined ? { description: parsed.description } : {}),
                 quantity,
                 unitPrice,
-                total: quantity * unitPrice,
+                total: round2(quantity * unitPrice),
             },
         });
 
@@ -1079,7 +1146,7 @@ export const jobsService = {
         const item = await prisma.$transaction(async (tx) => {
             const updated = await tx.jobLineItem.update({
                 where: { id: itemId },
-                data: { quantity: parsedQuantity, total: parsedQuantity * Number(existing.unitPrice) },
+                data: { quantity: parsedQuantity, total: round2(parsedQuantity * Number(existing.unitPrice)) },
             });
             if (stock) {
                 const take = stockDelta > 0 ? Math.min(stockDelta, Math.max(0, stock.quantity)) : stockDelta;
@@ -1230,7 +1297,7 @@ export const jobsService = {
         job.expenses = await Promise.all(
             job.expenses.map(async (e) => ({ ...e, receiptUrl: e.receiptUrl ? await signStoredUrl(e.receiptUrl, companyId) : e.receiptUrl })),
         );
-        const notes = await getJobNotes(companyId, [job.id]);
+        const notes = await getJobNotes(companyId, [job.id], { forTechnician: userRole === 'TECHNICIAN' });
 
         // Costing is office-only; techs never get it (stripped below), so skip the
         // extra time-entry read for them.
@@ -1251,10 +1318,7 @@ export const jobsService = {
                 })),
                 expenses: job.expenses,
                 timeEntries: entries.map((t) => ({
-                    // A running clock counts up to now.
-                    seconds:
-                        t.duration ??
-                        Math.round(((t.endTime ? t.endTime.getTime() : now) - t.startTime.getTime()) / 1000),
+                    seconds: timeEntrySeconds(t, now),
                     hourlyCost: t.user?.hourlyCost ?? null,
                 })),
             });
@@ -1343,7 +1407,7 @@ export const jobsService = {
             lineItems: true,
             van: { select: { id: true, name: true } },
             // Timestamp and status only — techs must never see invoice amounts/totals.
-            invoice: { select: { createdAt: true, status: true } },
+            invoice: { select: { createdAt: true, status: true, total: true, balance: true } },
             // Only what this tech logged themselves, so they can see it saved.
             expenses: {
                 where: { userId },
@@ -1387,7 +1451,7 @@ export const jobsService = {
         const jobs = [...windowedOpen, ...completedTodayJobs];
         await Promise.all(jobs.map(async (j) => { j.photos = await signPhotoList(j.photos, companyId); }));
 
-        const notes = await getJobNotes(companyId, jobs.map((j) => j.id));
+        const notes = await getJobNotes(companyId, jobs.map((j) => j.id), { forTechnician: true });
         const notesByJobId = new Map<string, typeof notes>();
         for (const note of notes) {
             const existing = notesByJobId.get(note.jobId) ?? [];
@@ -1419,8 +1483,9 @@ export const jobsService = {
                 })),
                 invoicedAt: invoice?.createdAt ?? null,
                 timeSplit: timeSplits.get(job.id) ?? null,
-                invoicePaid: invoice?.status === 'PAID',
-                lineItemsLocked: !!invoice && invoice.status !== 'DRAFT' && invoice.status !== 'VOID',
+                invoicePaid: invoice?.status === 'PAID'
+                    || (invoice?.status === 'DRAFT' && Number(invoice.total) > 0 && Number(invoice.balance) <= 0),
+                lineItemsLocked: linesLocked(invoice),
                 myExpenses: (expenses ?? []).map(({ receiptUrl, ...e }) => ({ ...e, hasReceipt: !!receiptUrl })),
                 // Only completed-today jobs reach this list in COMPLETED status.
                 completedToday: job.status === 'COMPLETED',
@@ -1506,6 +1571,20 @@ export const jobsService = {
         const access = actorRole === 'TECHNICIAN'
             ? await assertTechAssigned(job, companyId, userId, 'You can only update jobs assigned to you or your van')
             : null;
+        if (access && job.status === 'CANCELED') {
+            const now = new Date();
+            const at = resolveEffectiveTime(clientAt, { createdAt: job.createdAt }, now);
+            await recordTapOnCanceledJob(job, {
+                companyId, userId, status, at: at === now ? null : at, onCrew: !access.removedAt,
+            });
+            return prisma.job.findFirst({
+                where: { id, companyId, deletedAt: null },
+                include: {
+                    tech: { select: { id: true, email: true, firstName: true, lastName: true } },
+                    customer: true,
+                },
+            });
+        }
         const late = access?.removedAt
             ? await clockLateStatus(job, companyId, userId, status, clientAt, access.removedAt)
             : null;
@@ -1648,31 +1727,36 @@ export const jobsService = {
         // solo techId, the crew mate who taps gets the hours; otherwise the
         // assigned tech. An office correction (no tech actor) still bills techId.
         const clockUserId = (actorRole === 'TECHNICIAN' && userId) ? userId : updatedJob.techId;
-        if (clockUserId && !startsNoClock) {
-            // The clock simply mirrors the status: travelling while EN_ROUTE,
-            // on site while ON_SITE, off otherwise (PAUSED stops it; resuming
-            // opens a fresh entry from the resume time).
-            const clockType =
-                status === 'EN_ROUTE' ? 'TRAVEL' : status === 'ON_SITE' ? 'WRENCH' : null;
-
+        // The clock simply mirrors the status: travelling while EN_ROUTE,
+        // on site while ON_SITE, off otherwise (PAUSED stops it; resuming
+        // opens a fresh entry from the resume time).
+        const clockType =
+            status === 'EN_ROUTE' ? 'TRAVEL' : status === 'ON_SITE' ? 'WRENCH' : null;
+        if (!clockType) {
+            // Only this job stops, for everyone on it: closing off a forgotten job must
+            // not end the clock of the job its technician is busy with now.
+            await closeJobEntries(companyId, id, effective);
+            if (status === 'COMPLETED' || status === 'PAUSED') {
+                await noteTapAfterCut(companyId, id, effective, status === 'COMPLETED' ? 'completed' : 'paused');
+            }
+        } else if (clockUserId && !startsNoClock) {
             const openForTech = await prisma.timeEntry.findMany({
                 where: { companyId, userId: clockUserId, endTime: null },
             });
 
             // Re-sending the status the job is already in (an office correction,
             // a double tap, a retried offline mutation) must leave the running
-            // clock alone rather than splitting it into two entries.
-            const alreadyRunning = clockType
-                ? openForTech.find((e) => e.jobId === id && e.type === clockType)
-                : undefined;
+            // clock alone rather than splitting it into two entries. One past the cap
+            // has stopped: tapping again the next morning starts a new one.
+            const alreadyRunning = openForTech.find(
+                (e) => e.jobId === id && e.type === clockType && !isPastCap(e, effective),
+            );
 
-            // Everything else stops — including entries on *other* jobs. Scoping
-            // this to the current job used to leave two clocks going at once:
-            // arriving at job B while job A was still marked on site billed both,
-            // doubling the hours.
+            // Everything else stops, including entries on *other* jobs: arriving at
+            // job B while job A is still marked on site must not bill both.
             await closeOpenEntries(companyId, clockUserId, effective, alreadyRunning?.id);
 
-            if (clockType && !alreadyRunning) {
+            if (!alreadyRunning) {
                 await prisma.timeEntry.create({
                     data: {
                         companyId, jobId: id, userId: clockUserId,
@@ -1816,8 +1900,11 @@ export const jobsService = {
     addNote: async (
         jobId: string, companyId: string, userId: string, message: string, userRole?: string,
         kind: Extract<JobNoteKind, 'internal_note' | 'quote_request'> = 'internal_note',
+        officeOnlyChoice?: boolean,
     ) => {
         const parsed = addNoteSchema.parse({ message });
+        // A technician's note is for everyone; an office note is private unless the office says otherwise.
+        const officeOnly = userRole !== 'TECHNICIAN' && kind === 'internal_note' && officeOnlyChoice !== false;
         const job = await prisma.job.findFirst({
             where: { id: jobId, companyId, deletedAt: null },
             select: { id: true, techId: true, vanId: true, title: true },
@@ -1835,6 +1922,7 @@ export const jobsService = {
                 entityId: jobId,
                 entityType: 'JOB',
                 metadata: { message: parsed.message, kind },
+                officeOnly,
             },
             include: {
                 user: { select: { id: true, email: true, firstName: true, lastName: true, avatarUrl: true } },
@@ -1846,6 +1934,7 @@ export const jobsService = {
             jobId,
             message: parsed.message,
             kind,
+            ...(userRole === 'TECHNICIAN' ? {} : { officeOnly }),
             createdAt: note.createdAt,
             author: {
                 ...note.user,
@@ -1950,11 +2039,12 @@ export const jobsService = {
             template?.defaultDurationMin,
         );
 
+        let overridden: ScheduleConflict[] = [];
         if (scheduledStart && scheduledEnd) {
             await assertNoScheduleConflict(companyId, null, { start: scheduledStart, end: scheduledEnd }, {
                 techId: parsed.techId ?? null,
                 vanId: parsed.vanId ?? null,
-            });
+            }, { allowOverlap: parsed.allowOverlap, onOverride: (c) => (overridden = c) });
         }
 
         const result = await prisma.$transaction(async (tx) => {
@@ -2046,7 +2136,7 @@ export const jobsService = {
                             description: li.description,
                             quantity: li.quantity,
                             unitPrice: li.unitPrice,
-                            total: li.quantity * li.unitPrice,
+                            total: round2(li.quantity * li.unitPrice),
                             type: (li.type ?? 'SERVICE') as any,
                             unitCost: li.unitCost,
                             priceBookItemId: li.priceBookItemId,
@@ -2079,6 +2169,7 @@ export const jobsService = {
         // van crew). No "on the way" message here: the job was only booked; the
         // real EN_ROUTE transition (updateStatus) sends it with a tracking token.
         await notifyJobBooked(result, companyId);
+        if (overridden.length > 0) await recordOverride(companyId, result.id, userId, overridden);
 
         return result;
     },
@@ -2137,7 +2228,7 @@ export const jobsService = {
         const priorJobIds = priorJobs.map((j) => j.id);
 
         // Internal notes (stored as audit-log entries) — used for the note excerpt.
-        const notes = await getJobNotes(companyId, priorJobIds);
+        const notes = await getJobNotes(companyId, priorJobIds, { forTechnician: userRole === 'TECHNICIAN' });
         const notesByJobId = new Map<string, typeof notes>();
         for (const note of notes) {
             const existing = notesByJobId.get(note.jobId) ?? [];
@@ -2225,14 +2316,7 @@ export const jobsService = {
         // Hours stay derived from status: stop whatever clock the job left running
         // rather than asking anyone to log the stop by hand. Scoped to this job so
         // an unrelated clock on another job is untouched.
-        const openEntries = await prisma.timeEntry.findMany({ where: { companyId, jobId: id, endTime: null } });
-        for (const entry of openEntries) {
-            const end = now > entry.startTime ? now : entry.startTime;
-            await prisma.timeEntry.update({
-                where: { id: entry.id },
-                data: { endTime: end, duration: Math.floor((end.getTime() - entry.startTime.getTime()) / 1000) },
-            });
-        }
+        await closeJobEntries(companyId, id, now);
 
         const updated = await prisma.job.update({
             where: { id },
@@ -2251,6 +2335,8 @@ export const jobsService = {
                 entityId: id,
                 entityType: 'JOB',
                 metadata: { reason, previousStatus: job.status, notifyCustomer: opts.notifyCustomer !== false },
+                // The moment the clocks stopped: taps still on a phone are compared with it.
+                createdAt: now,
             },
         });
 
@@ -2267,8 +2353,12 @@ export const jobsService = {
      * invoice — back into play: ASSIGNED when it still has a tech/van, else
      * REQUESTED. Refuses anything else (an in-flight job, or a completed job whose
      * invoice is live).
+     *
+     * A cancelled visit only gets its slot back while that is still ahead and free; the
+     * customer and crew then hear it is on again. Otherwise the job returns unscheduled
+     * and `unscheduledReason` says why.
      */
-    reopen: async (id: string, companyId: string, userId: string, reason: string) => {
+    reopen: async (id: string, companyId: string, userId: string, reason: string, opts: { notifyCustomer?: boolean } = {}) => {
         const job = await prisma.job.findFirst({ where: { id, companyId, deletedAt: null } });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
 
@@ -2281,13 +2371,24 @@ export const jobsService = {
             throw new AppError('Only a canceled job, or a completed job with no live invoice, can be reopened', StatusCodes.CONFLICT);
         }
 
-        const nextStatus = (job.techId || job.vanId) ? 'ASSIGNED' : 'REQUESTED';
+        const wasCanceled = job.status === 'CANCELED';
+        const unscheduledReason = wasCanceled ? await whyVisitCannotReturn(companyId, job) : null;
+        const nextStatus = (job.techId || job.vanId) && !unscheduledReason ? 'ASSIGNED' : 'REQUESTED';
 
         const updated = await prisma.job.update({
             where: { id },
-            data: { status: nextStatus },
+            data: {
+                status: nextStatus,
+                ...(unscheduledReason
+                    ? {
+                          techId: null, vanId: null, scheduledStart: null, scheduledEnd: null,
+                          reminder24hSentAt: null, reminder1hSentAt: null,
+                      }
+                    : {}),
+            },
             include: { customer: true, property: true, tech: { select: PUBLIC_USER_SELECT }, van: true },
         });
+        await recordCrewRemoved(companyId, id, job, updated, userId);
 
         await prisma.jobTimelineEvent.create({
             data: { companyId, jobId: id, type: 'REOPENED', message: reason, actorId: userId },
@@ -2299,12 +2400,16 @@ export const jobsService = {
                 action: 'JOB_REOPENED',
                 entityId: id,
                 entityType: 'JOB',
-                metadata: { reason, previousStatus: job.status, newStatus: nextStatus },
+                metadata: { reason, previousStatus: job.status, newStatus: nextStatus, unscheduledReason },
             },
         });
 
-        socketService.emitToCompany(companyId, 'job:updated', updated);
-        return updated;
+        socketService.emitToCompany(companyId, 'job:updated', { ...updated, ...previousAssignees(job, updated) });
+        if (wasCanceled && nextStatus === 'ASSIGNED') {
+            await notifyVisitRestored(companyId, updated);
+            if (opts.notifyCustomer !== false) await notifyCustomerOfBooking(companyId, updated);
+        }
+        return { job: updated, unscheduledReason };
     },
 
     /**
@@ -2366,13 +2471,7 @@ export const jobsService = {
         // Scoped to this job, like cancel, so a clock the tech has running on
         // another job is left alone.
         const openEntries = await prisma.timeEntry.findMany({ where: { companyId, jobId: id, endTime: null } });
-        for (const entry of openEntries) {
-            const end = now > entry.startTime ? now : entry.startTime;
-            await prisma.timeEntry.update({
-                where: { id: entry.id },
-                data: { endTime: end, duration: Math.floor((end.getTime() - entry.startTime.getTime()) / 1000) },
-            });
-        }
+        await closeJobEntries(companyId, id, now);
 
         const updated = await prisma.job.update({
             where: { id },

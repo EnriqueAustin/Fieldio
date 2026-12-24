@@ -1,12 +1,19 @@
 "use client";
 
+import { useSyncExternalStore } from "react";
+import { onlineManager, useIsMutating } from "@tanstack/react-query";
 import { CalendarClock, Clock, Info, MapPin, MapPinOff } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../../ui/card";
 import { Button } from "../../ui/button";
 import { LiveTimer } from "./live-timer";
 import { QuickActions, StatusStepper } from "./field-ui";
 import { useLocationSharingStatus } from "./use-location-sharing";
+import { OFFLINE_KEYS } from "../../../lib/offline-mutations";
+import { useCompanyPlan } from "../../../lib/use-company-plan";
 import {
+    clockStartedAt,
+    clockStopped,
+    customerHint,
     getAddress,
     getJobTiming,
     getPrimaryAction,
@@ -72,6 +79,23 @@ export function LocationSharingIndicator() {
     return null;
 }
 
+/** Whether customer messages can go out now, and whether this job's last status tap is still on the phone. */
+function useCustomerMessages(jobId: string) {
+    const online = useSyncExternalStore(
+        (notify) => onlineManager.subscribe(notify),
+        () => onlineManager.isOnline() && navigator.onLine !== false,
+        () => true
+    );
+    const readOnly = useCompanyPlan().data?.readOnly ?? false;
+    const unsent = useIsMutating({
+        mutationKey: OFFLINE_KEYS.status,
+        predicate: (m) =>
+            (m.state.isPaused || Boolean(m.state.failureReason)) &&
+            (m.state.variables as { jobId?: string } | undefined)?.jobId === jobId,
+    });
+    return { canSend: online && !readOnly, unsent: unsent > 0 };
+}
+
 export function ActiveJobHeader({
     job,
     canComplete,
@@ -79,24 +103,12 @@ export function ActiveJobHeader({
     hideStatusButton = false,
     blockReason,
 }: ActiveJobHeaderProps) {
-    const commsHint =
-        job.status === "ASSIGNED"
-            ? "“Start route” texts the customer a live tracking link automatically."
-            : job.status === "EN_ROUTE"
-            ? "Customer has the tracking link — they’re notified you’re on the way."
-            : job.status === "ON_SITE"
-            ? "Customer was notified you arrived. Completing sends them a job summary by email and WhatsApp."
-            : job.status === "PAUSED"
-            ? "Paused — your clock is stopped. Tap Resume when you head back, or “I’m on site” if you’re already there."
-            : job.status === "COMPLETED"
-            ? "Customer was sent the completion summary automatically by email and WhatsApp."
-            : null;
+    const commsHint = customerHint(job.status, useCustomerMessages(job.id));
 
     const priority = PRIORITY_BADGE[job.priority];
     const primary = getPrimaryAction(job);
     const secondary = getSecondaryAction(job);
-    // A paused job's clock is off, so a running timer would mislead.
-    const showTimer = Boolean(job.actualStart) && job.status !== "COMPLETED" && job.status !== "PAUSED";
+    const clockStart = clockStartedAt(job);
 
     return (
         <Card>
@@ -114,10 +126,10 @@ export function ActiveJobHeader({
                                     {priority.label}
                                 </span>
                             )}
-                            {showTimer && (
+                            {clockStart && (
                                 <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium tabular-nums text-slate-700">
                                     <Clock className="h-3.5 w-3.5" />
-                                    <LiveTimer start={job.actualStart as string} end={job.actualEnd} />
+                                    <LiveTimer start={clockStart} />
                                 </span>
                             )}
                         </div>
@@ -138,7 +150,12 @@ export function ActiveJobHeader({
                     <StatusStepper status={job.status} />
                     <QuickActions job={job} />
 
-                    {commsHint ? (
+                    {clockStopped(job) ? (
+                        <div className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                            <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span>Your clock stopped after 12 hours. Tap “Back on site” when you carry on here.</span>
+                        </div>
+                    ) : commsHint ? (
                         <div className="flex items-start gap-2 rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-700">
                             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                             <span>{commsHint}</span>

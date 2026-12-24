@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import api from "../../lib/api";
 import { CheckCircle2, FilePlus2, Loader2 } from "lucide-react";
@@ -45,6 +45,9 @@ export function BulkGenerateInvoicesDialog({
     const [result, setResult] = useState<BulkResult | null>(null);
     const [error, setError] = useState<string | null>(null);
 
+    // isPending only disables the button on the next render, too late for a double click.
+    const sending = useRef(false);
+
     const { data, isLoading } = useQuery({
         queryKey: ["uninvoiced-jobs"],
         queryFn: () => api.get("/finance/invoices/uninvoiced-jobs").then((r) => r.data.data.jobs ?? []),
@@ -73,7 +76,16 @@ export function BulkGenerateInvoicesDialog({
             qc.invalidateQueries({ queryKey: ["uninvoiced-jobs"] });
         },
         onError: (e: any) => setError(e?.response?.data?.message ?? "Could not generate invoices"),
+        onSettled: () => {
+            sending.current = false;
+        },
     });
+
+    const submit = () => {
+        if (sending.current) return;
+        sending.current = true;
+        generate.mutate(selectedIds);
+    };
 
     const jobTitle = (jobId: string) => jobs.find((j) => j.id === jobId)?.title ?? jobId;
 
@@ -165,7 +177,7 @@ export function BulkGenerateInvoicesDialog({
                             <Button
                                 size="sm"
                                 disabled={selectedIds.length === 0 || generate.isPending}
-                                onClick={() => generate.mutate(selectedIds)}
+                                onClick={submit}
                                 className="gap-1.5"
                             >
                                 {generate.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

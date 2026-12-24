@@ -10,6 +10,7 @@ import type { BusinessHours } from "../bookings/booking-slots";
 
 const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 const STEP_MIN = 30;
+const EMERGENCY_ROUNDING_MS = 15 * 60_000;
 const DEFAULT_SLOT_MS = 60 * 60 * 1000;
 const BOOKED_STATUSES = ["ASSIGNED", "EN_ROUTE", "ON_SITE", "PAUSED"] as const;
 
@@ -46,6 +47,8 @@ export function computeFreeSlots(opts: {
   perDay?: number;
   limit?: number;
   minNoticeMin?: number;
+  /** An emergency needs no notice; the first slot is the next quarter hour. */
+  priority?: string | null;
   /** First local day to scan (month is 0-based); defaults to today. */
   startDay?: { y: number; m: number; d: number };
   closedDates?: ClosedDate[];
@@ -55,7 +58,10 @@ export function computeFreeSlots(opts: {
   const horizonDays = opts.horizonDays ?? 7;
   const perDay = opts.perDay ?? 2;
   const limit = opts.limit ?? 6;
-  const earliest = now.getTime() + (opts.minNoticeMin ?? 60) * 60_000;
+  const earliest =
+    opts.priority === "EMERGENCY"
+      ? Math.ceil(now.getTime() / EMERGENCY_ROUNDING_MS) * EMERGENCY_ROUNDING_MS
+      : now.getTime() + (opts.minNoticeMin ?? 60) * 60_000;
   const lengthMs = durationMin * 60_000;
   const today = opts.startDay ?? localYmd(now, timeZone);
   const out: FreeSlot[] = [];
@@ -133,6 +139,7 @@ export async function findFreeSlots(
     perDay?: number;
     limit?: number;
     minNoticeMin?: number;
+    priority?: string | null;
   } = {},
 ) {
   const now = opts.now ?? new Date();
@@ -239,6 +246,7 @@ export async function findFreeSlots(
     ...(opts.perDay !== undefined ? { perDay: opts.perDay } : {}),
     ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
     ...(opts.minNoticeMin !== undefined ? { minNoticeMin: opts.minNoticeMin } : {}),
+    priority: opts.priority,
   });
   const nameOf = new Map(
     techs.map((t) => [

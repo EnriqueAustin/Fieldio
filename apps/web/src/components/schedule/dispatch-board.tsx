@@ -2,7 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
 import { format, isSameDay } from "date-fns";
+import { CalendarOff } from "lucide-react";
 import { cn } from "../../lib/utils";
+import { useAuthStore } from "../../store/auth";
+import { TimeOffDialog } from "../team/time-off-dialog";
+import { canBookLeave } from "./leave-access";
+import { dropMinutes, durationFromDragTypes } from "./job-drag";
 import { boardTimeWindow, crewLabel, layoutLane, type Availability, type CrewMember } from "../../lib/schedule-utils";
 
 export type BoardLane = {
@@ -44,7 +49,6 @@ const MIN_HOUR_WIDTH = 44;
 const ROW_HEIGHT = 48;
 const LANE_PADDING = 6;
 const SNAP_MINUTES = 15;
-const EXTERNAL_DURATION_MINUTES = 60;
 
 const AVAILABILITY_DOT: Record<Availability, string> = {
     FREE: "bg-emerald-500",
@@ -78,7 +82,7 @@ const minutesSinceMidnight = (d: Date, midnight: Date) => (d.getTime() - midnigh
 
 type DragState =
     | { kind: "internal"; eventId: string; laneId: string; startMin: number; durationMin: number; grabOffsetMin: number }
-    | { kind: "external" };
+    | { kind: "external"; durationMin: number };
 
 type Ghost = { laneId: string; startMin: number; durationMin: number };
 
@@ -127,6 +131,8 @@ export function DispatchBoard({
     onSlotClick: (a: { start: Date; laneId: string; kind: BoardLane["kind"] }) => void;
 }): JSX.Element {
     const [pending, setPending] = useState(false);
+    const mayBookLeave = canBookLeave(useAuthStore((s) => s.user?.role));
+    const [leaveFor, setLeaveFor] = useState<{ id: string; name: string } | null>(null);
     const [ghost, setGhost] = useState<Ghost | null>(null);
     const dragRef = useRef<DragState | null>(null);
     const laneRefs = useRef(new Map<string, HTMLDivElement>());
@@ -204,7 +210,7 @@ export function DispatchBoard({
         const ref = dragRef.current;
         if (types.includes(BOARD_DRAG_MIME) && ref?.kind === "internal") return ref;
         if (ref?.kind === "internal") dragRef.current = null;
-        return types.includes(JOB_DRAG_MIME) ? { kind: "external" } : null;
+        return types.includes(JOB_DRAG_MIME) ? { kind: "external", durationMin: durationFromDragTypes(types) } : null;
     };
 
     const dropTarget = (e: DragEvent<HTMLDivElement>, drag: DragState | null) => {
@@ -215,10 +221,8 @@ export function DispatchBoard({
                 durationMin: drag.durationMin,
             };
         }
-        return {
-            startMin: clampStart(snap(pointer), EXTERNAL_DURATION_MINUTES),
-            durationMin: EXTERNAL_DURATION_MINUTES,
-        };
+        const durationMin = drag?.kind === "external" ? drag.durationMin : dropMinutes(undefined);
+        return { startMin: clampStart(snap(pointer), durationMin), durationMin };
     };
 
     const handleDragOver = (lane: BoardLane) => (e: DragEvent<HTMLDivElement>) => {
@@ -399,7 +403,7 @@ export function DispatchBoard({
                                         role="img"
                                     />
                                 ) : null}
-                                <div className="min-w-0">
+                                <div className="min-w-0 flex-1">
                                     <p
                                         className={cn(
                                             "truncate text-sm font-medium",
@@ -412,6 +416,17 @@ export function DispatchBoard({
                                         <p className="truncate text-xs text-muted-foreground">{lane.sublabel}</p>
                                     ) : null}
                                 </div>
+                                {mayBookLeave && lane.kind === "tech" ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => setLeaveFor({ id: lane.id, name: lane.label })}
+                                        title="Book leave"
+                                        aria-label={`Book leave for ${lane.label}`}
+                                        className="-mr-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring))]"
+                                    >
+                                        <CalendarOff className="h-4 w-4" />
+                                    </button>
+                                ) : null}
                             </div>
 
                             <div
@@ -521,6 +536,7 @@ export function DispatchBoard({
                     );
                 })}
             </div>
+            <TimeOffDialog person={leaveFor} open={!!leaveFor} onOpenChange={(open) => !open && setLeaveFor(null)} />
         </div>
     );
 }

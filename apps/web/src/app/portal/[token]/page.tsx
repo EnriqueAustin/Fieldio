@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { FileText, Briefcase, Clock, CheckCircle2, XCircle, AlertCircle, CreditCard, CalendarClock, Wallet, Phone, Mail, ChevronRight } from "lucide-react";
 import { API_BASE, apiErrorMessage, formatDate, quoteRef, rand, telHref } from "./portal-shared";
-import { JobDetailSheet } from "./job-detail-sheet";
+import { JobDetailSheet, STATUS_TEXT } from "./job-detail-sheet";
 import { QuoteLines } from "./quote-lines";
 import type { QuoteLine } from "./quote-lines";
 import { FinancingSheet, FinancingStatusNote, lowestMonthly } from "./financing-sheet";
@@ -232,6 +232,8 @@ export default function CustomerPortalPage() {
 
     const submitApproval = async () => {
         if (!approvingId || !signerName.trim() || !signatureDataUrl) return;
+        // The default tab follows the data, and approving creates a job: stay where the confirmation shows.
+        setTab("estimates");
         setSubmitting(true);
         setActionError(null);
         try {
@@ -392,7 +394,7 @@ export default function CustomerPortalPage() {
                                         {j.tech?.firstName && <p className="text-xs text-muted-foreground mt-1">Technician: {j.tech.firstName}</p>}
                                     </div>
                                     <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${statusColors[j.status] || ""}`}>
-                                        {statusIcon[j.status]}{j.status.replace("_", " ")}
+                                        {statusIcon[j.status]}{STATUS_TEXT[j.status] ?? j.status.replace("_", " ")}
                                     </span>
                                 </div>
                                 {j.scheduledStart && (

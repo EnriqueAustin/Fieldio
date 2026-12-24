@@ -1,4 +1,4 @@
-import { parseStatementText } from '../src/components/finance/statement-parser.ts';
+import { parseStatementText, statementDate } from '../src/components/finance/statement-parser.ts';
 import { createRequestKeys } from '../src/lib/request-key.ts';
 import assert from 'node:assert/strict';
 import {
@@ -10,6 +10,10 @@ import { isAccountPausedError, isRetryableError } from '../src/lib/network-error
 import { displayName } from '../src/lib/schedule-utils.ts';
 import { toCsv, csvMoney, csvDate, csvSlug, type CsvColumn } from '../src/lib/csv.ts';
 import { normalizeNumberText } from '../src/lib/number-text.ts';
+import { needsDefaultErrorToast } from '../src/lib/mutation-errors.ts';
+import { isChangedElsewhere, mergeLatest } from '../src/lib/edit-merge.ts';
+import { createSavedSlots, loadedSlot } from '../src/components/schedule/loaded-slot.ts';
+import { linesLocked } from '../src/components/jobs/lines-locked.ts';
 
 const run = (name: string, fn: () => void) => {
     try {
@@ -160,6 +164,14 @@ run('statement: a header row decides the columns', () => {
     assert.equal(skipped, 1);
 });
 
+run('statement: a bank date becomes the date received, day first, or nothing when it is not a real date', () => {
+    assert.deepEqual(
+        ['2027/01/14', '2027-1-4', '20270114', '14/01/2027', '14-01-2027', '14 Jan 2027'].map(statementDate),
+        ['2027-01-14', '2027-01-04', '2027-01-14', '2027-01-14', '2027-01-14', '2027-01-14']
+    );
+    assert.deepEqual([undefined, '', '31/02/2027', '14 Jan', '01/14/2027', 'EFT'].map(statementDate), Array(6).fill(undefined));
+});
+
 run('sending the same payments again reuses the key until the server has answered', () => {
     let n = 0;
     const keys = createRequestKeys(() => `key-${++n}`);
@@ -169,4 +181,57 @@ run('sending the same payments again reuses the key until the server has answere
     assert.equal(keys.keyFor([{ invoiceId: 'i1', amount: 200 }]), 'key-2');
     keys.done();
     assert.equal(keys.keyFor([{ invoiceId: 'i1', amount: 200 }]), 'key-3');
+});
+
+run('loading the latest version keeps typing and shows what someone else saved', () => {
+    const base = { title: 'Geyser', description: 'Gate 12', priority: 'LOW' };
+    const typed = { ...base, title: 'Burst geyser', priority: 'HIGH' };
+    const latest = { title: 'Geyser service', description: 'Gate 44', priority: 'HIGH' };
+    assert.deepEqual(mergeLatest(base, typed, latest), {
+        form: { title: 'Burst geyser', description: 'Gate 44', priority: 'HIGH' },
+        theirs: { title: 'Geyser service' },
+    });
+    assert.equal(isChangedElsewhere({ response: { status: 409, data: { code: 'JOB_CHANGED' } } }), true);
+    assert.equal(isChangedElsewhere({ response: { status: 409, data: { code: 'SCHEDULE_CONFLICT' } } }), false);
+});
+
+run('a second quick move starts from the first one until the board catches up', () => {
+    const at = (hour: string) => `2027-01-13T${hour}:00:00.000Z`;
+    const slot = (hour: string, techId = 't1') => ({ techId, vanId: null, start: at(hour), end: at(String(Number(hour) + 1).padStart(2, '0')) });
+    const saved = (hour: string) => ({ techId: 't1', vanId: null, scheduledStart: at(hour), scheduledEnd: at(String(Number(hour) + 1).padStart(2, '0')) });
+    const slots = createSavedSlots();
+    assert.deepEqual(slots.current('j1', slot('08')), slot('08'));
+
+    slots.remember('j1', slot('08'), saved('10'));
+    assert.deepEqual(slots.current('j1', slot('08')), slot('10'));
+    assert.deepEqual(slots.current('j2', slot('08')), slot('08'));
+    // Someone else moved it since: what the refreshed board shows is the start.
+    assert.deepEqual(slots.current('j1', slot('14', 't2')), slot('14', 't2'));
+    assert.deepEqual(slots.current('j1', slot('08')), slot('08'));
+
+    slots.remember('j1', slot('08'), saved('10'));
+    slots.forget('j1');
+    assert.deepEqual(slots.current('j1', slot('08')), slot('08'));
+});
+
+run('a job from the unscheduled list sends the booking it had, without an end it never showed', () => {
+    assert.deepEqual(loadedSlot({ techId: undefined, vanId: 'v1', start: null }), { techId: null, vanId: 'v1', scheduledStart: null });
+});
+
+run('job lines can be priced on an untouched draft and after a void, and are locked otherwise', () => {
+    const invoice = (status: string, balance = 100) => ({ status, total: 100, balance });
+    assert.deepEqual(
+        [null, invoice('DRAFT'), invoice('VOID', 0), invoice('DRAFT', 40), invoice('SENT'), invoice('PAID', 0)].map(linesLocked),
+        [false, false, false, true, true, true]
+    );
+});
+
+run('a failed save without its own error handling gets the default toast', () => {
+    assert.equal(needsDefaultErrorToast({ options: {} }, false), true);
+});
+
+run('the default error toast leaves handled mutations and field actions alone', () => {
+    assert.equal(needsDefaultErrorToast({ options: { onError: () => undefined } }, false), false);
+    assert.equal(needsDefaultErrorToast({ options: {}, meta: { inlineError: true } }, false), false);
+    assert.equal(needsDefaultErrorToast({ options: {} }, true), false);
 });

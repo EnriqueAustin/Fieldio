@@ -3,7 +3,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { onlineManager, useQueryClient, type Mutation } from "@tanstack/react-query";
 import { AlertTriangle, Clock, Loader2, RefreshCw, Trash2, X } from "lucide-react";
-import { discardFieldMutation, isFieldMutation, isWaitingForAccount, mutationLabel } from "../../lib/offline-mutations";
+import {
+    OFFLINE_KEYS,
+    discardFieldMutation,
+    isFieldMutation,
+    isWaitingForAccount,
+    jobLabel,
+    mutationLabel,
+    retryAllFieldWork,
+} from "../../lib/offline-mutations";
 import { isRetryableError } from "../../lib/network-error";
 
 interface OutboxSheetProps {
@@ -15,6 +23,7 @@ type Row = {
     id: number;
     action: string;
     jobLabel: string;
+    isForm: boolean;
     kind: "paused" | "syncing" | "retrying" | "held" | "failed";
     message?: string;
     // A "syncing" row whose request has been in flight > STUCK_MS — offer Retry.
@@ -39,18 +48,6 @@ export function OutboxSheet({ open, onClose }: OutboxSheetProps) {
         const cache = queryClient.getMutationCache();
 
         const refresh = () => {
-            // Resolve a friendly job name from the cached assigned-jobs list.
-            const jobs = queryClient
-                .getQueriesData({ queryKey: ["technician-assigned-jobs"] })
-                .flatMap(([, data]) => (Array.isArray(data) ? (data as any[]) : []));
-            const nameFor = (jobId?: string) => {
-                if (!jobId) return "";
-                const job = jobs.find((j) => j?.id === jobId);
-                if (job?.title) return job.title as string;
-                if (job?.customer?.name) return job.customer.name as string;
-                return `Job ${jobId.slice(0, 6)}`;
-            };
-
             const accountWait = isWaitingForAccount(queryClient);
             const next: Row[] = cache
                 .getAll()
@@ -74,7 +71,10 @@ export function OutboxSheet({ open, onClose }: OutboxSheetProps) {
                     return {
                         id: m.mutationId,
                         action: label.action,
-                        jobLabel: nameFor(label.jobId),
+                        jobLabel: label.jobId
+                            ? jobLabel(queryClient, label.jobId) ?? (m.state.variables as { jobLabel?: string } | undefined)?.jobLabel ?? "A job no longer on your list"
+                            : "",
+                        isForm: m.options.mutationKey?.join("|") === OFFLINE_KEYS.formSubmit.join("|"),
                         kind,
                         message: serverMessage,
                         stuck,
@@ -95,6 +95,7 @@ export function OutboxSheet({ open, onClose }: OutboxSheetProps) {
         };
     }, [open, queryClient]);
 
+    const retryable = rows.filter((r) => r.kind === "failed" || r.kind === "retrying" || r.kind === "paused");
     const failedCount = useMemo(() => rows.filter((r) => r.kind === "failed").length, [rows]);
 
     if (!open) return null;
@@ -147,6 +148,17 @@ export function OutboxSheet({ open, onClose }: OutboxSheetProps) {
                         <p className="py-8 text-center text-sm text-muted-foreground">
                             No changes waiting to sync.
                         </p>
+                    )}
+
+                    {retryable.length > 1 && onlineManager.isOnline() && (
+                        <button
+                            type="button"
+                            onClick={() => retryAllFieldWork(queryClient)}
+                            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-border text-sm font-semibold hover:bg-slate-50 active:scale-[0.99]"
+                        >
+                            <RefreshCw className="h-4 w-4" />
+                            Retry all
+                        </button>
                     )}
 
                     {rows.map((row) => (
@@ -229,7 +241,13 @@ function StatusIcon({ kind }: { kind: Row["kind"] }) {
 function statusText(row: Row): string {
     switch (row.kind) {
         case "failed":
-            return row.message ?? "Failed to sync — the server rejected this change.";
+            return [
+                row.message ?? "Failed to sync — the server rejected this change.",
+                row.isForm ? "Your answers are kept: open the form on the job, correct it and submit it again." : "",
+            ]
+                .filter(Boolean)
+                .map((part) => (/[.!?]$/.test(part) ? part : `${part}.`))
+                .join(" ");
         case "held":
             return "Saved on this phone. It sends when your company's account is active again.";
         case "retrying":

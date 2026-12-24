@@ -12,6 +12,7 @@ import { Plus } from "lucide-react";
 import { cn } from "../../lib/utils";
 import type { BusinessHours, ClosedDate } from "../../lib/company-settings";
 import { closedDateOn, crewLabel, defaultDropStart, hoursForDate } from "../../lib/schedule-utils";
+import { dropMinutes } from "./job-drag";
 import {
   JOB_DRAG_MIME,
   type BoardEvent,
@@ -142,16 +143,17 @@ export function WeekBoard({
     const raw = e.dataTransfer.getData(JOB_DRAG_MIME);
     if (!raw) return;
     try {
-      const { jobId, title } = JSON.parse(raw) as {
+      const { jobId, title, durationMin } = JSON.parse(raw) as {
         jobId: string;
         title: string;
+        durationMin?: number;
       };
       const start = defaultDropStart(day, businessHours);
       onDropUnscheduled({
         jobId,
         title,
         start,
-        end: new Date(start.getTime() + HOUR_MS),
+        end: new Date(start.getTime() + dropMinutes(durationMin) * 60_000),
         ...assignment(lane),
       });
     } catch {

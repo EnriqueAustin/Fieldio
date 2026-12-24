@@ -13,6 +13,7 @@ import { normalizeCompanySettings } from '../company/company-settings';
 import { computeBookingWindows, isOfferedWindowStart, type BusinessHours } from './booking-slots';
 import { acknowledgeBooking, looksUrgent, resolveBookingCustomer, resolveBookingProperty } from './booking-intake';
 import { assertHuman } from './turnstile';
+import { jobDurationMin } from '../scheduling/job-duration';
 
 const WINDOW_MINUTES = 120;
 const BUSY_JOB_STATUSES = ['REQUESTED', 'ASSIGNED', 'EN_ROUTE', 'ON_SITE', 'PAUSED'] as const;
@@ -89,9 +90,27 @@ async function claimBooking(tx: any, id: string, companyId: string) {
     if (claimed.count === 0) throw new AppError('Booking has already been converted', StatusCodes.CONFLICT);
 }
 
-// Provisional job length on convert; it starts at the requested window's start,
-// which is enough to hold that window against other bookings.
-const BOOKING_SLOT_MS = 60 * 60 * 1000;
+type BookingStatus = 'NEW' | 'CONTACTED' | 'CONVERTED' | 'REJECTED';
+
+/**
+ * Moves a request to `to` from one of the `from` statuses. Asking for the state it is
+ * already in succeeds; any other state is a 409 so a converted request is never closed.
+ */
+async function moveBooking(id: string, companyId: string, from: BookingStatus[], to: BookingStatus, refusal: string) {
+    const booking = await prisma.bookingRequest.findFirst({ where: { id, companyId } });
+    if (!booking) throw new AppError('Booking not found', StatusCodes.NOT_FOUND);
+    if (booking.status === to) return booking;
+    const moved = await prisma.bookingRequest.updateMany({
+        where: { id, companyId, status: { in: from } },
+        data: { status: to },
+    });
+    if (moved.count === 0) throw new AppError(refusal, StatusCodes.CONFLICT);
+    return prisma.bookingRequest.findFirst({ where: { id, companyId } });
+}
+
+// A request names no job type, so a converted job holds the default length from
+// the requested window's start until dispatch sets the real one.
+const BOOKING_SLOT_MS = jobDurationMin({}) * 60_000;
 
 export const bookingsController = {
     /**
@@ -155,6 +174,21 @@ export const bookingsController = {
             status: 'success',
             data: { bookings: bookings.map((b) => ({ ...b, mayBeUrgent: !b.urgent && looksUrgent(b) })) },
         });
+    },
+
+    markContacted: async (req: Request, res: Response) => {
+        const booking = await moveBooking(
+            req.params.id, req.user!.companyId, ['NEW'], 'CONTACTED', 'Only a new request can be marked as contacted'
+        );
+        res.status(StatusCodes.OK).json({ status: 'success', data: { booking } });
+    },
+
+    /** The customer is not told: spam and mistakes are closed quietly. */
+    reject: async (req: Request, res: Response) => {
+        const booking = await moveBooking(
+            req.params.id, req.user!.companyId, ['NEW', 'CONTACTED'], 'REJECTED', "A converted request can't be rejected"
+        );
+        res.status(StatusCodes.OK).json({ status: 'success', data: { booking } });
     },
 
     /**

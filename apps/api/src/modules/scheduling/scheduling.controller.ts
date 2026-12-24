@@ -3,6 +3,8 @@ import { StatusCodes } from "http-status-codes";
 import { z } from "zod";
 import { schedulingService, ScheduleConflictError } from "./scheduling.service";
 import { findFreeSlots } from "./free-slots";
+import { DEFAULT_JOB_DURATION_MIN, durationForJob } from "./job-duration";
+import { prisma } from "@fieldio/database";
 import { getScheduleWarnings } from "./schedule-warnings";
 import { listOpenQuoteRequests } from "./quote-requests";
 import { AppError } from "../../middleware/error";
@@ -10,7 +12,9 @@ import { AppError } from "../../middleware/error";
 const OFFICE_ROUTE_ROLES = ["ADMIN", "OFFICE", "DISPATCHER"];
 
 const freeSlotsQuerySchema = z.object({
-  durationMin: z.coerce.number().int().min(15).max(600).default(60),
+  durationMin: z.coerce.number().int().min(15).max(600).optional(),
+  jobId: z.string().min(1).optional(),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "EMERGENCY"]).optional(),
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD")
@@ -24,22 +28,21 @@ const freeSlotsQuerySchema = z.object({
   techId: z.string().min(1).optional(),
 });
 
+const mayOverride = (req: Request) => OFFICE_ROUTE_ROLES.includes(req.user!.role);
+
 /** 409 body for a double-booking: the clashing jobs let the UI offer "Book anyway". */
-const sendConflict = (res: Response, err: ScheduleConflictError) =>
+export const sendConflict = (req: Request, res: Response, err: ScheduleConflictError) =>
   res.status(StatusCodes.CONFLICT).json({
     status: "error",
     message: err.message,
     code: "SCHEDULE_CONFLICT",
-    canOverride: err.canOverride,
+    canOverride: err.canOverride && mayOverride(req),
     conflicts: err.conflicts,
   });
 
 /** Overriding a double-booking is a dispatcher call, never a technician's. */
-const assertMayOverride = (req: Request) => {
-  if (
-    req.body?.allowOverlap === true &&
-    !OFFICE_ROUTE_ROLES.includes(req.user!.role)
-  ) {
+export const assertMayOverride = (req: Request) => {
+  if (req.body?.allowOverlap === true && !mayOverride(req)) {
     throw new AppError(
       "Only office staff can book over a clash",
       StatusCodes.FORBIDDEN,
@@ -157,7 +160,7 @@ export const schedulingController = {
         .json({ status: "success", data: { job, warnings } });
     } catch (err) {
       if (err instanceof ScheduleConflictError)
-        return void sendConflict(res, err);
+        return void sendConflict(req, res, err);
       throw err;
     }
   },
@@ -180,7 +183,7 @@ export const schedulingController = {
         .json({ status: "success", data: { job, warnings } });
     } catch (err) {
       if (err instanceof ScheduleConflictError)
-        return void sendConflict(res, err);
+        return void sendConflict(req, res, err);
       throw err;
     }
   },
@@ -192,11 +195,29 @@ export const schedulingController = {
   },
 
   freeSlots: async (req: Request, res: Response) => {
-    const { durationMin, date, techId } = freeSlotsQuerySchema.parse(req.query);
-    const data = await findFreeSlots(req.user!.companyId, durationMin, {
-      date,
-      techId,
-    });
+    const query = freeSlotsQuerySchema.parse(req.query);
+    const { companyId } = req.user!;
+    let durationMin = query.durationMin;
+    let priority = query.priority;
+    if (query.jobId) {
+      const job = await prisma.job.findFirst({
+        where: { id: query.jobId, companyId, deletedAt: null },
+        select: {
+          templateId: true,
+          scheduledStart: true,
+          scheduledEnd: true,
+          priority: true,
+        },
+      });
+      if (!job) throw new AppError("Job not found", StatusCodes.NOT_FOUND);
+      durationMin ??= await durationForJob(companyId, job);
+      priority ??= job.priority;
+    }
+    const data = await findFreeSlots(
+      companyId,
+      durationMin ?? DEFAULT_JOB_DURATION_MIN,
+      { date: query.date, techId: query.techId, priority },
+    );
     res.status(StatusCodes.OK).json({ status: "success", data });
   },
 

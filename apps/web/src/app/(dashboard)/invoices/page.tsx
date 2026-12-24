@@ -95,6 +95,7 @@ export default function InvoicesPage() {
     const invoices: Invoice[] = data?.items ?? [];
     const total: number = data?.total ?? 0;
     const totalPages: number = data?.totalPages ?? 1;
+    const totals: { billed: number; outstanding: number; drafts: number } | undefined = data?.totals;
     const selectedIds = invoices.filter((i) => i.status === "DRAFT" && selected[i.id]).map((i) => i.id);
     const draftsOnPage = invoices.filter((i) => i.status === "DRAFT");
 
@@ -162,13 +163,6 @@ export default function InvoicesPage() {
             setExporting(false);
         }
     };
-
-    // Footer sums over the current page. VOID invoices are cancelled paper and
-    // must never count toward billed revenue.
-    const totalBilled = invoices
-        .filter((i) => i.status !== "VOID")
-        .reduce((sum, i) => sum + Number(i.total), 0);
-    const outstanding = invoices.reduce((sum, i) => sum + Number(i.balance), 0);
 
     return (
         <div className="space-y-6">
@@ -285,7 +279,7 @@ export default function InvoicesPage() {
                 </div>
             ) : (
                 <div className="surface-card overflow-hidden">
-                    <div className="px-5 py-3 border-b border-border/60 bg-slate-50/70 flex items-center justify-between text-xs text-muted-foreground">
+                    <div className="px-5 py-3 border-b border-border/60 bg-slate-50/70 flex items-center justify-between gap-4 text-xs text-muted-foreground">
                         <span className="flex items-center gap-3">
                             {canSend && draftsOnPage.length > 0 && (
                                 <input
@@ -300,16 +294,28 @@ export default function InvoicesPage() {
                                     className="h-4 w-4 rounded border-border"
                                 />
                             )}
-                            <span>
-                            {total} invoice{total !== 1 ? "s" : ""} · billed{" "}
-                            <span className="font-semibold text-foreground">{formatZAR(totalBilled)}</span>
-                            <span className="text-muted-foreground"> (this page, excl. void)</span>
+                            <span>{total} invoice{total !== 1 ? "s" : ""}</span>
+                        </span>
+                        {totals && (
+                            <span className="flex flex-wrap justify-end gap-x-4 gap-y-1">
+                                {totals.drafts > 0 && (
+                                    <span>
+                                        Drafts, not sent:{" "}
+                                        <span className="font-semibold text-foreground">{formatZAR(totals.drafts)}</span>
+                                    </span>
+                                )}
+                                <span>
+                                    Billed:{" "}
+                                    <span className="font-semibold text-foreground">{formatZAR(totals.billed)}</span>
+                                </span>
+                                <span>
+                                    Outstanding:{" "}
+                                    <span className={`font-semibold ${totals.outstanding > 0 ? "text-rose-600" : "text-foreground"}`}>
+                                        {formatZAR(totals.outstanding)}
+                                    </span>
+                                </span>
                             </span>
-                        </span>
-                        <span>
-                            Outstanding:{" "}
-                            <span className="font-semibold text-rose-600">{formatZAR(outstanding)}</span>
-                        </span>
+                        )}
                     </div>
                     <div className="divide-y divide-border/60">
                         {invoices.map((inv) => (
@@ -351,7 +357,7 @@ export default function InvoicesPage() {
                                     </div>
                                     <div className="text-right shrink-0">
                                         <div className="font-semibold text-sm">{formatZAR(Number(inv.total))}</div>
-                                        {Number(inv.balance) > 0 && (
+                                        {inv.status !== "DRAFT" && Number(inv.balance) > 0 && (
                                             <div className="text-[10px] text-rose-600">
                                                 {formatZAR(Number(inv.balance))} due
                                             </div>

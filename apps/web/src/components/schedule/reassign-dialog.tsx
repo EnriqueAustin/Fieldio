@@ -9,6 +9,10 @@ import { Label } from "../ui/label";
 import { Input } from "../ui/input";
 import { toast } from "../ui/use-toast";
 import { ONLINE_ONLY_MUTATION } from "../../lib/offline-mutations";
+import api from "../../lib/api";
+import { isChangedElsewhere, mergeLatest } from "../../lib/edit-merge";
+import { ChangedElsewhereNotice } from "../jobs/changed-elsewhere-notice";
+import { loadedSlot } from "./loaded-slot";
 import { patchJobSchedule, useOverlapConfirm } from "./schedule-conflict";
 import { NOTIFY_CUSTOMER_LABEL, useNotifyCustomerPreference } from "./notify-preference";
 
@@ -72,6 +76,45 @@ export function ReassignDialog({
 
     const [notifyCustomer, setNotifyCustomer] = useNotifyCustomerPreference();
 
+    // The booking as this form was filled from it; the server refuses to undo a newer one.
+    const [loaded, setLoaded] = useState({
+        techId: currentTechId ?? "",
+        vanId: currentVanId ?? "",
+        start: currentStart ?? "",
+        end: currentEnd ?? "",
+    });
+    const [changedElsewhere, setChangedElsewhere] = useState<string | null>(null);
+
+    const loadLatest = useMutation({
+        ...ONLINE_ONLY_MUTATION,
+        mutationFn: () => api.get(`/jobs/${jobId}`).then((r) => r.data.data.job),
+        onSuccess: (job) => {
+            const latest = {
+                techId: job.techId ?? "",
+                vanId: job.vanId ?? "",
+                start: job.scheduledStart ?? "",
+                end: job.scheduledEnd ?? "",
+            };
+            const asForm = (b: typeof latest) => ({ ...b, start: toLocalInput(b.start), end: toLocalInput(b.end) });
+            const { form } = mergeLatest(
+                asForm(loaded),
+                { techId, vanId, start: scheduledStart, end: scheduledEnd },
+                asForm(latest)
+            );
+            setTechId(form.techId);
+            setVanId(form.vanId);
+            setScheduledStart(form.start);
+            setScheduledEnd(form.end);
+            if (assignmentType !== "unassign" && !(assignmentType === "tech" ? form.techId : form.vanId)) {
+                setAssignmentType(form.vanId ? "van" : "tech");
+            }
+            setLoaded(latest);
+            setChangedElsewhere(null);
+            onReassigned?.();
+        },
+        onError: () => toast({ title: "Could not load the latest version", variant: "destructive" }),
+    });
+
     const timeMoved =
         Boolean(currentStart) && Boolean(scheduledStart) && scheduledStart !== toLocalInput(currentStart);
 
@@ -112,6 +155,7 @@ export function ReassignDialog({
             if (scheduledStart) payload.scheduledStart = new Date(scheduledStart).toISOString();
             if (scheduledEnd) payload.scheduledEnd = new Date(scheduledEnd).toISOString();
             payload.notifyCustomer = notifyCustomer;
+            payload.loaded = loadedSlot(loaded);
             return patchJobSchedule(jobId, payload, confirmOverlap);
         },
         onSuccess: async (result) => {
@@ -128,6 +172,10 @@ export function ReassignDialog({
             onClose();
         },
         onError: (err: any) => {
+            if (isChangedElsewhere(err)) {
+                setChangedElsewhere(err.response.data.message);
+                return;
+            }
             const msg = err?.response?.data?.message || "Could not re-assign job";
             toast({ title: msg, variant: "destructive" });
         },
@@ -144,6 +192,13 @@ export function ReassignDialog({
                 </DialogHeader>
 
                 <div className="space-y-4">
+                    {changedElsewhere && (
+                        <ChangedElsewhereNotice
+                            message={changedElsewhere}
+                            loading={loadLatest.isPending}
+                            onLoadLatest={() => loadLatest.mutate()}
+                        />
+                    )}
                     <div className="space-y-2">
                         <Label>Assign to</Label>
                         <div className="flex gap-2">

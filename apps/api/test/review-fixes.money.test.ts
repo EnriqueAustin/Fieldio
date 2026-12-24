@@ -338,7 +338,7 @@ describe("field payment checks the balance inside the payment transaction", () =
     expect(fakePrisma.invoice.rows[0]).toMatchObject({ status: "PAID", balance: 0 });
   });
 
-  it("refuses payment while a new line still needs an office price", async () => {
+  it("keeps the money on the job while a new line still needs an office price", async () => {
     seedVanJob();
     seedInvoice({ status: "DRAFT" });
     fakePrisma.job.rows[0].lineItems.push({ id: "li_np", name: "Odd part", quantity: 1, unitPrice: 0, total: 0 });
@@ -346,9 +346,11 @@ describe("field payment checks the balance inside the payment transaction", () =
       { id: "a1", companyId: COMPANY, entityType: "JOB", entityId: JOB, action: "LINE_ITEM_NEEDS_PRICING", metadata: { lineItemId: "li_np" } },
     ]);
     const res = await pay(BONGANI, { method: "CASH" });
-    expect(res.status).toBe(409);
-    expect(res.body.message).toMatch(/1 line still needs a price/);
+    expect(res.status).toBe(201);
+    expect(res.body.data).toEqual({ recorded: true, settled: false, pending: true, pendingReason: "UNPRICED" });
+    expect(fakePrisma.sitePayment.rows).toMatchObject([{ jobId: JOB, amount: null, method: "CASH", recordedById: BONGANI }]);
     expect(fakePrisma.payment.rows).toHaveLength(0);
+    expect(fakePrisma.invoice.rows[0]).toMatchObject({ status: "DRAFT" });
   });
 
   it("takes the credited balance when the job has not changed, and refuses when it has", async () => {

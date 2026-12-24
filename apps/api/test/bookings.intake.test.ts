@@ -374,3 +374,133 @@ describe("converting bookings", () => {
     expect(tech.status).toBe(403);
   });
 });
+
+describe("customer matching on convert", () => {
+  const booking = {
+    id: "bk_1",
+    companyId: COMPANY,
+    status: "NEW",
+    customerId: null,
+    urgent: false,
+    name: "Fatima Ebrahim",
+    email: null,
+    phone: "082 555 0199",
+    addressLine1: "3 Rose St",
+    city: "Randburg",
+    state: "Gauteng",
+    zip: "2194",
+    serviceType: "Tap",
+    description: "Leaking tap in the kitchen",
+    preferredDate: null,
+  };
+  const customer = (over: Record<string, unknown>) => ({
+    companyId: COMPANY,
+    name: "Fatima Ebrahim",
+    phone: "082 555 0199",
+    email: null,
+    deletedAt: null,
+    ...over,
+  });
+  const convert = () =>
+    request(app).post("/bookings/bk_1/convert").set("Authorization", office);
+
+  it("prefers the live customer over an archived duplicate, whichever was updated last", async () => {
+    fakePrisma.customer.seed([
+      customer({ id: "cust_archived", status: "ARCHIVED", updatedAt: new Date("2026-12-20") }),
+      customer({ id: "cust_live", status: "ACTIVE", updatedAt: new Date("2026-01-01") }),
+    ]);
+    fakePrisma.bookingRequest.seed([booking]);
+    const res = await convert();
+    expect(res.status).toBe(201);
+    expect(fakePrisma.job.rows[0].customerId).toBe("cust_live");
+    expect(fakePrisma.customer.rows).toHaveLength(2);
+  });
+
+  it("picks the most recently updated of several live matches", async () => {
+    fakePrisma.customer.seed([
+      customer({ id: "cust_old", status: "ACTIVE", updatedAt: new Date("2026-01-01") }),
+      customer({ id: "cust_new", status: "ACTIVE", updatedAt: new Date("2026-12-01") }),
+    ]);
+    fakePrisma.bookingRequest.seed([booking]);
+    await convert();
+    expect(fakePrisma.job.rows[0].customerId).toBe("cust_new");
+  });
+
+  it("creates a new live customer for a repeat customer who exists only as archived", async () => {
+    fakePrisma.customer.seed([customer({ id: "cust_archived", status: "ARCHIVED" })]);
+    fakePrisma.bookingRequest.seed([booking]);
+    const res = await convert();
+    expect(res.status).toBe(201);
+    const created = fakePrisma.customer.rows.find((c: any) => c.id !== "cust_archived");
+    expect(created).toBeTruthy();
+    expect(fakePrisma.job.rows[0].customerId).toBe(created.id);
+    expect(fakePrisma.customer.rows.find((c: any) => c.id === "cust_archived").status).toBe("ARCHIVED");
+  });
+});
+
+describe("closing web requests", () => {
+  const seedRequest = (over: Record<string, unknown> = {}) =>
+    fakePrisma.bookingRequest.seed([
+      {
+        id: "bk_1",
+        companyId: COMPANY,
+        status: "NEW",
+        name: "Spam Bot",
+        email: "spam@example.test",
+        phone: "082 555 0100",
+        description: "Buy cheap watches",
+        ...over,
+      },
+    ]);
+  const post = (path: string, auth = office) =>
+    request(app).post(`/bookings/bk_1/${path}`).set("Authorization", auth);
+  const tech = authHeader({ role: "TECHNICIAN", companyId: COMPANY, userId: "t1" });
+
+  it("marks a new request as contacted", async () => {
+    seedRequest();
+    const res = await post("contacted");
+    expect(res.status).toBe(200);
+    expect(res.body.data.booking.status).toBe("CONTACTED");
+    expect(fakePrisma.bookingRequest.rows[0].status).toBe("CONTACTED");
+  });
+
+  it("rejects a request without messaging the customer", async () => {
+    seedRequest();
+    const res = await post("reject");
+    expect(res.status).toBe(200);
+    expect(fakePrisma.bookingRequest.rows[0].status).toBe("REJECTED");
+    await flush();
+    expect(sendSms).not.toHaveBeenCalled();
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(sendWhatsapp).not.toHaveBeenCalled();
+  });
+
+  it("can reject a request that was already contacted", async () => {
+    seedRequest({ status: "CONTACTED" });
+    expect((await post("reject")).status).toBe(200);
+    expect(fakePrisma.bookingRequest.rows[0].status).toBe("REJECTED");
+  });
+
+  it("refuses to reject or mark contacted a converted request", async () => {
+    seedRequest({ status: "CONVERTED" });
+    const rejected = await post("reject");
+    expect(rejected.status).toBe(409);
+    expect((await post("contacted")).status).toBe(409);
+    expect(fakePrisma.bookingRequest.rows[0].status).toBe("CONVERTED");
+  });
+
+  it("does not reopen a rejected request as contacted", async () => {
+    seedRequest({ status: "REJECTED" });
+    expect((await post("contacted")).status).toBe(409);
+    expect(fakePrisma.bookingRequest.rows[0].status).toBe("REJECTED");
+  });
+
+  it("404s another company's request and refuses technicians", async () => {
+    seedRequest({ companyId: "company_2" });
+    expect((await post("reject")).status).toBe(404);
+    expect((await post("contacted")).status).toBe(404);
+    expect(fakePrisma.bookingRequest.rows[0].status).toBe("NEW");
+    seedRequest({ id: "bk_2" });
+    expect((await post("reject", tech)).status).toBe(403);
+  });
+});

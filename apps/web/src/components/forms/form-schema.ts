@@ -30,6 +30,8 @@ export interface FormColumn {
     unit?: string;
     options?: string[];
     required?: boolean;
+    min?: number;
+    max?: number;
 }
 
 export interface FormField {
@@ -49,6 +51,11 @@ export interface FormField {
     maxCount?: number;
     columns?: FormColumn[];
     minRows?: number;
+    /** Limits on a number answer. */
+    min?: number;
+    max?: number;
+    /** A date that must have happened already (today is fine). */
+    noFuture?: boolean;
 }
 
 export interface FormSchema {

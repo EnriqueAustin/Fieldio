@@ -411,8 +411,23 @@ export const formatLate = (minutes: number) =>
     ? `${Math.max(minutes, 1)} min`
     : `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ""}`;
 
-export function RunningLateCard({ jobs, className }: { jobs: any[]; className?: string }) {
+export function RunningLateCard({
+  jobs,
+  className,
+  loading = false,
+  earlierNotDone,
+  earlierHref = "/jobs",
+}: {
+  jobs: any[];
+  className?: string;
+  loading?: boolean;
+  /** Open jobs scheduled before today; undefined until counted. */
+  earlierNotDone?: number;
+  earlierHref?: string;
+}) {
   const late = findRunningLate(jobs);
+  const earlier = earlierNotDone ?? 0;
+  const counting = loading || earlierNotDone === undefined;
   return (
     <div className={cn("surface-card overflow-hidden", className)}>
       <div className="flex items-center justify-between border-b border-border/60 px-6 py-4">
@@ -429,11 +444,15 @@ export function RunningLateCard({ jobs, className }: { jobs: any[]; className?: 
         )}
       </div>
       {late.length === 0 ? (
-        <EmptyState
-          icon={Timer}
-          title="Everyone is on time"
-          hint="Late and overrunning jobs show up here."
-        />
+        counting ? (
+          <div className="h-32 animate-pulse bg-slate-50" />
+        ) : earlier === 0 ? (
+          <EmptyState
+            icon={Timer}
+            title="Everyone is on time"
+            hint="Late and overrunning jobs show up here."
+          />
+        ) : null
       ) : (
         <ul className="max-h-[360px] divide-y divide-border/60 overflow-y-auto">
           {late.slice(0, 8).map(({ job, minutesLate, reason }) => (
@@ -463,6 +482,20 @@ export function RunningLateCard({ jobs, className }: { jobs: any[]; className?: 
         <div className="border-t border-border/60 px-6 py-3 text-xs text-muted-foreground">
           Showing 8 of {late.length}.
         </div>
+      )}
+      {earlier > 0 && (
+        <Link
+          href={earlierHref}
+          className="flex items-center justify-between gap-3 border-t border-border/60 bg-amber-50/60 px-6 py-3 text-sm transition hover:bg-amber-50"
+        >
+          <span>
+            <span className="font-semibold tabular-nums">{earlier}</span>{" "}
+            {earlier === 1 ? "job" : "jobs"} not done from earlier days
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-blue-600">
+            View <ArrowUpRight className="h-3 w-3" />
+          </span>
+        </Link>
       )}
     </div>
   );

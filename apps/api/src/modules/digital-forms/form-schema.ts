@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { StatusCodes } from 'http-status-codes';
 import { AppError } from '../../middleware/error';
+import { COC_LIBRARY } from './coc-library';
 
 /**
  * Template schema + submission validation for digital forms / CoC records.
@@ -57,6 +58,8 @@ const columnSchema = z.object({
     unit: z.string().trim().max(16).optional(),
     options: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
     required: z.boolean().optional(),
+    min: z.number().finite().optional(),
+    max: z.number().finite().optional(),
 });
 
 const fieldSchema = z.object({
@@ -74,6 +77,11 @@ const fieldSchema = z.object({
     maxCount: z.number().int().min(1).max(MAX_PHOTOS_PER_FIELD).optional(),
     columns: z.array(columnSchema).max(15).optional(),
     minRows: z.number().int().min(0).max(MAX_TABLE_ROWS).optional(),
+    /** Limits on a number answer. */
+    min: z.number().finite().optional(),
+    max: z.number().finite().optional(),
+    /** A date that must have happened already (today is fine). */
+    noFuture: z.boolean().optional(),
 });
 
 export const templateSchemaSchema = z
@@ -164,9 +172,48 @@ export function normalizeTemplateSchema(input: unknown): TemplateSchema {
     return withKeys(templateSchemaSchema.parse(input ?? {}));
 }
 
+interface Limits {
+    min?: number;
+    max?: number;
+    noFuture?: boolean;
+}
+type LimitedItem = Limits & { key?: string; name?: string; type?: string; columns?: LimitedItem[] };
+
+const builtInFields = new Map<string, LimitedItem>(
+    COC_LIBRARY.flatMap((t) => t.schema.fields.map((f): [string, LimitedItem] => [`${f.key}:${f.type}`, f])),
+);
+
+const limitsOf = ({ min, max, noFuture }: Limits): Limits => ({
+    ...(min !== undefined ? { min } : {}),
+    ...(max !== undefined ? { max } : {}),
+    ...(noFuture !== undefined ? { noFuture } : {}),
+});
+
+/**
+ * Companies hold their own copies of the built-in CoC templates, stored without
+ * limits (and the template builder drops them), so they are filled in on every read.
+ */
+export function withBuiltInLimits<T>(raw: T): T {
+    const schema = raw as { fields?: unknown; requiresCoc?: unknown; kind?: unknown } | null | undefined;
+    if (!schema || !Array.isArray(schema.fields) || !(schema.requiresCoc || schema.kind === 'record')) return raw;
+    const fields = (schema.fields as LimitedItem[]).map((field) => {
+        const builtIn = builtInFields.get(`${field?.key ?? field?.name}:${field?.type}`);
+        if (!builtIn) return field;
+        const limited: LimitedItem = { ...limitsOf(builtIn), ...field };
+        if (Array.isArray(field.columns)) {
+            limited.columns = field.columns.map((col) => {
+                const same = builtIn.columns?.find((c) => c.key === col?.key && c.type === col?.type);
+                return same ? { ...limitsOf(same), ...col } : col;
+            });
+        }
+        return limited;
+    });
+    return { ...schema, fields } as T;
+}
+
 /** Lenient read of a stored schema (old rows may predate validation). */
 export function readTemplateSchema(raw: unknown): TemplateSchema {
-    const parsed = templateSchemaSchema.safeParse(raw ?? {});
+    const parsed = templateSchemaSchema.safeParse(withBuiltInLimits(raw) ?? {});
     if (parsed.success) return withKeys(parsed.data);
     const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     return {
@@ -222,6 +269,12 @@ function parseNumber(v: unknown): number | null | 'invalid' {
     return Number(s);
 }
 
+function limitProblem(n: number, { min, max }: Limits): string | null {
+    if (min !== undefined && n < min) return `can't be less than ${min}`;
+    if (max !== undefined && n > max) return `can't be more than ${max}`;
+    return null;
+}
+
 class Issues {
     list: string[] = [];
     add(msg: string) {
@@ -247,6 +300,8 @@ function validateCell(col: FormColumnDef, raw: unknown, where: string, issues: I
                 issues.add(`${where}: "${col.label}" must be a number`);
                 return null;
             }
+            const problem = n === null ? null : limitProblem(n, col);
+            if (problem) issues.add(`${where}: "${col.label}" ${problem}`);
             return n;
         }
         case 'select': {
@@ -278,12 +333,14 @@ function validateCell(col: FormColumnDef, raw: unknown, where: string, issues: I
 /**
  * Validate raw answers against the template and return the cleaned answers to
  * store. Unknown keys are dropped. Photo ids must belong to the submission's job.
- * Throws a 400 AppError listing the first few problems.
+ * Throws a 400 AppError listing the first few problems. `today` is the company's
+ * current day (YYYY-MM-DD).
  */
 export async function validateSubmissionData(
     schema: TemplateSchema,
     raw: Record<string, unknown>,
     resolvePhotos: PhotoResolver,
+    today: string,
 ): Promise<Record<string, unknown>> {
     // Legacy / free-form templates with no field definitions: keep the answers
     // as sent, minus anything in the reserved `__` namespace.
@@ -332,7 +389,11 @@ export async function validateSubmissionData(
                 if (n === 'invalid') issues.add(`"${label}" must be a number`);
                 else if (n === null) {
                     if (field.required) issues.add(`"${label}" is required`);
-                } else out[key] = n;
+                } else {
+                    const problem = limitProblem(n, field);
+                    if (problem) issues.add(`"${label}" ${problem}`);
+                    out[key] = n;
+                }
                 return;
             }
             case 'date': {
@@ -345,6 +406,7 @@ export async function validateSubmissionData(
                     issues.add(`"${label}" must be a date (YYYY-MM-DD)`);
                     return;
                 }
+                if (field.noFuture && s > today) issues.add(`"${label}" can't be in the future`);
                 out[key] = s;
                 return;
             }

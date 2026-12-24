@@ -58,6 +58,8 @@ type PublicInvoice = {
     };
     payments: Array<{ amount: number; method: string; date: string | null; status: string }>;
     refunds?: Array<{ amount: number; date: string | null }>;
+    credited?: number;
+    creditBalance?: number;
 };
 
 export default function PayPage() {
@@ -141,6 +143,8 @@ export default function PayPage() {
               .filter(Boolean)
               .join(', ')
         : '';
+    const credited = invoice.credited ?? 0;
+    const creditBalance = invoice.creditBalance ?? 0;
     const settledPayments = invoice.payments.filter((p) => p.status === 'SUCCEEDED');
     const isOverdue =
         !isPaid &&
@@ -240,6 +244,18 @@ export default function PayPage() {
                                 <span>{money(r.amount)}</span>
                             </div>
                         ))}
+                        {credited > 0 && (
+                            <div className="flex items-baseline justify-between text-sm text-slate-600">
+                                <span>Credited</span>
+                                <span>−{money(credited)}</span>
+                            </div>
+                        )}
+                        {creditBalance > 0 && (
+                            <div className="flex items-baseline justify-between text-sm text-slate-600">
+                                <span>Credit in your favour</span>
+                                <span>{money(creditBalance)}</span>
+                            </div>
+                        )}
                         <div className="flex items-baseline justify-between">
                             <span className="font-medium">Balance due</span>
                             <span className="text-2xl font-semibold">{money(Math.max(0, balance))}</span>
@@ -265,7 +281,9 @@ export default function PayPage() {
                     )}
 
                     {isPaid ? (
-                        <div className="text-center text-emerald-700 font-medium">Paid in full</div>
+                        <div className="text-center text-emerald-700 font-medium">
+                            {credited > 0 ? 'Nothing left to pay' : 'Paid in full'}
+                        </div>
                     ) : (
                         <div className="space-y-3">
                             {isOverdue && (

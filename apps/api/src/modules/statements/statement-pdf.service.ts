@@ -8,6 +8,7 @@ import { fmtDate, fmtMoney, resolveSupplierAddress } from '../invoices/invoice-p
 import { drawLetterhead, PAGE_LEFT, PAGE_RIGHT } from '../invoices/pdf-letterhead';
 import { AGING_BUCKETS, summarizeAging } from '../invoices/aging';
 import { resolveTimeZone } from '../../utils/timezone';
+import { localDateString } from '../../utils/local-date';
 
 const DAY_MS = 86_400_000;
 const BUCKET_LABELS: Record<(typeof AGING_BUCKETS)[number], string> = {
@@ -30,7 +31,7 @@ export interface StatementDetail {
     closingBalance: number;
     lines: {
         invoices: Array<{ invoiceNumber: string | null; total: unknown; balance: unknown; dueDate: Date | null; createdAt: Date }>;
-        payments: Array<{ amount: unknown; method: string; createdAt: Date }>;
+        payments: Array<{ amount: unknown; method: string; paidAt: Date }>;
         credits: Array<{ number: string | null; total: unknown; createdAt: Date }>;
         refunds: Array<{ amount: unknown; method: string; refundedAt: Date }>;
     };
@@ -81,7 +82,8 @@ const buildStatementPdf = (
         if (data.customer.vatNumber) doc.fontSize(10).fillColor('#475569').text(`VAT no: ${data.customer.vatNumber}`);
         doc.moveDown(1);
 
-        // Transactions in date order with a running balance.
+        // Transactions in day order with a running balance. A payment may carry only a date, so within a
+        // day the listed order stands: invoices, then payments, refunds and credits.
         const entries = [
             ...data.lines.invoices.map((i) => ({
                 at: i.createdAt,
@@ -95,7 +97,7 @@ const buildStatementPdf = (
                 credit: 0,
             })),
             ...data.lines.payments.map((p) => ({
-                at: p.createdAt,
+                at: p.paidAt,
                 label: `Payment received (${String(p.method).toLowerCase()})`,
                 due: null as Date | null,
                 overdueDays: 0,
@@ -118,7 +120,7 @@ const buildStatementPdf = (
                 debit: 0,
                 credit: Number(c.total),
             })),
-        ].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+        ].sort((a, b) => localDateString(new Date(a.at), tz).localeCompare(localDateString(new Date(b.at), tz)));
 
         const cols = { date: PAGE_LEFT, doc: 120, due: 275, over: 335, debit: 380, credit: 440, bal: 490 };
         const tableHeader = () => {

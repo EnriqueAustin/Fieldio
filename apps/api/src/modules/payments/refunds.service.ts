@@ -100,9 +100,9 @@ async function writeRefund(
 /** Rewrites the invoice from its payments, credits and refunds, conditional on the balance read. */
 async function resettleInvoice(
     tx: Prisma.TransactionClient,
-    invoice: { id: string; companyId: string; total: unknown; balance: Prisma.Decimal; paidAt: Date | null },
+    invoice: { id: string; companyId: string; status: string; total: unknown; balance: Prisma.Decimal; paidAt: Date | null },
 ) {
-    const state = settledState(await invoiceMoney(tx, invoice), invoice.paidAt);
+    const state = settledState(await invoiceMoney(tx, invoice), invoice);
     const written = await tx.invoice.updateMany({ where: { id: invoice.id, balance: invoice.balance }, data: state });
     if (written.count === 0) throw new BalanceConflictError();
     return tx.invoice.findUnique({ where: { id: invoice.id } });
@@ -137,7 +137,7 @@ export const refundsService = {
                 throw new AppError('This invoice is void and cannot take a refund', StatusCodes.CONFLICT);
             }
 
-            assertNotBefore(target.refundedAt, payment.createdAt);
+            assertNotBefore(target.refundedAt, payment.paidAt);
 
             const { netPaidCents } = await invoiceMoney(tx, invoice);
             const leftOnPayment = toCents(payment.amount) - (await refundedCents(tx, { paymentId: payment.id }));

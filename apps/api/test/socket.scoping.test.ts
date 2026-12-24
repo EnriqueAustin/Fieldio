@@ -157,6 +157,16 @@ describe('socket scoping of job events', () => {
         expect(roomsFor('inventory:used')).not.toContain(role('TECHNICIAN'));
     });
 
+    it('an office-only job note reaches every office role and no technician', async () => {
+        socketService.emitToCompany(C, 'job:note:added', { jobId: 'job_1', message: 'Owes us', officeOnly: true });
+        socketService.emitToCompany(C, 'job:note:added', { jobId: 'job_1', message: 'Dog in the yard', officeOnly: false });
+
+        await vi.waitFor(() => expect(deliveredTo(user('tech_assigned'), 'job:note:added')).toHaveLength(1));
+        const rooms = io.emits.filter((e) => e.data.message === 'Owes us').flatMap((e) => e.rooms);
+        expect(rooms.sort()).toEqual([...NON_TECH_ROLE_ROOMS].sort());
+        expect(deliveredTo(user('tech_assigned'), 'job:note:added')[0].data.message).toBe('Dog in the yard');
+    });
+
     it('keeps office-only and staff-only rules', () => {
         socketService.emitToCompany(C, 'invoice:paid', { invoiceId: 'inv_1', amount: 100 });
         socketService.emitToCompany(C, 'tech:location', { userId: 'tech_assigned', lat: 1, lng: 2 });

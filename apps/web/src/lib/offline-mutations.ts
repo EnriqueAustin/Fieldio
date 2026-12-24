@@ -1,5 +1,6 @@
 "use client";
 
+import { AxiosError } from "axios";
 import { onlineManager, type Mutation, type QueryClient } from "@tanstack/react-query";
 import api from "./api";
 import { isAccountPausedError, isRetryableError } from "./network-error";
@@ -11,6 +12,8 @@ import {
     getFormPhotoBlob,
     delFormPhotoBlob,
 } from "./offline-db";
+import { formDrafts, formPhotoBlobIds, isFormPhotoRef, type FormDrafts } from "./form-drafts";
+import { jobRef } from "./doc-numbers";
 
 /**
  * Mutation keys shared between the technician field UI and the resumable
@@ -263,6 +266,13 @@ class FinalFieldError extends Error {
     }
 }
 
+/** An axios error loses the server's message when the queue is saved to disk; a refusal has to keep its reason. */
+function keepReason(error: any) {
+    const message = error?.response?.data?.message;
+    if (!(error instanceof AxiosError) || typeof message !== "string" || isRetryableError(error) || isAccountPausedError(error)) return error;
+    return new FinalFieldError(message, error.response!.status);
+}
+
 const DISCARDED_STATUS = 499;
 export const isDiscardedError = (error: any): boolean => error?.response?.status === DISCARDED_STATUS;
 
@@ -335,19 +345,6 @@ export function refreshFieldQueriesWhenIdle(qc: QueryClient) {
 
 const tempId = () => `temp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-/** A form photo answer as queued on the phone: bytes live in IndexedDB. */
-interface QueuedFormPhotoRef {
-    blobId: string;
-}
-
-const isQueuedFormPhoto = (v: unknown): v is QueuedFormPhotoRef =>
-    !!v && typeof v === "object" && typeof (v as QueuedFormPhotoRef).blobId === "string";
-
-/** Every form-photo blob id referenced by a queued submission's answers. */
-export function formPhotoBlobIds(data: Record<string, unknown>): string[] {
-    return Object.values(data).flatMap((v) => (Array.isArray(v) ? v.filter(isQueuedFormPhoto).map((p) => p.blobId) : []));
-}
-
 // Inline fallback limits — must stay under the API's per-photo cap (450k chars),
 // and all inline photos together under its 2 MB request body limit (leaving room
 // for the signature and the other answers).
@@ -355,49 +352,62 @@ const INLINE_MAX_EDGE = 1024;
 const INLINE_MAX_CHARS = 440_000;
 const INLINE_TOTAL_MAX_CHARS = 1_400_000;
 
-/** True when a failed form submission is final: bad data, too large, or our own size check. */
-function isPermanentFormFailure(error: unknown): boolean {
-    const status = (error as { response?: { status?: number } } | null)?.response?.status;
-    return status === 400 || status === 413 || status === 422;
+const deleteFormPhotos = (ids: string[]) =>
+    Promise.all(ids.map((id) => delFormPhotoBlob(id).catch(() => undefined))).then(() => undefined);
+
+interface FormSubmitVars {
+    jobId: string;
+    templateId: string;
+    data: Record<string, unknown>;
+    signatureUrl?: string;
+    /** Queued with the form sheet already closed. */
+    detached?: boolean;
+    /** Replaces one the office voided. */
+    correcting?: boolean;
+    clientMutationId?: string;
+    tappedAt?: string;
 }
 
-function deleteFormPhotos(data: Record<string, unknown> | undefined) {
-    if (!data) return Promise.resolve();
-    return Promise.all(formPhotoBlobIds(data).map((id) => delFormPhotoBlob(id).catch(() => undefined))).then(() => undefined);
+const isFormSubmit = (m: Mutation<any, any, any, any>) => hasKey(m, OFFLINE_KEYS.formSubmit);
+
+/** Deletes form photos nothing on the phone needs any more. Photos of an unsent or refused submission stay. */
+export function releaseFormPhotos(qc: QueryClient, ids: string[]) {
+    const needed = new Set(
+        qc
+            .getMutationCache()
+            .getAll()
+            .filter((m) => isFormSubmit(m) && m.state.status !== "success")
+            .flatMap((m) => formPhotoBlobIds((m.state.variables as FormSubmitVars | undefined)?.data ?? {}))
+    );
+    return deleteFormPhotos(ids.filter((id) => !needed.has(id)));
 }
 
-type FormSubmitVars = { data?: Record<string, unknown>; detached?: boolean } | undefined;
+/** Clears out forms started on this phone long ago and never submitted. */
+export async function sweepFormDrafts(qc: QueryClient) {
+    await releaseFormPhotos(qc, await formDrafts.sweep());
+}
 
 /**
- * Form photo bytes belong to their queued submission. When the tech discards a
- * queued one from the outbox, or a detached (sheet already closed) one that
- * failed is garbage-collected, nothing can replay it any more, so free the
- * blobs. Blobs of a failed submit whose sheet is still open belong to the sheet
- * (it cleans up on close), and blobs another live submission still references
- * (a resubmit reuses them) are never touched.
+ * Refused answers go back into the form's draft, so the tech corrects them instead
+ * of typing it all again. A submission that leaves the queue unsent frees its
+ * photos, unless a draft or another submission still refers to them.
  */
-function cleanupFormPhotosOnRemoval(qc: QueryClient) {
-    const head = OFFLINE_KEYS.formSubmit.join("|");
-    const isFormSubmit = (m: Mutation<any, any, any, any>) => {
-        const key = m.options.mutationKey;
-        return Array.isArray(key) && key.join("|") === head;
-    };
+function keepRefusedForms(qc: QueryClient, drafts: FormDrafts) {
     qc.getMutationCache().subscribe((event) => {
-        if (event.type !== "removed" || !event.mutation || !isFormSubmit(event.mutation)) return;
-        const { status } = event.mutation.state;
-        const vars = event.mutation.state.variables as FormSubmitVars;
-        if (status === "success") return; // its blobs were deleted when it landed
-        if (status !== "pending" && !vars?.detached) return;
-
-        const stillUsed = new Set(
-            qc
-                .getMutationCache()
-                .getAll()
-                .filter((m) => m !== event.mutation && isFormSubmit(m) && m.state.status !== "success")
-                .flatMap((m) => formPhotoBlobIds((m.state.variables as FormSubmitVars)?.data ?? {}))
-        );
-        const ids = formPhotoBlobIds(vars?.data ?? {}).filter((id) => !stillUsed.has(id));
-        void Promise.all(ids.map((id) => delFormPhotoBlob(id).catch(() => undefined)));
+        if (!event.mutation || !isFormSubmit(event.mutation)) return;
+        const { status, error } = event.mutation.state;
+        const vars = event.mutation.state.variables as FormSubmitVars | undefined;
+        if (!vars) return;
+        if (event.type === "updated" && event.action.type === "error" && vars.detached && !isDiscardedError(error)) {
+            const form = { userId: drafts.currentUserId() ?? "", jobId: vars.jobId, templateId: vars.templateId };
+            void drafts.giveBack(form, vars.data, Boolean(vars.correcting)).catch(() => undefined);
+        }
+        if (event.type === "removed" && status !== "success") {
+            void drafts
+                .photoIds()
+                .then((held) => releaseFormPhotos(qc, formPhotoBlobIds(vars.data).filter((id) => !held.has(id))))
+                .catch(() => undefined);
+        }
     });
 }
 
@@ -453,10 +463,10 @@ async function resolveFormPhotos(
     let inline = false;
     let inlineChars = 0;
     for (const [key, value] of Object.entries(data)) {
-        if (!Array.isArray(value) || !value.some(isQueuedFormPhoto)) continue;
+        if (!Array.isArray(value) || !value.some(isFormPhotoRef)) continue;
         const resolved: unknown[] = [];
         for (const item of value) {
-            if (!isQueuedFormPhoto(item)) {
+            if (!isFormPhotoRef(item)) {
                 resolved.push(item);
                 continue;
             }
@@ -534,9 +544,80 @@ function startRouteLocation(clientAt: string | undefined) {
     });
 }
 
-export function registerOfflineMutationDefaults(qc: QueryClient) {
+type Clock = {
+    travelSeconds: number;
+    onSiteSeconds: number;
+    running: { type: "TRAVEL" | "WRENCH"; since: string } | null;
+    stopped?: boolean;
+};
+
+// The server stops a clock after this long (MAX_OPEN_ENTRY_SECONDS in the API).
+const CLOCK_LIMIT_SECONDS = 12 * 60 * 60;
+
+export const clockRanOut = (since: string, at: number = Date.now()) => at - Date.parse(since) > CLOCK_LIMIT_SECONDS * 1000;
+
+/** The tech's own clock on a job after a status tap, so the phone counts from arrival without waiting for the server. */
+export function clockAfterTap(clock: Clock | null | undefined, status: string, at: string): Clock {
+    const { travelSeconds, onSiteSeconds, running } = clock ?? { travelSeconds: 0, onSiteSeconds: 0, running: null };
+    const type = status === "EN_ROUTE" ? "TRAVEL" : status === "ON_SITE" ? "WRENCH" : null;
+    if (running && running.type === type && !clockRanOut(running.since, Date.parse(at))) {
+        return { travelSeconds, onSiteSeconds, running };
+    }
+    const ran = running
+        ? Math.min(CLOCK_LIMIT_SECONDS, Math.max(0, Math.round((Date.parse(at) - Date.parse(running.since)) / 1000)))
+        : 0;
+    return {
+        travelSeconds: travelSeconds + (running?.type === "TRAVEL" ? ran : 0),
+        onSiteSeconds: onSiteSeconds + (running?.type === "WRENCH" ? ran : 0),
+        running: type ? { type, since: at } : null,
+    };
+}
+
+interface LineItemAddVars {
+    jobId: string;
+    name: string;
+    quantity: number;
+    unitPrice: number;
+    type: string;
+    priceBookItemId?: string;
+    tempId?: string;
+    /** The quantity was changed while this was being sent, so what the server holds is unknown. */
+    corrected?: boolean;
+    clientMutationId?: string;
+    tappedAt?: string;
+}
+
+const findLineItemAdd = (qc: QueryClient, optimisticId: string) =>
+    qc
+        .getMutationCache()
+        .getAll()
+        .find((m) => hasKey(m, OFFLINE_KEYS.lineItemAdd) && (m.state.variables as LineItemAddVars | undefined)?.tempId === optimisticId);
+
+/** The server's id for a line shown under its optimistic id, once its add has landed. */
+export function savedLineItemId(qc: QueryClient, id: string): string | null {
+    if (!id.startsWith("temp-")) return id;
+    const add = findLineItemAdd(qc, id);
+    return (add?.state.status === "success" && (add.state.data as { id?: string } | undefined)?.id) || null;
+}
+
+/**
+ * Changes the quantity of a line whose add has not landed yet. The add itself
+ * carries the new quantity, also when it is on its way right now.
+ */
+export function changeUnsentQuantity(qc: QueryClient, optimisticId: string, quantity: number) {
+    const add = findLineItemAdd(qc, optimisticId);
+    const variables = add?.state.variables as LineItemAddVars | undefined;
+    if (!variables) return;
+    variables.quantity = quantity;
+    patchJob(qc, variables.jobId, (job) => ({
+        ...job,
+        lineItems: (job.lineItems ?? []).map((li: any) => (li.id === optimisticId ? { ...li, quantity } : li)),
+    }));
+}
+
+export function registerOfflineMutationDefaults(qc: QueryClient, drafts: FormDrafts = formDrafts) {
     refetchWhenFieldOpsDrain(qc);
-    cleanupFormPhotosOnRemoval(qc);
+    keepRefusedForms(qc, drafts);
     followAccountState(qc);
 
     qc.setMutationDefaults(OFFLINE_KEYS.status, {
@@ -566,6 +647,7 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
                     job.actualStart = variables.clientAt;
                 }
                 if (status === "COMPLETED") job.actualEnd = variables.clientAt;
+                job.timeSplit = clockAfterTap(job.timeSplit, status, variables.clientAt as string);
                 return job;
             });
             patchWeekEventStatus(qc, jobId, status);
@@ -613,8 +695,28 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
 
     qc.setMutationDefaults(OFFLINE_KEYS.lineItemAdd, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, name, quantity, unitPrice, type, priceBookItemId, clientMutationId, tappedAt }: { jobId: string; name: string; quantity: number; unitPrice: number; type: string; priceBookItemId?: string; tempId?: string; clientMutationId?: string; tappedAt?: string }) => {
-            await api.post(`/jobs/${jobId}/line-items`, { name, quantity, unitPrice, type, priceBookItemId }, fieldRequest(clientMutationId, tappedAt));
+        mutationFn: async (variables: LineItemAddVars) => {
+            const { jobId, name, quantity, unitPrice, type, priceBookItemId, clientMutationId, tappedAt } = variables;
+            const res = await api.post(`/jobs/${jobId}/line-items`, { name, quantity, unitPrice, type, priceBookItemId }, fieldRequest(clientMutationId, tappedAt));
+            const item = res.data?.data?.item as { id: string; quantity: number } | undefined;
+            if (!item) return {};
+            // variables.quantity can change while a request is out, and a replayed add answers with the first
+            // quantity it was sent with. No idempotency key: setting a quantity twice is harmless.
+            let saved = variables.corrected ? null : item.quantity;
+            while (saved !== variables.quantity) {
+                const next = variables.quantity;
+                variables.corrected = true;
+                await api.patch(`/jobs/${jobId}/line-items/${item.id}/quantity`, { quantity: next }, fieldRequest(undefined, tappedAt));
+                saved = next;
+            }
+            return { id: item.id };
+        },
+        onSuccess: ({ id }: { id?: string }, { jobId, tempId: optimisticId }: LineItemAddVars) => {
+            if (!id) return;
+            patchJob(qc, jobId, (job) => ({
+                ...job,
+                lineItems: (job.lineItems ?? []).map((li: any) => (li.id === optimisticId ? { ...li, id, pending: false } : li)),
+            }));
         },
         onMutate: async (variables: { jobId: string; name: string; quantity: number; unitPrice: number; type: string; tempId?: string; clientMutationId?: string }) => {
             stampId(variables);
@@ -773,12 +875,9 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
     // Form photos are uploaded inside this mutation (not on the photo scope): the
     // submission must reference them, and it stays on the field-ops scope so a
     // required form still lands before the COMPLETED status that depends on it.
-    // `detached` = queued with the form sheet already closed. Only then
-    // does a final failure free the photo blobs; an open sheet still needs them
-    // so the tech can fix the answers and resubmit.
     qc.setMutationDefaults(OFFLINE_KEYS.formSubmit, {
         scope: FIELD_OPS_SCOPE,
-        mutationFn: async ({ jobId, templateId, data, signatureUrl, clientMutationId, tappedAt }: { jobId: string; templateId: string; data: Record<string, unknown>; signatureUrl?: string; clientMutationId?: string; tappedAt?: string; detached?: boolean }) => {
+        mutationFn: async ({ jobId, templateId, data, signatureUrl, clientMutationId, tappedAt }: FormSubmitVars) => {
             const resolved = await resolveFormPhotos(jobId, data);
             await api.post(
                 `/digital-forms/submissions`,
@@ -788,13 +887,20 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
                     ? { headers: idempotencyHeaders(clientMutationId, tappedAt), timeout: 120000 }
                     : fieldRequest(clientMutationId, tappedAt),
             );
-            await deleteFormPhotos(data);
+            const drafted = await drafts
+                .clear({ userId: drafts.currentUserId() ?? "", jobId, templateId })
+                .catch(() => [] as string[]);
+            await deleteFormPhotos([...formPhotoBlobIds(data), ...drafted]);
         },
-        onError: (error: unknown, variables: { jobId: string; templateId: string; data: Record<string, unknown>; signatureUrl?: string; clientMutationId?: string; detached?: boolean }) => {
-            if (variables?.detached && isPermanentFormFailure(error)) void deleteFormPhotos(variables.data);
-        },
-        onMutate: async (variables: { jobId: string; templateId: string; data: Record<string, unknown>; signatureUrl?: string; clientMutationId?: string; detached?: boolean }) => {
+        onMutate: async (variables: FormSubmitVars) => {
             stampId(variables);
+            // This one replaces an earlier refused attempt, which would otherwise stay in the outbox as failed.
+            const cache = qc.getMutationCache();
+            for (const m of cache.getAll()) {
+                const earlier = m.state.variables as FormSubmitVars | undefined;
+                if (isFormSubmit(m) && m.state.status === "error" && earlier !== variables &&
+                    earlier?.jobId === variables.jobId && earlier.templateId === variables.templateId) cache.remove(m);
+            }
             const { jobId, templateId } = variables;
             await qc.cancelQueries({ queryKey: ["job-forms", jobId] });
             qc.setQueryData(["job-forms", jobId], (old: any) => {
@@ -918,9 +1024,18 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
         qc.setMutationDefaults(key, {
             ...defaults,
             gcTime: OUTBOX_KEEP_MS,
+            onMutate: (variables: any, context: any) => {
+                // The job can be off the list by the time this fails; the outbox still has to name it.
+                if (variables?.jobId && !variables.jobLabel) variables.jobLabel = jobLabel(qc, variables.jobId);
+                return defaults.onMutate?.(variables, context);
+            },
             mutationFn: async (variables: any, context: any) => {
                 if (variables && discarded.has(variables)) throw new FinalFieldError("Discarded", DISCARDED_STATUS);
-                return send(variables, context);
+                try {
+                    return await send(variables, context);
+                } catch (error) {
+                    throw keepReason(error);
+                }
             },
             // A read-only account is a wait, not a refusal: staying pending keeps
             // the work saved and holds everything behind it in order.
@@ -929,6 +1044,25 @@ export function registerOfflineMutationDefaults(qc: QueryClient) {
                 isAccountPausedError(error) ? ACCOUNT_PAUSED_RETRY_MS : Math.min(1000 * 2 ** attempt, 60_000),
         });
     }
+}
+
+/** "Burst geyser · J-00012", from whatever list on the phone knows the job. */
+export function jobLabel(qc: QueryClient, jobId: string): string | undefined {
+    const job = [ASSIGNED_JOBS_KEY, MY_OPEN_JOBS_KEY]
+        .flatMap((queryKey) => qc.getQueriesData<any>({ queryKey }))
+        .flatMap(([, jobs]) => (Array.isArray(jobs) ? jobs : []))
+        .find((j) => j?.id === jobId);
+    if (!job) return undefined;
+    return [job.title ?? job.customer?.name, job.number ? jobRef(job) : null].filter(Boolean).join(" · ") || undefined;
+}
+
+/** Sends everything refused or waiting again, in the order it was tapped. */
+export function retryAllFieldWork(qc: QueryClient) {
+    // Each becomes pending before the first request goes out, so the scope keeps them in line.
+    for (const m of qc.getMutationCache().getAll()) {
+        if (isFieldMutation(m) && m.state.status === "error") void m.execute(m.state.variables).catch(() => undefined);
+    }
+    void qc.resumePausedMutations();
 }
 
 /** True when this cache mutation is one of our replayable field actions. */

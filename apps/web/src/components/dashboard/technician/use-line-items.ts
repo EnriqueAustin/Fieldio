@@ -2,7 +2,7 @@
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { OFFLINE_KEYS, discardFieldMutation } from "../../../lib/offline-mutations";
+import { OFFLINE_KEYS, changeUnsentQuantity, discardFieldMutation, savedLineItemId } from "../../../lib/offline-mutations";
 import { refusedToast } from "./field-send";
 import type { PriceBookItem } from "./types";
 
@@ -37,22 +37,25 @@ export function useLineItems(priceBookItems: PriceBookItem[]) {
         )
     );
 
-    /** One tap adds a price-book item (quantity 1); the quantity is corrected on its row. */
+    /** One tap adds a price-book item in the quantity typed above the list. */
     const addPriceBookItem = (jobId: string, item: PriceBookItem) => {
         lineItemMutation.mutate({
             jobId,
             name: item.name,
-            quantity: 1,
+            quantity: newItem.quantity > 0 ? newItem.quantity : 1,
             unitPrice: 0,
             type: item.type,
             priceBookItemId: item.id,
         });
+        setNewItem((draft) => ({ ...draft, quantity: 1 }));
         setPbSearch("");
     };
 
     const setQuantity = (jobId: string, itemId: string, quantity: number) => {
-        if (!(quantity > 0) || itemId.startsWith("temp-")) return;
-        quantityMutation.mutate({ jobId, itemId, quantity });
+        if (!(quantity > 0)) return;
+        const savedId = savedLineItemId(queryClient, itemId);
+        if (savedId) quantityMutation.mutate({ jobId, itemId: savedId, quantity });
+        else changeUnsentQuantity(queryClient, itemId, quantity);
     };
 
     const addLineItem = (jobId: string) => {
@@ -78,7 +81,8 @@ export function useLineItems(priceBookItems: PriceBookItem[]) {
         // resurrects it. Instead, cancel the queued add (remove it from the
         // MutationCache) and drop the optimistic row. The add stores its own
         // optimistic id in variables.tempId, so we match on that.
-        if (itemId.startsWith("temp-")) {
+        const savedId = savedLineItemId(queryClient, itemId);
+        if (!savedId) {
             const cache = queryClient.getMutationCache();
             const queuedAdd = cache.getAll().find((m) => {
                 const key = m.options?.mutationKey;
@@ -102,7 +106,7 @@ export function useLineItems(priceBookItems: PriceBookItem[]) {
                 return;
             }
         }
-        removeLineItemMutation.mutate({ jobId, itemId });
+        removeLineItemMutation.mutate({ jobId, itemId: savedId ?? itemId });
     };
 
     return { pbSearch, setPbSearch, newItem, setNewItem, filteredPB, addPriceBookItem, addLineItem, removeLineItem, setQuantity };

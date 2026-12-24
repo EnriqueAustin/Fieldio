@@ -213,7 +213,7 @@ async function voidAndRedo(page, jobId) {
     await page.waitForTimeout(1200);
     const [line] = sql(`SELECT quantity, "unitPrice" FROM "JobLineItem" WHERE "jobId" = '${jobId}' AND name LIKE 'Assistant%'`);
     check('A price Priya changes on a price book line is kept', Number(line?.unitPrice) === 200, line);
-    const edits = await page.locator('main').getByRole('button', { name: /edit (line|item|quantity|price)|change (quantity|price)/i }).count();
+    const edits = await page.locator('main').getByRole('button', { name: /^(Edit|Set the price of) ./ }).count();
     check('Priya can change a line without deleting it', edits > 0, 'only a delete button, visible on hover');
 
     const createInvoice = page.getByRole('button', { name: 'Create invoice' });

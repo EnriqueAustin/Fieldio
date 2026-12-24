@@ -68,6 +68,7 @@ export function useOverlapConfirm() {
     return { confirmOverlap, overlapDialog };
 }
 
+
 /**
  * PATCH a job's schedule. On an overridable double-booking, asks the dispatcher
  * and retries once with `allowOverlap`; "declined" means they chose not to.
@@ -75,16 +76,21 @@ export function useOverlapConfirm() {
 export async function patchJobSchedule(
     jobId: string,
     payload: Record<string, unknown>,
-    confirmOverlap: ConfirmOverlap
+    confirmOverlap: ConfirmOverlap,
+    onSaved?: (job: any) => void
 ): Promise<"saved" | "declined"> {
+    const save = async (body: Record<string, unknown>) => {
+        const res = await api.patch(`/schedule/jobs/${jobId}`, body);
+        showScheduleWarnings(res);
+        if (res.data?.data?.job) onSaved?.(res.data.data.job);
+        return "saved" as const;
+    };
     try {
-        showScheduleWarnings(await api.patch(`/schedule/jobs/${jobId}`, payload));
-        return "saved";
+        return await save(payload);
     } catch (err) {
         const conflict = getScheduleConflict(err);
         if (!conflict) throw err;
         if (!(await confirmOverlap(conflict))) return "declined";
-        showScheduleWarnings(await api.patch(`/schedule/jobs/${jobId}`, { ...payload, allowOverlap: true }));
-        return "saved";
+        return save({ ...payload, allowOverlap: true });
     }
 }

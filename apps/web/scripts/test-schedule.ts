@@ -20,6 +20,10 @@ import {
 } from '../src/lib/schedule-utils.ts';
 import { SA_CALENDAR, companyTimeZone, fromCalendarDate, inCompanyZone, toCalendarTime } from '../src/lib/calendar-locale.ts';
 import { describeConflict } from '../src/components/schedule/conflict-text.ts';
+import { calendarDuration, durationDragType, durationFromDragTypes, dropMinutes } from '../src/components/schedule/job-drag.ts';
+import { canBookLeave } from '../src/components/schedule/leave-access.ts';
+import { jobTypeFill, type JobTypeField } from '../src/lib/job-type-defaults.ts';
+import { startOfCompanyDay } from '../src/lib/company-day.ts';
 
 const run = (name: string, fn: () => void) => {
     try {
@@ -274,6 +278,54 @@ run('crewLabel lists first names on cards and full names elsewhere', () => {
     assert.equal(crewLabel(crew), 'Bongani, Lerato');
     assert.equal(crewLabel(crew, 'full'), 'Bongani Zulu, Lerato Nkosi');
     assert.equal(crewLabel(undefined), '');
+});
+
+run('a dragged job keeps the length of its job type, clamped, with an hour as the fallback', () => {
+    assert.equal(dropMinutes(360), 360);
+    assert.equal(dropMinutes(undefined), 60);
+    assert.equal(dropMinutes('abc'), 60);
+    assert.equal(dropMinutes(0), 60);
+    assert.equal(dropMinutes(5), 15);
+    assert.equal(dropMinutes(5000), 600);
+    assert.equal(calendarDuration(390), '06:30');
+});
+
+run('the drag length survives as a type name the board can read while hovering', () => {
+    const types = ['application/x-fieldio-job', durationDragType(360)];
+    assert.equal(durationFromDragTypes(types), 360);
+    assert.equal(durationFromDragTypes(['application/x-fieldio-job']), 60);
+});
+
+run('only the office roles the API allows get Book leave', () => {
+    for (const role of ['ADMIN', 'OFFICE', 'DISPATCHER']) assert.equal(canBookLeave(role), true, role);
+    for (const role of ['TECHNICIAN', 'CSR', 'ACCOUNTANT', '', undefined, null]) assert.equal(canBookLeave(role), false, String(role));
+});
+
+run('a job type fills only what the person has not touched', () => {
+    const faultFinding = { name: 'Fault finding and repair', defaultDescription: 'Find the fault', defaultPriority: 'HIGH' };
+    const geyser = { name: 'Geyser install', defaultDescription: null, defaultPriority: 'MEDIUM' };
+    const blank = { title: '', description: '', priority: 'MEDIUM' };
+    const none = new Set<JobTypeField>();
+
+    assert.deepEqual(jobTypeFill(blank, none, faultFinding), {
+        title: 'Fault finding and repair', description: 'Find the fault', priority: 'HIGH',
+    });
+    // Emergency picked by hand stays through the type choice.
+    assert.equal(jobTypeFill({ ...blank, priority: 'EMERGENCY' }, new Set<JobTypeField>(['priority']), faultFinding).priority, 'EMERGENCY');
+    // Typed title stays; switching types replaces the earlier type's values.
+    const first = jobTypeFill(blank, new Set<JobTypeField>(['title']), faultFinding);
+    assert.equal(first.title, '');
+    const typed = { title: 'Mrs Dlamini geyser', description: 'x', priority: 'LOW' };
+    assert.deepEqual(jobTypeFill(typed, new Set<JobTypeField>(['title', 'description', 'priority']), geyser), typed);
+    const switched = jobTypeFill(jobTypeFill(blank, none, faultFinding), none, geyser);
+    assert.deepEqual(switched, { title: 'Geyser install', description: '', priority: 'MEDIUM' });
+});
+
+run('the company day starts at local midnight in the company zone, not the browser zone', () => {
+    // 23:30 UTC on the 14th is already 01:30 on the 15th in Johannesburg.
+    assert.equal(startOfCompanyDay(new Date('2027-01-14T23:30:00Z'), 'Africa/Johannesburg').toISOString(), '2027-01-14T22:00:00.000Z');
+    assert.equal(startOfCompanyDay(new Date('2027-01-15T09:00:00Z'), 'Africa/Johannesburg').toISOString(), '2027-01-14T22:00:00.000Z');
+    assert.equal(startOfCompanyDay(new Date('2027-01-15T01:00:00Z'), 'America/New_York').toISOString(), '2027-01-14T05:00:00.000Z');
 });
 
 console.log('All schedule tests passed');

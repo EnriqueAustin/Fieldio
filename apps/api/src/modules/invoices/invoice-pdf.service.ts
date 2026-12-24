@@ -5,6 +5,7 @@ import { StatusCodes } from 'http-status-codes';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { drawLetterhead, PAGE_LEFT, PAGE_RIGHT } from './pdf-letterhead';
 import { resolveInvoiceHeading, round2, supplierChargesVat } from './invoices.service';
+import { documentCredits } from '../payments/invoice-money';
 import { formatDateInTimeZone, resolveTimeZone } from '../../utils/timezone';
 
 // ZAR amounts render en-ZA by default ("R 1 234,50"); narrowSymbol keeps the "R".
@@ -134,6 +135,7 @@ const buildInvoicePdf = (invoice: any, settings: any, supplierAddress: string | 
             (Array.isArray(invoice.refunds) ? invoice.refunds : [])
                 .reduce((s: number, r: any) => s + Number(r.amount ?? 0), 0)
         );
+        const { credited, creditBalance } = documentCredits(invoice);
         const taxRate = Number(invoice.taxRate ?? settings.billing?.taxRate ?? 0);
         const taxLabel = invoice.taxLabel || settings.billing?.taxLabel || 'VAT';
 
@@ -149,6 +151,8 @@ const buildInvoicePdf = (invoice: any, settings: any, supplierAddress: string | 
         totalsRow('Total', money(total), true);
         totalsRow('Amount paid', money(paid));
         if (refunded > 0) totalsRow('Refunded', money(refunded));
+        if (credited > 0) totalsRow('Credited', money(credited));
+        if (creditBalance > 0) totalsRow('Credit in your favour', money(creditBalance));
         totalsRow('Balance due', money(isVoid ? 0 : balance), true);
 
         // --- EFT banking details ---
@@ -188,8 +192,9 @@ const INVOICE_INCLUDE = {
     company: { select: { name: true, settings: true } },
     job: { select: { title: true, customer: { select: { name: true } } } },
     branch: { select: { address: true, city: true } },
-    payments: { orderBy: { createdAt: 'desc' as const } },
+    payments: { orderBy: { paidAt: 'desc' as const } },
     refunds: { select: { amount: true } },
+    creditNotes: { select: { total: true, status: true } },
 };
 
 export const invoicePdfService = {

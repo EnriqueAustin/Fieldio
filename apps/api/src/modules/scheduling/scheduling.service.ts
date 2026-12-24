@@ -3,6 +3,7 @@ import { personName } from '../../utils/person-name';
 import { prisma } from '@fieldio/database';
 import { buildGoogleMapsRouteUrl, estimateDriveMinutes, planRoute, ROUTE_ESTIMATE } from './route-planner';
 import { findFreeSlots } from './free-slots';
+import { durationForJob, jobDurationMin } from './job-duration';
 import { sendCoalesced } from './notify-coalesce';
 import { saPublicHolidayName } from '../../lib/sa-holidays';
 import { AppError } from '../../middleware/error';
@@ -21,6 +22,7 @@ import { latestFixForJob } from '../tracking/job-location';
 import { estimateEtaMinutes, haversineKm, type GeoPoint } from '../../utils/eta';
 import { jobPushLink, jobRemovedPushLink } from '../../utils/push-link';
 import { recordCrewRemoved } from '../jobs/field-access';
+import { assertNotChangedElsewhere, editBasisSchema, withFreshJob, writeJobEdit } from '../jobs/edit-conflict';
 import { previousAssignees } from '../../utils/reassignment';
 
 const createJobSchema = z.object({
@@ -354,7 +356,7 @@ async function notifyScheduleChange(
 }
 
 /** Audit trail for a double-booking that was knowingly forced. Best-effort. */
-async function recordOverride(
+export async function recordOverride(
     companyId: string,
     jobId: string,
     userId: string,
@@ -404,7 +406,7 @@ async function notifyCustomerOfReschedule(
 const isBooked = (job: AssignmentSnapshot) => !!job.scheduledStart && !!(job.techId || job.vanId);
 
 /** The confirmation Quick Job sends, for a visit that gets its time and person on the board. Best-effort. */
-async function notifyCustomerOfBooking(companyId: string, job: AssignmentSnapshot & { id: string; customerId: string }) {
+export async function notifyCustomerOfBooking(companyId: string, job: AssignmentSnapshot & { id: string; customerId: string }) {
     if (!job.scheduledStart || job.scheduledStart.getTime() < Date.now()) return;
     try {
         await notificationService.notifyCustomer(job.customerId, companyId, 'APPOINTMENT_REMINDER', {
@@ -445,6 +447,7 @@ export const schedulingService = {
             include: {
                 customer: { select: { id: true, name: true, phone: true } },
                 property: { select: { addressLine1: true, city: true } },
+                template: { select: { defaultDurationMin: true } },
             },
             orderBy: [{ priority: 'desc' }, { createdAt: 'desc' }],
             take: 100,
@@ -464,7 +467,9 @@ export const schedulingService = {
             requiredSkills: j.requiredSkills,
             createdAt: j.createdAt,
             scheduledStart: j.scheduledStart,
+            durationMin: jobDurationMin(j, j.template?.defaultDurationMin),
             techId: j.techId,
+            vanId: j.vanId,
             status: j.status,
         }));
     },
@@ -654,11 +659,19 @@ export const schedulingService = {
         }));
     },
 
-    updateSchedule: async (jobId: string, companyId: string, rawInput: unknown, actorUserId?: string) => {
+    /** An edit may carry what the caller had loaded (see edit-conflict), so it can't undo someone else's move. */
+    updateSchedule: (jobId: string, companyId: string, rawInput: unknown, actorUserId?: string) =>
+        withFreshJob(() => schedulingService._tryUpdateSchedule(jobId, companyId, rawInput, actorUserId)),
+
+    /** Null when the job changed between reading and writing it. */
+    _tryUpdateSchedule: async (jobId: string, companyId: string, rawInput: unknown, actorUserId?: string) => {
         const input = updateJobScheduleSchema.parse(rawInput);
+        const basis = editBasisSchema.parse(rawInput);
 
         const job = await prisma.job.findFirst({ where: { id: jobId, companyId, deletedAt: null } });
         if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
+        const { scheduledStart, scheduledEnd, techId, vanId } = input;
+        assertNotChangedElsewhere(job, { scheduledStart, scheduledEnd, techId, vanId }, basis);
 
         // A finished or cancelled job is off the board — a calendar drag must not
         // resurrect it. Reopening is an explicit office action with its own route.
@@ -744,11 +757,8 @@ export const schedulingService = {
             data.status = 'REQUESTED';
         }
 
-        const updatedJob = await prisma.job.update({
-            where: { id: jobId },
-            data,
-            include: { tech: { select: PUBLIC_USER_SELECT }, customer: true }
-        });
+        const updatedJob = await writeJobEdit(job, data, basis, { tech: { select: PUBLIC_USER_SELECT }, customer: true });
+        if (!updatedJob) return null;
 
         socketService.emitToCompany(companyId, 'schedule:updated', {
             ...updatedJob,
@@ -792,13 +802,13 @@ export const schedulingService = {
             property?.geoLat != null && property.geoLng != null
                 ? { lat: property.geoLat, lng: property.geoLng }
                 : null;
+        const durationMin = await durationForJob(companyId, job);
         const jobSlot = job.scheduledStart
-            ? { start: job.scheduledStart, end: effectiveEnd(job.scheduledStart, job.scheduledEnd) }
+            ? {
+                start: job.scheduledStart,
+                end: job.scheduledEnd ?? new Date(job.scheduledStart.getTime() + durationMin * 60_000),
+            }
             : null;
-        const durationMin = Math.min(
-            600,
-            Math.max(15, Math.round(((jobSlot ? jobSlot.end.getTime() - jobSlot.start.getTime() : DEFAULT_SLOT_MS)) / 60_000)),
-        );
         // An emergency with no time is judged against "now", so busy techs rank down.
         const nowMs = Date.now();
         const probeStart = new Date(Math.ceil(nowMs / SLOT_ROUNDING_MS) * SLOT_ROUNDING_MS);
@@ -806,7 +816,7 @@ export const schedulingService = {
             ? { start: probeStart, end: new Date(probeStart.getTime() + durationMin * 60_000) }
             : null);
         const freeSlots = techs.length > 0
-            ? await findFreeSlots(companyId, durationMin, { perDay: 48, limit: 400, minNoticeMin: 15 })
+            ? await findFreeSlots(companyId, durationMin, { perDay: 48, limit: 400, minNoticeMin: 15, priority: job.priority })
                 .then((r) => r.slots)
                 .catch(() => [])
             : [];
