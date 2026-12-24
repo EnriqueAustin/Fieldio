@@ -40,6 +40,11 @@ interface EarningsTech {
     totalLaborValue: number;
 }
 
+const hoursAndMinutes = (hours: number) => {
+    const minutes = Math.round(hours * 60);
+    return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+};
+
 export default function ReportsPage() {
     const [tab, setTab] = useState<Tab>("costing");
     const [from, setFrom] = useState("");
@@ -299,7 +304,7 @@ export default function ReportsPage() {
                 <div className="space-y-4">
                     <div className="surface-card p-5">
                         <p className="text-sm text-muted-foreground">Total hours this period</p>
-                        <p className="text-3xl font-semibold">{timesheetData.totalHours}h</p>
+                        <p className="text-3xl font-semibold">{hoursAndMinutes(timesheetData.totalHours)}</p>
                     </div>
                     {timesheetData.technicians.map(t => (
                         <div key={t.tech.id} className="surface-card overflow-hidden">
@@ -308,7 +313,7 @@ export default function ReportsPage() {
                                     <p className="font-medium">{t.tech.name}</p>
                                     <p className="text-xs text-muted-foreground">{t.entries.length} entries</p>
                                 </div>
-                                <p className="text-lg font-semibold">{t.totalHours}h</p>
+                                <p className="text-lg font-semibold">{hoursAndMinutes(t.totalHours)}</p>
                             </div>
                             <table className="w-full">
                                 <thead><tr className="border-b border-border/40">
@@ -323,7 +328,7 @@ export default function ReportsPage() {
                                             <td className="px-6 py-2 text-sm">{e.date}</td>
                                             <td className="px-6 py-2 text-sm">{e.title}</td>
                                             <td className="px-6 py-2 text-sm">{e.customer}</td>
-                                            <td className="px-6 py-2 text-sm text-right tabular-nums">{e.hours}h</td>
+                                            <td className="px-6 py-2 text-sm text-right tabular-nums">{hoursAndMinutes(e.hours)}</td>
                                         </tr>
                                     ))}
                                 </tbody>

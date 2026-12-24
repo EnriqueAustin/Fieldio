@@ -18,6 +18,7 @@ import { useCompanySettings } from "../dashboard/technician/use-company-settings
 import { OfflineBanner } from "../offline/offline-banner";
 import { InstallPrompt } from "../offline/install-prompt";
 import { PlanBanner } from "../plan/plan-banner";
+import { useCompanyPlan } from "../../lib/use-company-plan";
 import { NavProgress } from "./nav-progress";
 import { ViewSwitch } from "./view-switch";
 import { markNavPending, useNavPending } from "../../store/nav-pending";
@@ -152,6 +153,7 @@ function GlobalSearch({ isTechnician = false }: { isTechnician?: boolean }) {
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
     const pathname = usePathname();
     const { user, logout } = useAuthStore();
+    const { data: plan } = useCompanyPlan();
     const queryClient = useQueryClient();
     const [accountOpen, setAccountOpen] = useState(false);
     // Hide optional-module nav items the company hasn't switched on. While the
@@ -182,7 +184,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 const what = pending === 1 ? "1 change on this phone hasn't" : `${pending} changes on this phone haven't`;
                 const ok = window.confirm(
                     `${what} synced yet. Logging out now deletes ${pending === 1 ? "it" : "them"}.\n\n` +
-                        "Get signal and wait for everything to sync first, or tap OK to log out anyway."
+                        (plan?.readOnly
+                            ? "This account is read-only, so nothing can sync until it is active again. Stay logged in to keep this work, or tap OK to log out anyway."
+                            : "Get signal and wait for everything to sync first, or tap OK to log out anyway.")
                 );
                 if (!ok) return;
             }

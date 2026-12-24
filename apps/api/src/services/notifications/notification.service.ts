@@ -214,7 +214,7 @@ export const notificationService = {
         push: { url?: string; jobId?: string; body?: string } = {}
     ) => {
         const notification = await prisma.notification.create({
-            data: { companyId, userId, type, title, message },
+            data: { companyId, userId, type, title, message, url: push.url ?? null },
         });
         // Personal feed: only this user's sockets, never the whole company. No amounts,
         // because one of those sockets may be the same person's field view.
@@ -234,7 +234,7 @@ export const notificationService = {
     // Best-effort: notifies every active back-office user (ADMIN/OFFICE/DISPATCHER/
     // CSR/SALES) via the in-app notification feed (which also pushes over socket).
     /** In-app + socket alert to every active office-side user. */
-    notifyStaff: async (companyId: string, title: string, message: string) => {
+    notifyStaff: async (companyId: string, title: string, message: string, url?: string) => {
         const staff = await prisma.user.findMany({
             where: {
                 companyId,
@@ -244,7 +244,7 @@ export const notificationService = {
             select: { id: true },
         });
         await Promise.all(
-            staff.map((s) => notificationService.notifyUser(s.id, companyId, 'ALERT', title, message))
+            staff.map((s) => notificationService.notifyUser(s.id, companyId, 'ALERT', title, message, { url }))
         );
     },
 
@@ -284,7 +284,7 @@ export const notificationService = {
 
         await Promise.all(
             staff.map((s) =>
-                notificationService.notifyUser(s.id, companyId, 'ALERT', title, message, { body: pushBody })
+                notificationService.notifyUser(s.id, companyId, 'ALERT', title, message, { body: pushBody, url: `/estimates/${payload.estimateId}` })
             )
         );
     },

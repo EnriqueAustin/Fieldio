@@ -236,7 +236,7 @@ const notifyManualJobNeeded = async (companyId: string, estimateId: string, cust
         const quote = await prisma.estimate.findFirst({ where: { id: estimateId, companyId }, select: { id: true, number: true } });
         const message = `${customerName ?? 'A customer'} approved quote ${quoteRef(quote ?? { id: estimateId })} — create the job manually (${reason}).`;
         await Promise.all(
-            staff.map((u) => notificationService.notifyUser(u.id, companyId, 'ALERT', 'Quote approved — no job created', message))
+            staff.map((u) => notificationService.notifyUser(u.id, companyId, 'ALERT', 'Quote approved — no job created', message, { url: `/estimates/${estimateId}` }))
         );
     } catch (err) {
         logger.warn({ estimateId, err: (err as Error).message }, 'Manual-job notice failed');

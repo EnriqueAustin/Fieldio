@@ -439,7 +439,8 @@ export const portalService = {
             await notificationService.notifyStaff(
                 companyId,
                 'Finance requested',
-                `${customer.name} wants to pay quote ${quoteRef(quote ?? { id: estimateId })} over ${offer.termMonths} months (${offer.name}).`
+                `${customer.name} wants to pay quote ${quoteRef(quote ?? { id: estimateId })} over ${offer.termMonths} months (${offer.name}).`,
+                `/estimates/${estimateId}`,
             );
         } catch {
             /* non-blocking */
@@ -559,7 +560,7 @@ export const portalService = {
 
         try {
             const message = `${ctx.customer.name} rescheduled "${ctx.job.title}" to ${formatWhen(slot.start, ctx.timeZone)}.`;
-            await notificationService.notifyStaff(ctx.companyId, 'Customer rescheduled', message);
+            await notificationService.notifyStaff(ctx.companyId, 'Customer rescheduled', message, `/jobs/${ctx.job.id}`);
             if (ctx.job.techId) {
                 await notificationService.notifyUser(
                     ctx.job.techId, ctx.companyId, 'ALERT', 'Job moved', message, jobPushLink(ctx.job.id),

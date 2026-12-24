@@ -176,7 +176,7 @@ describe('money taken on site that has no invoice to go to', () => {
         expect(sitePayment()).toMatchObject({ amount: 500, recordedById: THEMBA });
         expect(sitePayment().takenAt.toISOString()).toBe(TAKEN);
         expect(fakePrisma.invoice.rows).toEqual([]);
-        expect(notificationService.notifyStaff).toHaveBeenCalledWith(COMPANY, 'Payment taken on site', expect.stringContaining('the job is cancelled'));
+        expect(notificationService.notifyStaff).toHaveBeenCalledWith(COMPANY, 'Payment taken on site', expect.stringContaining('the job is cancelled'), expect.stringMatching(/^\/jobs\//));
     });
 
     it('is kept when the invoice was voided, and goes onto the new one', async () => {
@@ -185,7 +185,7 @@ describe('money taken on site that has no invoice to go to', () => {
         const res = await pay({ method: 'CASH', amount: 400 });
         expect(res.status).toBe(201);
         expect(res.body.data).toEqual({ recorded: true, settled: false, pending: true, pendingReason: 'INVOICE_VOID' });
-        expect(notificationService.notifyStaff).toHaveBeenCalledWith(COMPANY, 'Payment taken on site', expect.stringContaining('invoice is void'));
+        expect(notificationService.notifyStaff).toHaveBeenCalledWith(COMPANY, 'Payment taken on site', expect.stringContaining('invoice is void'), expect.stringMatching(/^\/jobs\//));
 
         fakePrisma.job.rows[0].invoice = fakePrisma.invoice.rows[0];
         expect((await invoiceJob()).status).toBeLessThan(300);
@@ -218,7 +218,7 @@ describe('money taken on site before the job can be invoiced', () => {
         expect(sitePayment().takenAt.toISOString()).toBe(TAKEN);
         expect(fakePrisma.invoice.rows).toEqual([]);
         expect(notificationService.notifyStaff).toHaveBeenCalledTimes(1);
-        expect(notificationService.notifyStaff).toHaveBeenCalledWith(COMPANY, 'Payment taken on site', expect.stringContaining('Themba Nkosi'));
+        expect(notificationService.notifyStaff).toHaveBeenCalledWith(COMPANY, 'Payment taken on site', expect.stringContaining('Themba Nkosi'), expect.stringMatching(/^\/jobs\//));
     });
 
     it('becomes a payment on the invoice, dated when it was taken, exactly once', async () => {

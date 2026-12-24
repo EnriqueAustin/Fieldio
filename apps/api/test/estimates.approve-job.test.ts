@@ -100,7 +100,7 @@ describe('quote approval creates the job', () => {
         expect(fakePrisma.job.rows).toHaveLength(0);
         expect(estimate('est_field')).toMatchObject({ status: 'APPROVED', jobId: null });
         expect(notificationService.notifyUser).toHaveBeenCalledWith(
-            'u_office', COMPANY, 'ALERT', 'Quote approved — no job created', expect.stringMatching(/create the job manually/)
+            'u_office', COMPANY, 'ALERT', 'Quote approved — no job created', expect.stringMatching(/create the job manually/), { url: '/estimates/est_field' }
         );
     });
 

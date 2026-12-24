@@ -186,7 +186,7 @@ describe('status taps that reach a cancelled job', () => {
 
         expect(fakePrisma.job.rows[0].status).toBe('CANCELED');
         expect(notificationService.notifyStaff).toHaveBeenCalledTimes(1);
-        expect(notificationService.notifyStaff).toHaveBeenCalledWith(COMPANY, 'Check a cancelled job', expect.stringContaining('job_a'));
+        expect(notificationService.notifyStaff).toHaveBeenCalledWith(COMPANY, 'Check a cancelled job', expect.stringContaining('job_a'), expect.stringMatching(/^\/jobs\//));
         expect(notificationService.notifyCustomer).not.toHaveBeenCalled();
     });
 

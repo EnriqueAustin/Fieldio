@@ -80,6 +80,7 @@ export async function alertOfficeOnce(
             companyId,
             alert.title,
             alert.message(tech ? personName(tech) : 'A technician', job?.title ?? 'a job'),
+            `/jobs/${jobId}`,
         );
     } catch (err) {
         logger.warn({ jobId, err: (err as Error).message }, 'Late field work alert failed');

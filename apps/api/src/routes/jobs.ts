@@ -74,7 +74,7 @@ jobRouter.post('/:id/summary-pdf', idempotency, catchAsync(async (req: Request, 
     const r = await jobSummaryService.generateAndSend(req.params.id, req.user!.companyId, { email, whatsapp });
 
     if (isTech) {
-        res.status(200).json({ status: 'success', data: { sent: true } });
+        res.status(200).json({ status: 'success', data: { sent: r.sent } });
         return;
     }
     res.status(200).json({ status: 'success', data: r });

@@ -277,8 +277,8 @@ async function announceDeposit(
         });
         if (receipt.userId) return;
         await (deposit?.toRefund
-            ? notificationService.notifyStaff(companyId, 'Deposit to refund', `A customer paid the deposit on quote ${ref}, but the work is not going ahead. Pay it back and record the refund on the quote.`)
-            : notificationService.notifyStaff(companyId, 'Deposit received', `The customer paid the deposit on quote ${ref} online.`));
+            ? notificationService.notifyStaff(companyId, 'Deposit to refund', `A customer paid the deposit on quote ${ref}, but the work is not going ahead. Pay it back and record the refund on the quote.`, `/estimates/${quote.id}`)
+            : notificationService.notifyStaff(companyId, 'Deposit received', `The customer paid the deposit on quote ${ref} online.`, `/estimates/${quote.id}`));
     } catch (err) {
         logger.warn({ estimateId: quote.id, err: (err as Error).message }, 'Deposit messages not sent');
     }

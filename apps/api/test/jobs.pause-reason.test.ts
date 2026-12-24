@@ -117,7 +117,7 @@ describe('pause reason', () => {
         expect(res.status).toBe(201);
         expect(res.body.data.note.kind).toBe('quote_request');
         expect(fakePrisma.auditLog.rows[0].metadata).toMatchObject({ kind: 'quote_request' });
-        expect(notifyStaff).toHaveBeenCalledWith(COMPANY, 'Quote requested from site', expect.stringContaining('Geyser'));
+        expect(notifyStaff).toHaveBeenCalledWith(COMPANY, 'Quote requested from site', expect.stringContaining('Geyser'), expect.stringMatching(/^\/jobs\//));
 
         const spoofed = await request(app)
             .post('/jobs/job_1/notes')
