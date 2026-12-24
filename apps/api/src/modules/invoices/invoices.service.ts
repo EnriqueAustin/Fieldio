@@ -1,13 +1,14 @@
 import { fieldAccess } from '../jobs/field-access';
 import type { Invoice, Prisma } from '@prisma/client';
 import { prisma } from '@fieldio/database';
-import { invoiceMoney, toCents } from '../payments/invoice-money';
+import { invoiceMoney, settledState, toCents } from '../payments/invoice-money';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { notificationService, type CustomerDelivery } from '../../services/notifications/notification.service';
 import { normalizeCompanySettings } from '../company/company-settings';
 import { countUnpricedLines, unpricedMessage } from './unpriced-lines';
 import { attachSitePayments, hasWaitingSitePayments } from '../payments/site-payments';
+import { creditDeposits, releaseDeposits } from '../deposits/deposit-ledger';
 import { applyDiscount, type DiscountTerms } from '../discounts/discount';
 
 export const undeliveredText = (delivery: CustomerDelivery, what = 'This message'): string => {
@@ -96,7 +97,8 @@ export const buildInvoiceMoney = (
 /**
  * Rebuilds a DRAFT invoice from its job inside the caller's transaction, with the
  * same maths as createFromJob; the invoice number is kept. Refused once the draft
- * has a payment or applied credit, because a rebuild would reset the balance.
+ * has a payment or applied credit, because a rebuild would reset the balance. Deposits
+ * are the exception: they come off the new total.
  *
  * Returns null when a concurrent write changed the draft first. The caller must
  * re-read or give up: overwriting would reopen an invoice that was just paid.
@@ -125,7 +127,7 @@ export const resyncDraftInTx = async (
     const previousTotal = Number(invoice.total);
     const sameTotal = round2(previousTotal) === money.total;
 
-    const payment = await tx.payment.findFirst({ where: { invoiceId: invoice.id, companyId } });
+    const payment = await tx.payment.findFirst({ where: { invoiceId: invoice.id, companyId, estimateId: null } });
     const appliedCredit = await tx.creditNote.findFirst({
         where: { invoiceId: invoice.id, companyId, status: 'APPLIED' },
     });
@@ -140,6 +142,7 @@ export const resyncDraftInTx = async (
         );
     }
 
+    const { balance, paidAt } = settledState(await invoiceMoney(tx, { id: invoice.id, companyId, total: money.total }), invoice);
     const written = await tx.invoice.updateMany({
         where: { id: invoice.id, status: 'DRAFT', balance: invoice.balance },
         data: {
@@ -151,7 +154,8 @@ export const resyncDraftInTx = async (
             subtotal: money.subtotal,
             tax: money.tax,
             total: money.total,
-            balance: money.balance,
+            balance,
+            paidAt: money.total > 0 ? paidAt : null,
             taxLabel: money.taxLabel,
             taxRate: money.taxRate,
             taxNumber: money.taxNumber,
@@ -307,7 +311,7 @@ export const invoiceService = {
                 },
             });
 
-            return attachSitePayments(tx, invoice);
+            return attachSitePayments(tx, await creditDeposits(tx, invoice));
         });
         try {
             return await create();
@@ -529,6 +533,7 @@ export const invoiceService = {
             createdAt: p.createdAt ?? null,
             paidAt: p.paidAt ?? null,
             reference: (p.metadata as any)?.reference ?? null,
+            deposit: !!p.estimateId,
             note: (p.metadata as any)?.note ?? null,
             overpayment: Number((p.metadata as any)?.overpayment ?? 0),
             reversal: (p.metadata as any)?.reversal ?? null,
@@ -642,8 +647,7 @@ export const invoiceService = {
             if (invoice.status === 'VOID') {
                 throw new AppError('Invoice is already void', StatusCodes.BAD_REQUEST);
             }
-            const { netPaidCents } = await invoiceMoney(tx, invoice);
-            if (netPaidCents !== 0) {
+            if (!(await releaseDeposits(tx, invoice))) {
                 throw new AppError(
                     'This invoice has a recorded payment — refund or credit it first',
                     StatusCodes.BAD_REQUEST
@@ -736,7 +740,7 @@ export const invoiceService = {
             where: {
                 companyId,
                 deletedAt: null,
-                status: { in: ['SENT', 'OVERDUE'] },
+                status: { in: ['SENT', 'PARTIAL', 'OVERDUE'] },
                 dueDate: { lt: new Date() },
                 balance: { gt: 0 },
             },

@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import type { Prisma } from '@prisma/client';
+import { quoteRef } from '../../utils/doc-numbers';
 import { openSecret } from '../../utils/secret-box';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
@@ -11,6 +13,7 @@ import { normalizeCompanySettings, type CompanySettings } from '../company/compa
 import { resyncDraftInTx, snapshotLineIds } from '../invoices/invoices.service';
 import { BalanceConflictError, fromCents, invoiceMoney, settledState, toCents, isRetryableMoneyError, documentCredits } from './invoice-money';
 import { countUnpricedLines, unpricedMessage } from '../invoices/unpriced-lines';
+import { recordDeposit } from '../deposits/deposits.service';
 import { getCompanyTimezone } from '../../utils/timezone';
 import { resolveReceivedAt } from '../../utils/local-date';
 
@@ -23,7 +26,7 @@ export class DuplicatePaymentError extends Error {
     }
 }
 
-const isUniqueViolation = (e: any) => e?.code === 'P2002';
+export const isUniqueViolation = (e: any) => e?.code === 'P2002';
 
 // PayFast ITN source addresses (www/sandbox/w1w/w2w.payfast.co.za ranges).
 const PAYFAST_IP_PREFIXES = ['197.97.145.', '41.74.179.', '102.222.168.', '197.242.148.', '197.242.149.'];
@@ -79,6 +82,86 @@ const isPayFastReady = (settings: CompanySettings) => {
     );
 };
 
+export const assertPayFastReady = (settings: CompanySettings) => {
+    const payFast = openPayFast(settings);
+    if (!settings.billing.paymentMethods.payFastEnabled) {
+        throw new AppError('PayFast is disabled for this company', StatusCodes.BAD_REQUEST);
+    }
+    // The ITN handler rejects notifications without a passphrase-signed payload,
+    // so never send a customer to PayFast if we couldn't accept the result.
+    if (!payFast.merchantId || !payFast.merchantKey || !payFast.passphrase) {
+        throw new AppError('PayFast merchant details are not configured', StatusCodes.SERVICE_UNAVAILABLE);
+    }
+    return { ...payFast, merchantId: payFast.merchantId, merchantKey: payFast.merchantKey };
+};
+
+export const assertCardEnabled = (settings: CompanySettings) => {
+    if (!isStripeConfigured()) {
+        throw new AppError('Payments are not configured on this server', StatusCodes.SERVICE_UNAVAILABLE);
+    }
+    if (!settings.billing.paymentMethods.cardEnabled) {
+        throw new AppError('Card payments are disabled for this company', StatusCodes.BAD_REQUEST);
+    }
+};
+
+export const payFastCheckoutUrl = (
+    payFast: ReturnType<typeof assertPayFastReady>,
+    checkout: {
+        /** The PENDING payment's id, so the ITN resolves exactly this attempt and its expected amount. */
+        paymentId: string;
+        amount: string;
+        customer: { name: string; email: string | null };
+        itemName: string;
+        subjectId: string;
+        returnUrl: string;
+        cancelUrl: string;
+    },
+) => {
+    // Field order follows PayFast's documented order; it matters for the signature.
+    const fields: [string, string][] = [
+        ['merchant_id', payFast.merchantId],
+        ['merchant_key', payFast.merchantKey],
+        ['return_url', checkout.returnUrl],
+        ['cancel_url', checkout.cancelUrl],
+        ['notify_url', `${config.API_URL}/public/payments/payfast/notify`],
+        ['name_first', checkout.customer.name],
+        ['email_address', checkout.customer.email ?? ''],
+        ['m_payment_id', checkout.paymentId],
+        ['amount', checkout.amount],
+        ['item_name', checkout.itemName],
+        ['custom_str1', checkout.subjectId],
+    ];
+    const paramString = fields
+        .filter(([, value]) => String(value ?? '').trim() !== '')
+        .map(([key, value]) => `${key}=${pfEncode(value)}`)
+        .join('&');
+    const signature = md5(`${paramString}&passphrase=${pfEncode(payFast.passphrase)}`);
+    const base = payFast.sandbox ? 'https://sandbox.payfast.co.za/eng/process' : 'https://www.payfast.co.za/eng/process';
+    return `${base}?${paramString}&signature=${signature}`;
+};
+
+/** How the customer can pay, whitelisted from settings that also hold gateway secrets. */
+export const publicPaymentOptions = (settings: CompanySettings, reference: string) => {
+    const methods = settings.billing.paymentMethods;
+    const eft = settings.billing.eftDetails;
+    return {
+        // Stripe is only offered when the server actually has it configured.
+        card: Boolean(methods.cardEnabled && isStripeConfigured()),
+        payFast: isPayFastReady(settings),
+        eft: methods.eftEnabled
+            ? {
+                  bankName: eft.bankName ?? null,
+                  accountName: eft.accountName ?? null,
+                  accountNumber: eft.accountNumber ?? null,
+                  branchCode: eft.branchCode ?? null,
+                  accountType: eft.accountType ?? null,
+                  reference,
+                  instructions: eft.paymentInstructions || null,
+              }
+            : null,
+    };
+};
+
 const eftReference = (
     invoice: { id: string; invoiceNumber: string | null; paymentReference: string | null },
     settings: CompanySettings
@@ -116,8 +199,6 @@ export async function assertPublicInvoiceLink(token: string) {
  */
 const toPublicInvoice = (invoice: any) => {
     const settings = normalizeCompanySettings(invoice.company?.settings);
-    const methods = settings.billing.paymentMethods;
-    const eft = settings.billing.eftDetails;
     const property = invoice.job?.property;
     const lines = Array.isArray(invoice.items) ? invoice.items : [];
 
@@ -169,22 +250,7 @@ const toPublicInvoice = (invoice: any) => {
                   zip: property.zip ?? null,
               }
             : null,
-        paymentOptions: {
-            // Stripe is only offered when the server actually has it configured.
-            card: Boolean(methods.cardEnabled && isStripeConfigured()),
-            payFast: isPayFastReady(settings),
-            eft: methods.eftEnabled
-                ? {
-                      bankName: eft.bankName ?? null,
-                      accountName: eft.accountName ?? null,
-                      accountNumber: eft.accountNumber ?? null,
-                      branchCode: eft.branchCode ?? null,
-                      accountType: eft.accountType ?? null,
-                      reference: eftReference(invoice, settings),
-                      instructions: eft.paymentInstructions || null,
-                  }
-                : null,
-        },
+        paymentOptions: publicPaymentOptions(settings, eftReference(invoice, settings)),
         payments: (Array.isArray(invoice.payments) ? invoice.payments : [])
             .filter((p: any) => p.status === 'SUCCEEDED' || p.status === 'REFUNDED')
             .map((p: any) => ({
@@ -192,6 +258,7 @@ const toPublicInvoice = (invoice: any) => {
                 method: p.method as string,
                 date: p.paidAt ?? null,
                 status: p.status as string,
+                deposit: Boolean(p.estimateId),
             })),
         refunds: (Array.isArray(invoice.refunds) ? invoice.refunds : []).map((r: any) => ({
             amount: Number(r.amount ?? 0),
@@ -294,12 +361,10 @@ export const paymentsService = {
             throw new AppError('Invoice already paid', StatusCodes.BAD_REQUEST);
         }
         const settings = normalizeCompanySettings(invoice.company.settings);
-        if (!settings.billing.paymentMethods.cardEnabled) {
-            throw new AppError('Card payments are disabled for this company', StatusCodes.BAD_REQUEST);
-        }
+        assertCardEnabled(settings);
 
-        const session = await stripeService.createInvoiceCheckout({
-            invoiceId: invoice.id,
+        const session = await stripeService.createCheckout({
+            metadata: { invoiceId: invoice.id },
             amount: Number(invoice.balance),
             currency: settings.regional.currency,
             description: `Invoice for ${invoice.job.customer.name}`,
@@ -327,23 +392,13 @@ export const paymentsService = {
         }
 
         const settings = normalizeCompanySettings(invoice.company.settings);
-        const payFast = openPayFast(settings);
-        if (!settings.billing.paymentMethods.payFastEnabled) {
-            throw new AppError('PayFast is disabled for this company', StatusCodes.BAD_REQUEST);
-        }
-        // The ITN handler rejects notifications without a passphrase-signed payload,
-        // so never send a customer to PayFast if we couldn't accept the result.
-        if (!payFast.merchantId || !payFast.merchantKey || !payFast.passphrase) {
-            throw new AppError('PayFast merchant details are not configured', StatusCodes.SERVICE_UNAVAILABLE);
-        }
+        const payFast = assertPayFastReady(settings);
         if (!(toCents(invoice.balance) > 0)) {
             throw new AppError('Nothing is owing on this invoice', StatusCodes.BAD_REQUEST);
         }
 
         const amount = fromCents(toCents(invoice.balance)).toFixed(2);
 
-        // The PENDING row's id is the m_payment_id, so the ITN resolves exactly
-        // this attempt (and its expected amount) rather than "some" pending row.
         const pending = await prisma.payment.create({
             data: {
                 companyId: invoice.companyId,
@@ -355,31 +410,16 @@ export const paymentsService = {
             },
         });
 
-        // Field order follows PayFast's documented order; it matters for the signature.
-        const fields: [string, string][] = [
-            ['merchant_id', payFast.merchantId],
-            ['merchant_key', payFast.merchantKey],
-            ['return_url', `${config.WEB_URL}/pay/${token}?status=success&method=payfast`],
-            ['cancel_url', `${config.WEB_URL}/pay/${token}?status=cancel&method=payfast`],
-            ['notify_url', `${config.API_URL}/public/payments/payfast/notify`],
-            ['name_first', invoice.job.customer.name],
-            ['email_address', invoice.job.customer.email ?? ''],
-            ['m_payment_id', pending.id],
-            ['amount', amount],
-            ['item_name', invoice.invoiceNumber ?? `Invoice ${invoice.id.slice(0, 8)}`],
-            ['custom_str1', invoice.id],
-        ];
-        const paramString = fields
-            .filter(([, value]) => String(value ?? '').trim() !== '')
-            .map(([key, value]) => `${key}=${pfEncode(value)}`)
-            .join('&');
-        const signature = md5(`${paramString}&passphrase=${pfEncode(payFast.passphrase)}`);
-
-        const base = payFast.sandbox
-            ? 'https://sandbox.payfast.co.za/eng/process'
-            : 'https://www.payfast.co.za/eng/process';
-
-        return { url: `${base}?${paramString}&signature=${signature}`, id: invoice.id };
+        const url = payFastCheckoutUrl(payFast, {
+            paymentId: pending.id,
+            amount,
+            customer: invoice.job.customer,
+            itemName: invoice.invoiceNumber ?? `Invoice ${invoice.id.slice(0, 8)}`,
+            subjectId: invoice.id,
+            returnUrl: `${config.WEB_URL}/pay/${token}?status=success&method=payfast`,
+            cancelUrl: `${config.WEB_URL}/pay/${token}?status=cancel&method=payfast`,
+        });
+        return { url, id: invoice.id };
     },
 
     /**
@@ -393,7 +433,9 @@ export const paymentsService = {
             case 'checkout.session.completed': {
                 const session = event.data.object as any;
                 const invoiceId = session.metadata?.invoiceId as string | undefined;
-                if (!invoiceId) break;
+                const depositEstimateId = session.metadata?.depositEstimateId as string | undefined;
+                const depositCompanyId = session.metadata?.companyId as string | undefined;
+                if (!invoiceId && !(depositEstimateId && depositCompanyId)) break;
                 // Async methods complete the session before funds clear.
                 if (session.payment_status && session.payment_status !== 'paid') break;
                 if (!(Number(session.amount_total) > 0)) break;
@@ -403,16 +445,13 @@ export const paymentsService = {
                     where: { stripePaymentIntentId: paymentIntentId },
                 });
                 if (existing) {
-                    logger.info({ invoiceId, paymentIntentId }, 'Stripe webhook: payment already recorded');
+                    logger.info({ invoiceId, depositEstimateId, paymentIntentId }, 'Stripe webhook: payment already recorded');
                     break;
                 }
+                const received = { amount: (session.amount_total ?? 0) / 100, paymentIntentId, method: 'CARD' as const };
                 try {
-                    await paymentsService._recordPayment({
-                        invoiceId,
-                        amount: (session.amount_total ?? 0) / 100,
-                        paymentIntentId,
-                        method: 'CARD',
-                    });
+                    if (invoiceId) await paymentsService._recordPayment({ invoiceId, ...received });
+                    else await recordDeposit({ estimateId: depositEstimateId!, companyId: depositCompanyId!, ...received });
                 } catch (e) {
                     if (!(e instanceof DuplicatePaymentError)) throw e;
                 }
@@ -420,8 +459,7 @@ export const paymentsService = {
             }
             case 'payment_intent.payment_failed': {
                 const intent = event.data.object as any;
-                const invoiceId = intent.metadata?.invoiceId as string | undefined;
-                if (!invoiceId) break;
+                if (!intent.metadata?.invoiceId && !intent.metadata?.depositEstimateId) break;
                 await prisma.payment.updateMany({
                     where: { stripePaymentIntentId: intent.id },
                     data: {
@@ -683,7 +721,7 @@ export const paymentsService = {
         let result!: { payment: any; invoice: any };
         for (let attempt = 1; ; attempt++) {
             try {
-                result = await prisma.$transaction(async (tx) => {
+                result = await prisma.$transaction<typeof result>(async (tx) => {
                     const payment = await tx.payment.findFirst({
                         where: { id: params.paymentId, companyId: params.companyId },
                     });
@@ -695,13 +733,43 @@ export const paymentsService = {
                         throw new AppError('Only a completed payment can be reversed', StatusCodes.BAD_REQUEST);
                     }
 
-                    const invoice = await tx.invoice.findUnique({ where: { id: payment.invoiceId } });
-                    if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
-
                     const refunded = await tx.refund.findFirst({ where: { paymentId: payment.id } });
                     if (refunded) {
                         throw new AppError('Part of this payment was refunded, so it can\'t be reversed', StatusCodes.CONFLICT);
                     }
+
+                    const metadata = {
+                        ...((payment.metadata as any) ?? {}),
+                        reversal: {
+                            reason: params.reason,
+                            reversedBy: params.actor.userId,
+                            reversedAt: new Date().toISOString(),
+                        },
+                    };
+                    const audit = (outcome: Prisma.InputJsonObject) => tx.auditLog.create({
+                        data: {
+                            companyId: params.companyId,
+                            userId: params.actor.userId,
+                            action: 'PAYMENT_REVERSED',
+                            entityId: payment.id,
+                            entityType: 'PAYMENT',
+                            metadata: { amount: Number(payment.amount), method: payment.method, reason: params.reason, ...outcome },
+                        },
+                    });
+
+                    if (!payment.invoiceId) {
+                        // A deposit still held on its quote. Conditional, because the job may be invoiced right now.
+                        const reversed = await tx.payment.updateMany({
+                            where: { id: payment.id, invoiceId: null, status: 'SUCCEEDED' },
+                            data: { status: 'REFUNDED', metadata },
+                        });
+                        if (reversed.count === 0) throw new BalanceConflictError();
+                        await audit({ estimateId: payment.estimateId });
+                        return { payment: (await tx.payment.findFirst({ where: { id: payment.id } }))!, invoice: null };
+                    }
+
+                    const invoice = await tx.invoice.findUnique({ where: { id: payment.invoiceId } });
+                    if (!invoice) throw new AppError('Invoice not found', StatusCodes.NOT_FOUND);
 
                     // Everything still standing on the invoice once this payment is gone.
                     const remaining = await invoiceMoney(tx, invoice, { excludePaymentId: payment.id });
@@ -724,39 +792,11 @@ export const paymentsService = {
                     });
                     if (written.count === 0) throw new BalanceConflictError();
 
-                    const existingMeta = (payment.metadata as any) ?? {};
                     const reversedPayment = await tx.payment.update({
                         where: { id: payment.id },
-                        data: {
-                            status: 'REFUNDED',
-                            metadata: {
-                                ...existingMeta,
-                                reversal: {
-                                    reason: params.reason,
-                                    reversedBy: params.actor.userId,
-                                    reversedAt: new Date().toISOString(),
-                                },
-                            } as any,
-                        },
+                        data: { status: 'REFUNDED', metadata },
                     });
-
-                    await tx.auditLog.create({
-                        data: {
-                            companyId: params.companyId,
-                            userId: params.actor.userId,
-                            action: 'PAYMENT_REVERSED',
-                            entityId: payment.id,
-                            entityType: 'PAYMENT',
-                            metadata: {
-                                invoiceId: invoice.id,
-                                amount: Number(payment.amount),
-                                method: payment.method,
-                                reason: params.reason,
-                                newStatus: next.status,
-                                newBalance: next.balance,
-                            },
-                        },
-                    });
+                    await audit({ invoiceId: invoice.id, newStatus: next.status, newBalance: next.balance });
 
                     const updated = await tx.invoice.findUnique({ where: { id: invoice.id } });
                     return { payment: reversedPayment, invoice: updated! };
@@ -772,6 +812,10 @@ export const paymentsService = {
             }
         }
 
+        if (!result.invoice) {
+            socketService.emitToCompany(params.companyId, 'estimate:deposit', { estimateId: result.payment.estimateId });
+            return result;
+        }
         socketService.emitToCompany(result.invoice.companyId, 'invoice:paid', {
             invoiceId: result.invoice.id,
             balance: result.invoice.balance,
@@ -808,6 +852,13 @@ export const paymentsService = {
         });
 
         const norm = (s?: string | null) => (s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        // The portal tells customers to pay a deposit with their quote number as the reference.
+        const quoteNumberIn = (reference?: string) => Number(/Q(\d{5,9})/.exec(norm(reference))?.[1] ?? 0);
+        const depositQuotes = await prisma.estimate.findMany({
+            where: { companyId, depositRequired: true, number: { in: lines.map((l) => quoteNumberIn(l.reference)).filter(Boolean) } },
+            select: { id: true, number: true },
+        });
+
         const view = (inv: (typeof openInvoices)[number]) => ({
             id: inv.id,
             invoiceNumber: inv.invoiceNumber,
@@ -838,6 +889,7 @@ export const paymentsService = {
                   })
                 : [];
 
+            const depositQuote = depositQuotes.find((q) => q.number === quoteNumberIn(line.reference));
             const amountCandidates = openInvoices.filter(
                 (inv) => Math.abs(Number(inv.balance) - amount) < 0.005
             );
@@ -853,6 +905,8 @@ export const paymentsService = {
                 });
             } else if (refCandidates.length > 1) {
                 ambiguous.push({ index, line, reason: 'reference', candidates: refCandidates.map(view) });
+            } else if (depositQuote) {
+                unmatched.push({ index, line, depositQuote: { id: depositQuote.id, number: quoteRef(depositQuote) } });
             } else if (amountCandidates.length === 1) {
                 matched.push({
                     index,
@@ -952,15 +1006,18 @@ export const paymentsService = {
 
         // New checkouts send the PENDING payment's id; older ones sent the invoice id.
         const pending = await prisma.payment.findFirst({ where: { id: mPaymentId, method: 'PAYFAST' } });
-        const invoiceId = pending?.invoiceId ?? mPaymentId;
+        const depositEstimateId = pending?.estimateId ?? null;
+        const invoiceId = depositEstimateId ? null : pending?.invoiceId ?? mPaymentId;
 
-        const invoice = await prisma.invoice.findUnique({
-            where: { id: invoiceId },
-            include: { company: true },
-        });
-        if (!invoice) return reject('invoice not found', { mPaymentId });
+        const invoice = invoiceId
+            ? await prisma.invoice.findUnique({ where: { id: invoiceId }, include: { company: true } })
+            : null;
+        const company = depositEstimateId
+            ? await prisma.company.findUnique({ where: { id: pending!.companyId } })
+            : invoice?.company;
+        if (!company) return reject('invoice not found', { mPaymentId });
 
-        const settings = normalizeCompanySettings(invoice.company.settings);
+        const settings = normalizeCompanySettings(company.settings);
         const payFast = openPayFast(settings);
         if (!payFast.passphrase) {
             return reject('company has no PayFast passphrase configured', { invoiceId });
@@ -996,7 +1053,7 @@ export const paymentsService = {
             pending ??
             (
                 await prisma.payment.findMany({
-                    where: { invoiceId: invoice.id, method: 'PAYFAST', status: 'PENDING' },
+                    where: { invoiceId: invoice!.id, method: 'PAYFAST', status: 'PENDING' },
                     orderBy: { createdAt: 'desc' },
                     take: 1,
                 })
@@ -1004,7 +1061,7 @@ export const paymentsService = {
             null;
 
         if (paymentStatus === 'COMPLETE') {
-            const expectedCents = toCents(attempt ? attempt.amount : invoice.balance);
+            const expectedCents = toCents(attempt ? attempt.amount : invoice!.balance);
             const grossCents = toCents(body.amount_gross);
             if (!body.amount_gross || grossCents !== expectedCents) {
                 return reject('amount mismatch', {
@@ -1025,18 +1082,22 @@ export const paymentsService = {
 
         if (paymentStatus === 'COMPLETE') {
             try {
-                await paymentsService._recordPayment({
-                    invoiceId: invoice.id,
+                const received = {
                     amount: fromCents(toCents(body.amount_gross)),
                     paymentIntentId: pfPaymentId,
-                    method: 'PAYFAST',
+                    method: 'PAYFAST' as const,
                     pendingPaymentId: attempt?.id,
                     metadata: {
                         pfPaymentId,
                         amountFee: body.amount_fee ?? null,
                         amountNet: body.amount_net ?? null,
                     },
-                });
+                };
+                if (depositEstimateId) {
+                    await recordDeposit({ estimateId: depositEstimateId, companyId: company.id, ...received });
+                } else {
+                    await paymentsService._recordPayment({ invoiceId: invoice!.id, ...received });
+                }
             } catch (e) {
                 if (e instanceof DuplicatePaymentError) return { received: true, duplicate: true };
                 throw e;
@@ -1045,7 +1106,7 @@ export const paymentsService = {
             await prisma.payment.updateMany({
                 where: attempt
                     ? { id: attempt.id, status: 'PENDING' }
-                    : { invoiceId: invoice.id, method: 'PAYFAST', status: 'PENDING' },
+                    : { invoiceId: invoice!.id, method: 'PAYFAST', status: 'PENDING' },
                 data: { status: 'FAILED', failureReason: 'Cancelled by user' },
             });
         }

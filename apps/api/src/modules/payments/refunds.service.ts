@@ -1,6 +1,6 @@
-import { invoiceOfCustomer } from '../invoices/of-customer';
+import { paymentOfCustomer } from '../invoices/of-customer';
 import { StatusCodes } from 'http-status-codes';
-import type { Prisma } from '@prisma/client';
+import type { Payment, Prisma } from '@prisma/client';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { socketService } from '../../services/socket.service';
@@ -108,6 +108,24 @@ async function resettleInvoice(
     return tx.invoice.findUnique({ where: { id: invoice.id } });
 }
 
+/** A deposit still held on its quote: there is no invoice to settle again. */
+async function refundHeldDeposit(tx: Prisma.TransactionClient, payment: Payment, target: RefundTarget) {
+    const quote = await tx.estimate.findFirst({
+        where: { id: payment.estimateId!, companyId: target.companyId },
+        select: { customerId: true },
+    });
+    if (!quote) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
+    assertNotBefore(target.refundedAt, payment.paidAt);
+    // Written to even though nothing changes: a refund or an invoice taking this deposit at the same moment then conflicts.
+    const claimed = await tx.payment.updateMany({
+        where: { id: payment.id, invoiceId: null, status: 'SUCCEEDED' },
+        data: { updatedAt: new Date() },
+    });
+    if (claimed.count === 0) throw new BalanceConflictError();
+    assertRefundable(toCents(target.amount), toCents(payment.amount) - (await refundedCents(tx, { paymentId: payment.id })));
+    return writeRefund(tx, target, { customerId: quote.customerId, invoiceId: null, paymentId: payment.id, creditNoteId: null });
+}
+
 const announce = (companyId: string, invoice: { id: string; balance: unknown; status: string } | null) => {
     if (!invoice) return;
     socketService.emitToCompany(companyId, 'invoice:paid', {
@@ -128,6 +146,7 @@ export const refundsService = {
             if (payment.status !== 'SUCCEEDED') {
                 throw new AppError('Only a completed payment can be refunded', StatusCodes.CONFLICT);
             }
+            if (!payment.invoiceId) return { refund: await refundHeldDeposit(tx, payment, target), invoice: null };
             const invoice = await tx.invoice.findFirst({
                 where: { id: payment.invoiceId, companyId: target.companyId },
                 include: { job: { select: { customerId: true } } },
@@ -203,7 +222,7 @@ export const refundsService = {
 /** Everything this customer has paid us, less everything handed back. */
 async function customerNetPaidCents(tx: Prisma.TransactionClient, companyId: string, customerId: string) {
     const payments = await tx.payment.findMany({
-        where: { companyId, status: 'SUCCEEDED', invoice: invoiceOfCustomer(customerId) },
+        where: { companyId, status: 'SUCCEEDED', ...paymentOfCustomer(customerId) },
         select: { amount: true },
     });
     const paid = payments.reduce((sum, p) => sum + toCents(p.amount), 0);

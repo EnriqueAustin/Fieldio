@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { assertOwned } from '../../utils/ownership';
-import { HIDDEN_FROM_CUSTOMER, isHiddenFromCustomer } from '../payments/payments.service';
+import { HIDDEN_FROM_CUSTOMER, isHiddenFromCustomer, publicPaymentOptions } from '../payments/payments.service';
+import { depositForQuote, depositsForQuotes, depositsService, type QuoteDeposit } from '../deposits/deposits.service';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
@@ -9,7 +10,7 @@ import { notificationService } from '../../services/notifications/notification.s
 import { jobPushLink } from '../../utils/push-link';
 import { socketService } from '../../services/socket.service';
 import type { ClosedDate } from '../company/closed-dates';
-import { normalizeCompanySettings } from '../company/company-settings';
+import { defaultCompanySettings, normalizeCompanySettings, type CompanySettings } from '../company/company-settings';
 import { computeMonthlyPayment } from '../financing/financing.service';
 import { isQuoteExpired } from '../estimates/quote-expiry';
 import { recordQuoteViews } from '../estimates/quote-tracking';
@@ -79,6 +80,9 @@ const PORTAL_ESTIMATE_SELECT = {
     discountValue: true,
     discountLabel: true,
     discountAmount: true,
+    depositRequired: true,
+    depositPercent: true,
+    depositAmount: true,
     validUntil: true,
     createdAt: true,
     items: true,
@@ -110,6 +114,18 @@ function customerQuoteLines(items: unknown) {
     });
 }
 
+/** What the customer sees of their deposit; bank details only while there is something to pay. */
+function toPortalDeposit(deposit: QuoteDeposit | undefined, reference: string, settings: CompanySettings) {
+    if (!deposit) return null;
+    const { percent, amount, paid, due, payable, toRefund } = deposit;
+    const options = payable && due > 0 ? publicPaymentOptions(settings, reference) : null;
+    // The default wording asks for an invoice number, which a deposit doesn't have.
+    if (options?.eft && options.eft.instructions === defaultCompanySettings.billing.eftDetails.paymentInstructions) {
+        options.eft.instructions = null;
+    }
+    return { percent, amount, paid, due, payable, toRefund, paymentOptions: options };
+}
+
 interface PortalOptionRow {
     id: string;
     name: string;
@@ -121,10 +137,13 @@ interface PortalOptionRow {
 
 /** Identifies exactly what the customer is looking at, so a signature can't land on a quote that has since changed. */
 function quoteRevision(shown: { items: unknown; options: Array<{ id: string; name: string; description: string | null; items: unknown; total: unknown }> }) {
-    const { total, subtotal, tax, discountType, discountValue, discountLabel, discountAmount } = shown as Record<string, unknown>;
+    const {
+        total, subtotal, tax, discountType, discountValue, discountLabel, discountAmount, depositRequired, depositPercent, depositAmount,
+    } = shown as Record<string, unknown>;
     const discount = discountType ? [discountType, String(discountValue), discountLabel, String(discountAmount)] : null;
+    const deposit = depositRequired ? [String(depositPercent), String(depositAmount)] : null;
     const options = shown.options.map((o) => [o.id, o.name, o.description, o.items, String(o.total)]);
-    const terms = JSON.stringify([String(total), String(subtotal), String(tax), discount, shown.items, options]);
+    const terms = JSON.stringify([String(total), String(subtotal), String(tax), discount, deposit, shown.items, options]);
     return crypto.createHash('sha256').update(terms).digest('hex').slice(0, 32);
 }
 
@@ -280,7 +299,7 @@ export const portalService = {
                 where: { customerId, companyId, status: { not: 'DRAFT' } },
                 orderBy: { createdAt: 'desc' },
                 take: 10,
-                select: PORTAL_ESTIMATE_SELECT,
+                select: { ...PORTAL_ESTIMATE_SELECT, jobId: true },
             }),
             prisma.invoice.findMany({
                 where: { job: { customerId, companyId }, deletedAt: null, status: { notIn: [...HIDDEN_FROM_CUSTOMER] } },
@@ -311,6 +330,8 @@ export const portalService = {
               })
             : [];
 
+        const deposits = await depositsForQuotes(companyId, estimates);
+
         const now = new Date();
         const rules = settings.portal.selfReschedule;
 
@@ -331,8 +352,9 @@ export const portalService = {
             // The per-job reschedule limit is checked when slots are requested;
             // this flag only decides whether to offer the button at all.
             jobs: jobs.map((j) => ({ ...j, canReschedule: checkEligibility(j, rules, 0, now) === null })),
-            estimates: estimates.map((e) => ({
+            estimates: estimates.map(({ jobId: _jobId, ...e }) => ({
                 ...toPortalEstimate(e),
+                deposit: toPortalDeposit(deposits.get(e.id), quoteRef(e), settings),
                 financingOffers: e.status === 'SENT' ? offers(Number(e.total)) : [],
                 financingApplication:
                     applications.find((a) => a.estimateId === e.id && a.status !== 'DECLINED') ?? null,
@@ -659,6 +681,7 @@ export const portalService = {
                 estimateId,
                 quoteNumber: quoteRef(estimate),
                 total: Number(estimate.total),
+                deposit: estimate.depositRequired ? (await depositForQuote(companyId, { ...estimate, status: 'APPROVED' }))?.due ?? 0 : 0,
                 viewUrl: `${config.WEB_URL}/portal/${token}?quote=${estimateId}`,
             });
         } catch (err) {
@@ -699,6 +722,12 @@ export const portalService = {
         }
         const updated = await prisma.estimate.findFirst({ where: { id: estimateId, companyId }, select: PORTAL_ESTIMATE_SELECT });
         return updated && toPortalEstimate(updated);
+    },
+
+    payDeposit: async (token: string, estimateId: string, gateway: 'payfast' | 'card') => {
+        const { companyId, customer } = await portalService.validateToken(token);
+        const checkout = gateway === 'payfast' ? depositsService.payFastCheckout : depositsService.cardCheckout;
+        return checkout(token, customer, companyId, estimateId);
     },
 
     quotePdf: async (token: string, estimateId: string) => {

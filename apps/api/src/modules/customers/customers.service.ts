@@ -500,7 +500,17 @@ export const customerService = {
         }),
         prisma.estimate.findMany({
           where: { customerId: id, companyId },
-          select: { id: true, status: true, items: true, subtotal: true, discountAmount: true, discountLabel: true, tax: true, total: true, validUntil: true, sentAt: true, approvedAt: true, createdAt: true },
+          select: { id: true, status: true, items: true, subtotal: true, discountAmount: true, discountLabel: true, tax: true, total: true, validUntil: true, sentAt: true, approvedAt: true, createdAt: true,
+            depositAmount: true,
+            // Deposits already credited are listed under their invoice.
+            payments: {
+              where: { invoiceId: null },
+              select: {
+                id: true, amount: true, method: true, status: true, paidAt: true,
+                refunds: { select: { id: true, amount: true, method: true, refundedAt: true } },
+              },
+            },
+          },
         }),
         prisma.invoice.findMany({
           where: { companyId, ...invoiceOfCustomer(id) },

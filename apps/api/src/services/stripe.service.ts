@@ -21,10 +21,10 @@ export const isStripeConfigured = () => Boolean(config.STRIPE_SECRET_KEY);
 
 export const stripeService = {
     /**
-     * Create a Checkout Session for an invoice. Returns the URL to redirect the customer to.
+     * Create a Checkout Session. The metadata comes back on the webhook and says what was paid for.
      */
-    createInvoiceCheckout: async (params: {
-        invoiceId: string;
+    createCheckout: async (params: {
+        metadata: Record<string, string>;
         amount: number;
         currency: string;
         description: string;
@@ -47,12 +47,12 @@ export const stripeService = {
                     quantity: 1,
                 },
             ],
-            metadata: { invoiceId: params.invoiceId },
-            payment_intent_data: { metadata: { invoiceId: params.invoiceId } },
+            metadata: params.metadata,
+            payment_intent_data: { metadata: params.metadata },
             success_url: params.successUrl,
             cancel_url: params.cancelUrl,
         });
-        logger.info({ invoiceId: params.invoiceId, sessionId: session.id }, 'Created Stripe checkout');
+        logger.info({ ...params.metadata, sessionId: session.id }, 'Created Stripe checkout');
         return session;
     },
 

@@ -35,17 +35,22 @@ function todayInJohannesburg() {
     return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg" }).format(new Date());
 }
 
+/** Money received on an invoice, or as the deposit on a quote. */
 export function RecordPaymentDialog({
-    invoiceId,
+    kind = "invoice",
+    targetId,
     balance,
     open,
     onOpenChange,
 }: {
-    invoiceId: string;
+    kind?: "invoice" | "deposit";
+    /** The invoice's id, or the quote's for a deposit. */
+    targetId: string;
     balance: number;
     open: boolean;
     onOpenChange: (v: boolean) => void;
 }) {
+    const isDeposit = kind === "deposit";
     const qc = useQueryClient();
     const { toast } = useToast();
 
@@ -87,7 +92,7 @@ export function RecordPaymentDialog({
             const composedNote = parts.join(" · ") || undefined;
             return api
                 .post(
-                    `/payments/invoices/${invoiceId}/record`,
+                    isDeposit ? `/finance/estimates/${targetId}/deposits` : `/payments/invoices/${targetId}/record`,
                     {
                         amount: Number(amountNum.toFixed(2)),
                         method: method.value,
@@ -100,11 +105,11 @@ export function RecordPaymentDialog({
                 .then((r) => r.data.data);
         },
         onSuccess: (data: { overpayment?: number }) => {
-            qc.invalidateQueries({ queryKey: ["invoice", invoiceId] });
-            qc.invalidateQueries({ queryKey: ["invoices"] });
+            qc.invalidateQueries({ queryKey: [isDeposit ? "estimate" : "invoice", targetId] });
+            qc.invalidateQueries({ queryKey: [isDeposit ? "estimates" : "invoices"] });
             onOpenChange(false);
             toast({
-                title: "Payment recorded",
+                title: isDeposit ? "Deposit recorded" : "Payment recorded",
                 description:
                     data?.overpayment && data.overpayment > 0
                         ? `${formatZAR(data.overpayment)} recorded as an overpayment.`
@@ -113,7 +118,7 @@ export function RecordPaymentDialog({
         },
         onError: (e: any) =>
             toast({
-                title: "Could not record payment",
+                title: isDeposit ? "Could not record the deposit" : "Could not record payment",
                 description: e?.response?.data?.message ?? "",
                 variant: "destructive",
             }),
@@ -123,9 +128,11 @@ export function RecordPaymentDialog({
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent>
                 <DialogHeader>
-                    <DialogTitle>Record payment</DialogTitle>
+                    <DialogTitle>{isDeposit ? "Record deposit" : "Record payment"}</DialogTitle>
                     <DialogDescription>
-                        Log a cash, EFT, cheque or card-machine payment received against this invoice.
+                        {isDeposit
+                            ? "Money the customer has already paid you. It is held on the quote and taken off the job's invoice."
+                            : "Log a cash, EFT, cheque or card-machine payment received against this invoice."}
                     </DialogDescription>
                 </DialogHeader>
 
@@ -143,14 +150,15 @@ export function RecordPaymentDialog({
                             placeholder="0.00"
                         />
                         <p className="text-xs text-muted-foreground">
-                            Balance outstanding: {formatZAR(balance)}
+                            {isDeposit ? "Deposit still due" : "Balance outstanding"}: {formatZAR(balance)}
                         </p>
                         {overpaying && (
                             <div className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
                                 <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
                                 <span>
-                                    This is more than the balance — {formatZAR(amountNum - balance)} will be
-                                    recorded as an overpayment.
+                                    {isDeposit
+                                        ? `This is ${formatZAR(amountNum - balance)} more than the deposit. All of it comes off the invoice.`
+                                        : `This is more than the balance — ${formatZAR(amountNum - balance)} will be recorded as an overpayment.`}
                                 </span>
                             </div>
                         )}
@@ -212,7 +220,7 @@ export function RecordPaymentDialog({
                     </Button>
                     <Button onClick={() => record.mutate()} disabled={!amountValid || record.isPending} className="gap-1.5">
                         {record.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-                        Record payment
+                        {isDeposit ? "Record deposit" : "Record payment"}
                     </Button>
                 </DialogFooter>
             </DialogContent>

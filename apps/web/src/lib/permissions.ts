@@ -25,6 +25,8 @@ export const CAPABILITIES = {
     manageCustomers: ["ADMIN", "OFFICE", "DISPATCHER"],
     /** Issue invoices, credit notes and record payments. */
     manageBilling: ["ADMIN", "OFFICE", "ACCOUNTANT"],
+    /** Record a deposit received on a quote. */
+    recordDeposit: ["ADMIN", "OFFICE"],
 } as const;
 
 export type Capability = keyof typeof CAPABILITIES;

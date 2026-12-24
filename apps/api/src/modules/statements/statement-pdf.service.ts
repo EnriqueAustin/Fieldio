@@ -31,7 +31,7 @@ export interface StatementDetail {
     closingBalance: number;
     lines: {
         invoices: Array<{ invoiceNumber: string | null; total: unknown; balance: unknown; dueDate: Date | null; createdAt: Date }>;
-        payments: Array<{ amount: unknown; method: string; paidAt: Date }>;
+        payments: Array<{ amount: unknown; method: string; paidAt: Date; depositQuote?: string | null }>;
         credits: Array<{ number: string | null; total: unknown; createdAt: Date }>;
         refunds: Array<{ amount: unknown; method: string; refundedAt: Date }>;
     };
@@ -98,7 +98,7 @@ const buildStatementPdf = (
             })),
             ...data.lines.payments.map((p) => ({
                 at: p.paidAt,
-                label: `Payment received (${String(p.method).toLowerCase()})`,
+                label: `${p.depositQuote ? `Deposit received, quote ${p.depositQuote}` : 'Payment received'} (${String(p.method).toLowerCase()})`,
                 due: null as Date | null,
                 overdueDays: 0,
                 debit: 0,

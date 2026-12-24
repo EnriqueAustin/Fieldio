@@ -72,6 +72,10 @@ function buildQuotePdf(quote: any, settings: any, supplierAddress: string | null
             if (taxRate > 0) drawTotalsRow(doc, `${quote.taxLabel || 'VAT'} (${taxRate}%)`, money(Number(quote.tax ?? 0)));
         }
         drawTotalsRow(doc, 'Total', money(Number(quote.total ?? 0)), true);
+        if (quote.depositRequired) {
+            const share = quote.depositPercent == null ? '' : ` (${Number(quote.depositPercent)}%)`;
+            drawTotalsRow(doc, `Deposit requested${share}`, money(Number(quote.depositAmount ?? 0)));
+        }
 
         const options = quote.EstimateOption ?? [];
         if (options.length > 0) {

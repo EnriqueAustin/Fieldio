@@ -16,6 +16,10 @@ import { expiredMessage, isQuoteExpired, renewedValidUntil } from './quote-expir
 import { logger } from '../../utils/logger';
 import { applyDiscount, assertDiscountFits, discountInputSchema, savedTerms, type DiscountTerms } from '../discounts/discount';
 
+import { depositColumns, depositInputSchema, savedDepositTerms, type DepositTerms } from '../deposits/deposit-terms';
+import { moveHeldDeposits } from '../deposits/deposit-ledger';
+import { depositForQuote } from '../deposits/deposits.service';
+
 type NormalizedSettings = ReturnType<typeof normalizeCompanySettings>;
 
 const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
@@ -70,10 +74,23 @@ const computeVat = (subtotal: number, settings: NormalizedSettings): VatBreakdow
 };
 
 /** Every money column of a quote. The discount comes off before VAT, so `subtotal` is what VAT is charged on. */
-const quoteMoney = (gross: number, settings: NormalizedSettings, discount: DiscountTerms | null | undefined) => {
+const quoteMoney = (
+    gross: number,
+    settings: NormalizedSettings,
+    discount: DiscountTerms | null | undefined,
+    deposit: DepositTerms | null | undefined,
+) => {
     assertDiscountFits(gross, discount);
     const { subtotal, ...discountColumns } = applyDiscount(gross, discount);
-    return { ...discountColumns, ...computeVat(subtotal, settings) };
+    const vat = computeVat(subtotal, settings);
+    return { ...discountColumns, ...vat, ...depositColumns(vat.total, deposit) };
+};
+
+/** Extra work joins a job that already exists, so there is no invoice of its own to credit a deposit to. */
+const assertDepositAllowed = (items: unknown, deposit: DepositTerms | null | undefined) => {
+    if (deposit && fieldQuoteSourceJob(items)) {
+        throw new AppError("A quote for extra work on an existing job can't ask for a deposit", StatusCodes.BAD_REQUEST);
+    }
 };
 
 const loadCompanySettings = async (companyId: string): Promise<NormalizedSettings> => {
@@ -87,6 +104,7 @@ const createEstimateSchema = z.object({
     items: z.array(z.any()), // Simplified for now
     total: z.number(),
     discount: discountInputSchema.nullish(),
+    deposit: depositInputSchema.nullish(),
     validUntil: z.string().optional(),
     templateId: z.string().uuid().nullable().optional(),
 });
@@ -133,8 +151,9 @@ const updateEstimateSchema = z.object({
         )
         .min(1)
         .max(200),
-    // Left out keeps the quote's discount; null removes it.
+    // Left out keeps the quote's discount or deposit; null removes it.
     discount: discountInputSchema.nullish(),
+    deposit: depositInputSchema.nullish(),
     validUntil: z.string().datetime().nullable().optional(),
     templateId: z.string().uuid().nullable().optional(),
 });
@@ -260,6 +279,7 @@ export const estimateService = {
         const input = createEstimateSchema.parse(rawInput);
         assertQuoteLines(input.items);
         assertNotPast(input.validUntil);
+        assertDepositAllowed(input.items, input.deposit);
         await assertEstimateRefsInCompany(companyId, input);
         if (input.templateId) await findJobTemplateForCompany(prisma, companyId, input.templateId);
         const settings = await loadCompanySettings(companyId);
@@ -268,7 +288,7 @@ export const estimateService = {
         // are supplied we fall back to the caller's figure as the subtotal.
         const items = roundQuoteLines(input.items);
         const lineSubtotal = sumLineTotals(items);
-        const money = quoteMoney(lineSubtotal > 0 ? lineSubtotal : round2(input.total ?? 0), settings, input.discount);
+        const money = quoteMoney(lineSubtotal > 0 ? lineSubtotal : round2(input.total ?? 0), settings, input.discount, input.deposit);
 
         return prisma.estimate.create({
             data: {
@@ -300,7 +320,9 @@ export const estimateService = {
         }
         const settings = await loadCompanySettings(companyId);
         const items = input.items.map((l) => ({ ...l, total: round2(l.quantity * l.unitPrice) }));
-        const money = quoteMoney(sumLineTotals(items), settings, input.discount === undefined ? savedTerms(estimate) : input.discount);
+        const deposit = input.deposit === undefined ? savedDepositTerms(estimate) : input.deposit;
+        assertDepositAllowed(estimate.items, deposit);
+        const money = quoteMoney(sumLineTotals(items), settings, input.discount === undefined ? savedTerms(estimate) : input.discount, deposit);
         // Conditional write: a customer approval landing mid-edit must not be re-priced.
         const written = await prisma.estimate.updateMany({
             where: { id: estimate.id, companyId, jobId: null, status: estimate.status },
@@ -507,6 +529,7 @@ export const estimateService = {
         return {
             ...estimate,
             signatureUrl: estimate.signatureUrl ? await signStoredUrl(estimate.signatureUrl, companyId) : null,
+            deposit: await depositForQuote(companyId, estimate),
         };
     },
 
@@ -538,9 +561,13 @@ export const estimateService = {
                     discountValue: source.discountValue,
                     discountLabel: source.discountLabel,
                     discountAmount: source.discountAmount,
+                    depositRequired: source.depositRequired,
+                    depositPercent: source.depositPercent,
+                    depositAmount: source.depositAmount,
                     status: 'DRAFT',
                 },
             });
+            await moveHeldDeposits(tx, companyId, source.id, draft.id);
             const options = await tx.estimateOption.findMany({ where: { estimateId: source.id }, orderBy: { createdAt: 'asc' } });
             for (const option of options) {
                 await tx.estimateOption.create({
@@ -756,8 +783,8 @@ export const estimateService = {
         if (!option) throw new AppError('Option not found', StatusCodes.NOT_FOUND);
 
         const settings = await loadCompanySettings(companyId);
-        // Accepting an option re-prices the quote from the option's (VAT-exclusive) lines; the quote's discount stays on.
-        const money = quoteMoney(sumLineTotals(option.items), settings, savedTerms(estimate));
+        // Accepting an option re-prices the quote from the option's (VAT-exclusive) lines; the quote's discount and deposit stay on.
+        const money = quoteMoney(sumLineTotals(option.items), settings, savedTerms(estimate), savedDepositTerms(estimate));
 
         return prisma.$transaction(async (tx) => {
             // Un-accept all other options

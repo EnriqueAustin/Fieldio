@@ -1,5 +1,6 @@
 import { FIELD_STAFF } from '../../utils/field-staff';
 import { personName } from '../../utils/person-name';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@fieldio/database';
 import { assertSignatureSource, isImageDataUrl } from '../../services/stored-file';
 import { AppError } from '../../middleware/error';
@@ -255,19 +256,48 @@ function resolveScheduledEnd(
  * job's line items are what the customer was billed. Changing them would leave
  * the job and the invoice disagreeing, so they are locked unless finance voids
  * it (a credit note corrects the money but leaves the lock). A DRAFT invoice
- * stays editable until money or a credit on it stops it being refreshed.
+ * stays editable until money or a credit on it stops it being refreshed. A
+ * deposit doesn't: it comes off whatever the new total is.
  */
-const linesLocked = (invoice: { status: string; total: unknown; balance: unknown } | null | undefined): boolean => {
-    if (!invoice || invoice.status === 'VOID') return false;
-    return invoice.status !== 'DRAFT' || Number(invoice.balance) < Number(invoice.total);
-};
+async function lockedInvoiceIds(
+    db: Prisma.TransactionClient,
+    companyId: string,
+    invoices: ({ id: string; status: string; total: unknown; balance: unknown } | null | undefined)[],
+): Promise<Set<string>> {
+    const locked = new Set<string>();
+    const partlyPaidDrafts: string[] = [];
+    for (const invoice of invoices) {
+        if (!invoice || invoice.status === 'VOID') continue;
+        if (invoice.status !== 'DRAFT') locked.add(invoice.id);
+        else if (Number(invoice.balance) < Number(invoice.total)) partlyPaidDrafts.push(invoice.id);
+    }
+    if (partlyPaidDrafts.length === 0) return locked;
+    const [payments, credits] = await Promise.all([
+        db.payment.findMany({
+            where: { companyId, invoiceId: { in: partlyPaidDrafts }, estimateId: null, status: 'SUCCEEDED' },
+            select: { invoiceId: true },
+        }),
+        db.creditNote.findMany({
+            where: { companyId, invoiceId: { in: partlyPaidDrafts }, status: 'APPLIED' },
+            select: { invoiceId: true },
+        }),
+    ]);
+    for (const { invoiceId } of [...payments, ...credits]) locked.add(invoiceId!);
+    return locked;
+}
+
+const linesLocked = async (
+    db: Prisma.TransactionClient,
+    companyId: string,
+    invoice: { id: string; status: string; total: unknown; balance: unknown } | null | undefined,
+) => (await lockedInvoiceIds(db, companyId, [invoice])).size > 0;
 
 async function assertLineItemsEditable(jobId: string, companyId: string) {
     const invoice = await prisma.invoice.findFirst({
         where: { jobId, companyId },
-        select: { status: true, total: true, balance: true },
+        select: { id: true, status: true, total: true, balance: true },
     });
-    if (linesLocked(invoice)) {
+    if (await linesLocked(prisma, companyId, invoice)) {
         throw new AppError(
             'This job has been invoiced, so its line items are locked. Void the invoice to change them, or raise a credit note for corrections.',
             StatusCodes.CONFLICT,
@@ -1211,7 +1241,7 @@ export const jobsService = {
                 include: { lineItems: true, discount: true, invoice: true },
             });
             if (!job) throw new AppError('Job not found', StatusCodes.NOT_FOUND);
-            if (linesLocked(job.invoice)) {
+            if (await linesLocked(tx, companyId, job.invoice)) {
                 throw new AppError(
                     'This job has been invoiced, so its discount is locked. Void the invoice to change it, or raise a credit note.',
                     StatusCodes.CONFLICT,
@@ -1400,10 +1430,12 @@ export const jobsService = {
         }
 
         const unpriced = await unpricedLineItemIds(companyId, job.id);
+        const lineItemsLocked = await linesLocked(prisma, companyId, job.invoice);
         if (hideCosts) {
             const { invoice, expenses, ...rest } = job;
             return {
                 ...rest,
+                lineItemsLocked,
                 lineItems: job.lineItems.map(({ unitCost: _cost, ...li }) => ({ ...li, needsPricing: unpriced.has(li.id) })),
                 invoice: invoice && { ...invoice, items: withoutUnitCost(invoice.items) },
                 // Expense amounts are company costs; dispatch only needs to know receipts exist.
@@ -1422,6 +1454,7 @@ export const jobsService = {
         }
         return {
             ...job,
+            lineItemsLocked,
             lineItems: job.lineItems.map((li) => ({ ...li, needsPricing: unpriced.has(li.id) })),
             notes,
             costSummary,
@@ -1457,7 +1490,7 @@ export const jobsService = {
             lineItems: true,
             van: { select: { id: true, name: true } },
             // Timestamp and status only — techs must never see invoice amounts/totals.
-            invoice: { select: { createdAt: true, status: true, total: true, balance: true } },
+            invoice: { select: { id: true, createdAt: true, status: true, total: true, balance: true } },
             // Only what this tech logged themselves, so they can see it saved.
             expenses: {
                 where: { userId },
@@ -1510,6 +1543,7 @@ export const jobsService = {
         }
 
         const timeSplits = await timeSplitByJob(companyId, userId, jobs.map((j) => j.id));
+        const lockedInvoices = await lockedInvoiceIds(prisma, companyId, jobs.map((j) => j.invoice));
 
         // Techs record what they used (item + quantity) but must not see what the
         // company charges — strip pricing from line items before returning them.
@@ -1535,7 +1569,7 @@ export const jobsService = {
                 timeSplit: timeSplits.get(job.id) ?? null,
                 invoicePaid: invoice?.status === 'PAID'
                     || (invoice?.status === 'DRAFT' && Number(invoice.total) > 0 && Number(invoice.balance) <= 0),
-                lineItemsLocked: linesLocked(invoice),
+                lineItemsLocked: !!invoice && lockedInvoices.has(invoice.id),
                 myExpenses: (expenses ?? []).map(({ receiptUrl, ...e }) => ({ ...e, hasReceipt: !!receiptUrl })),
                 // Only completed-today jobs reach this list in COMPLETED status.
                 completedToday: job.status === 'COMPLETED',

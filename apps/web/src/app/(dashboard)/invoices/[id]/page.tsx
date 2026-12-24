@@ -52,6 +52,8 @@ interface InvoicePayment {
   reference?: string | null;
   note?: string | null;
   overpayment?: number | null;
+  /** Paid as the deposit on the job's quote. */
+  deposit?: boolean;
   reversal?: { reason?: string; reversedAt?: string } | null;
   metadata?: { reference?: string; note?: string; overpayment?: number } | null;
 }
@@ -312,7 +314,7 @@ export default function InvoiceDetailPage() {
   const customerName =
     data.customerName ?? data.customer?.name ?? data.job?.title ?? "Customer";
   const isVoid = data.status === "VOID";
-  const hasPayments = payments.length > 0;
+  const hasPayments = payments.some((p) => !p.deposit);
   const sendLabel = data.status === "DRAFT" ? "Send" : "Resend";
   const isPaid = data.status === "PAID";
   const creditApplied = creditNotes
@@ -322,9 +324,17 @@ export default function InvoiceDetailPage() {
     .filter((p) => p.status === "SUCCEEDED")
     .reduce((sum, p) => sum + Number(p.amount), 0);
   const netPaid = paymentsReceived - refundedTotal;
-  const canVoid = !isVoid && netPaid <= 0;
   const refundedOn = (paymentId: string) =>
     refunds.filter((r) => r.paymentId === paymentId).reduce((sum, r) => sum + Number(r.amount), 0);
+  const depositReceived = payments
+    .filter((p) => p.deposit && p.status === "SUCCEEDED")
+    .reduce((sum, p) => sum + Number(p.amount), 0);
+  const netDeposit = payments
+    .filter((p) => p.deposit && p.status === "SUCCEEDED")
+    .reduce((sum, p) => sum + Number(p.amount) - refundedOn(p.id), 0);
+  // Voiding hands a deposit back to its quote; any other money has to be refunded first.
+  const paidOnInvoice = Math.round((netPaid - netDeposit) * 100) / 100;
+  const canVoid = !isVoid && (Math.abs(netPaid) < 0.005 || paidOnInvoice === 0);
   const surplus = Math.max(0, netPaid + creditApplied - total);
   const creditOnAccount = Math.min(surplus, Math.max(0, netPaid));
   // Drafts with no payments can be rebuilt from the job's current line items.
@@ -332,7 +342,7 @@ export default function InvoiceDetailPage() {
 
   const voidDisabledReason = isVoid
     ? "This invoice is already void."
-    : netPaid > 0
+    : !canVoid
       ? "Refund or reverse the recorded payments first."
       : "";
 
@@ -617,10 +627,16 @@ export default function InvoiceDetailPage() {
                 <span>−{formatCurrency(creditApplied)}</span>
               </div>
             )}
-            {paymentsReceived > 0 && (
+            {depositReceived > 0 && (
+              <div className="flex justify-between text-emerald-600">
+                <span>Deposit paid</span>
+                <span>−{formatCurrency(depositReceived)}</span>
+              </div>
+            )}
+            {paymentsReceived - depositReceived > 0.004 && (
               <div className="flex justify-between text-emerald-600">
                 <span>Paid</span>
-                <span>−{formatCurrency(paymentsReceived)}</span>
+                <span>−{formatCurrency(paymentsReceived - depositReceived)}</span>
               </div>
             )}
             {refundedTotal > 0 && (
@@ -671,6 +687,7 @@ export default function InvoiceDetailPage() {
                 >
                   <div className="min-w-0">
                     <div className="text-sm font-medium">
+                      {p.deposit ? "Deposit · " : ""}
                       {PAYMENT_METHOD_LABELS[p.method] ?? p.method}
                       {p.status === "REFUNDED" && (
                         <span className="ml-2 text-xs text-rose-600">
@@ -755,7 +772,7 @@ export default function InvoiceDetailPage() {
       <CreditNoteList invoiceId={data.id} creditOnAccount={creditOnAccount} />
 
       <RecordPaymentDialog
-        invoiceId={data.id}
+        targetId={data.id}
         balance={balance}
         open={recording}
         onOpenChange={setRecording}
@@ -766,7 +783,7 @@ export default function InvoiceDetailPage() {
         onOpenChange={setVoiding}
       />
       <ReversePaymentDialog
-        invoiceId={data.id}
+        targetId={data.id}
         paymentId={reversing?.id ?? null}
         amount={Number(reversing?.amount ?? 0)}
         method={

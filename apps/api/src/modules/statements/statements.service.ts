@@ -1,16 +1,21 @@
-import { invoiceOfCustomer } from '../invoices/of-customer';
+import { invoiceOfCustomer, paymentOfCustomer } from '../invoices/of-customer';
 import { prisma } from '@fieldio/database';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { emailService } from '../../services/notifications/email.service';
 import { statementPdfService } from './statement-pdf.service';
 import { moneyFormatter } from '../../services/notifications/notification.service';
+import { quoteRef } from '../../utils/doc-numbers';
 import { endOfDayInTimeZone, getCompanyTimezone, startOfDayInTimeZone } from '../../utils/timezone';
 
 // Drafts were never issued and voids are cancelled: neither is owed.
 const RECEIVABLE = { notIn: ['DRAFT', 'VOID'] as ('DRAFT' | 'VOID')[] };
-/** Money on a draft shows once that invoice does, so it can't look like a credit nobody explains. */
-const paidOnIssued = (customerId: string) => ({ ...invoiceOfCustomer(customerId), status: { not: 'DRAFT' as const } });
+/**
+ * Money on a draft shows once that invoice does, so it can't look like a credit nobody explains.
+ * A deposit names its quote, so it shows from the day it was received.
+ */
+const receivedFrom = (customerId: string) =>
+    paymentOfCustomer(customerId, { ...invoiceOfCustomer(customerId), status: { not: 'DRAFT' } });
 const CREDITED = { in: ['ISSUED', 'APPLIED'] as ('ISSUED' | 'APPLIED')[] };
 
 /** Whole local days in the company's timezone, so invoices issued on the end date count. */
@@ -39,7 +44,7 @@ const gatherStatement = async (
         select: { total: true },
     });
     const priorPayments = await prisma.payment.findMany({
-        where: { companyId, status: 'SUCCEEDED', paidAt: { lt: start }, invoice: paidOnIssued(customerId) },
+        where: { companyId, status: 'SUCCEEDED', paidAt: { lt: start }, ...receivedFrom(customerId) },
         select: { amount: true },
     });
     const priorCredits = await prisma.creditNote.findMany({
@@ -63,9 +68,12 @@ const gatherStatement = async (
         },
     });
     const payments = await prisma.payment.findMany({
-        where: { companyId, status: 'SUCCEEDED', paidAt: inPeriod, invoice: paidOnIssued(customerId) },
+        where: { companyId, status: 'SUCCEEDED', paidAt: inPeriod, ...receivedFrom(customerId) },
         orderBy: { paidAt: 'asc' },
-        select: { id: true, amount: true, method: true, paidAt: true, createdAt: true, invoiceId: true },
+        select: {
+            id: true, amount: true, method: true, paidAt: true, createdAt: true, invoiceId: true,
+            estimate: { select: { id: true, number: true } },
+        },
     });
     const credits = await prisma.creditNote.findMany({
         where: { companyId, customerId, status: CREDITED, createdAt: inPeriod },
@@ -93,7 +101,12 @@ const gatherStatement = async (
         paymentsTotal,
         creditsTotal,
         closingBalance,
-        lines: { invoices, payments, credits, refunds },
+        lines: {
+            invoices,
+            payments: payments.map(({ estimate, ...p }) => ({ ...p, depositQuote: estimate ? quoteRef(estimate) : null })),
+            credits,
+            refunds,
+        },
     };
 };
 

@@ -13,8 +13,8 @@ import { normalizeNumberText } from '../src/lib/number-text.ts';
 import { needsDefaultErrorToast } from '../src/lib/mutation-errors.ts';
 import { isChangedElsewhere, mergeLatest } from '../src/lib/edit-merge.ts';
 import { createSavedSlots, loadedSlot } from '../src/components/schedule/loaded-slot.ts';
-import { linesLocked } from '../src/components/jobs/lines-locked.ts';
 import { afterDiscount, discountOn, discountText, draftError, fromDraft, grossSubtotal, linesSubtotal } from '../src/lib/discount.ts';
+import { depositDraftError, depositOn, depositState, fromDepositDraft, toDepositDraft } from '../src/lib/deposit.ts';
 
 const run = (name: string, fn: () => void) => {
     try {
@@ -241,14 +241,6 @@ run('a job from the unscheduled list sends the booking it had, without an end it
     assert.deepEqual(loadedSlot({ techId: undefined, vanId: 'v1', start: null }), { techId: null, vanId: 'v1', scheduledStart: null });
 });
 
-run('job lines can be priced on an untouched draft and after a void, and are locked otherwise', () => {
-    const invoice = (status: string, balance = 100) => ({ status, total: 100, balance });
-    assert.deepEqual(
-        [null, invoice('DRAFT'), invoice('VOID', 0), invoice('DRAFT', 40), invoice('SENT'), invoice('PAID', 0)].map(linesLocked),
-        [false, false, false, true, true, true]
-    );
-});
-
 run('a failed save without its own error handling gets the default toast', () => {
     assert.equal(needsDefaultErrorToast({ options: {} }, false), true);
 });
@@ -257,4 +249,32 @@ run('the default error toast leaves handled mutations and field actions alone', 
     assert.equal(needsDefaultErrorToast({ options: { onError: () => undefined } }, false), false);
     assert.equal(needsDefaultErrorToast({ options: {}, meta: { inlineError: true } }, false), false);
     assert.equal(needsDefaultErrorToast({ options: {} }, true), false);
+});
+
+run('a deposit preview matches what the server saves, to the cent', () => {
+    assert.equal(depositOn(1150, fromDepositDraft({ type: 'PERCENT', value: '30' })), 345);
+    assert.equal(depositOn(999.99, fromDepositDraft({ type: 'PERCENT', value: '33.33' })), 333.3);
+    assert.equal(depositOn(1150, fromDepositDraft({ type: 'AMOUNT', value: '400.5' })), 400.5);
+    assert.equal(fromDepositDraft({ type: 'AMOUNT', value: ' ' }), null);
+    assert.deepEqual(toDepositDraft({ percent: 30, amount: 345 }), { type: 'PERCENT', value: '30' });
+    assert.deepEqual(toDepositDraft({ percent: null, amount: 400 }), { type: 'AMOUNT', value: '400' });
+});
+
+run('a deposit that cannot be asked for says why', () => {
+    const error = (type: 'PERCENT' | 'AMOUNT', value: string) => depositDraftError({ type, value }, 1000);
+    assert.equal(error('PERCENT', ''), null);
+    assert.equal(error('AMOUNT', '1000'), null);
+    assert.match(error('AMOUNT', '1000.01')!, /more than the quote total/);
+    assert.match(error('PERCENT', '101')!, /100%/);
+    assert.match(error('AMOUNT', '10.005')!, /two decimals/);
+    assert.match(error('AMOUNT', '-1')!, /above zero/);
+});
+
+run('a deposit only reads as unpaid while the customer can still pay it', () => {
+    const deposit = { percent: 30, amount: 300, paid: 0, due: 300, payable: true, toRefund: 0, payments: [] };
+    assert.equal(depositState(deposit), 'NOT_PAID');
+    assert.equal(depositState({ ...deposit, paid: 100, due: 200 }), 'PART_PAID');
+    assert.equal(depositState({ ...deposit, paid: 300, due: 0 }), 'PAID');
+    assert.equal(depositState({ ...deposit, payable: false }), 'CLOSED');
+    assert.equal(depositState({ ...deposit, paid: 300, due: 0, payable: false, toRefund: 300 }), 'TO_REFUND');
 });

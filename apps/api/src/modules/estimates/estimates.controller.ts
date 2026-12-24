@@ -1,9 +1,20 @@
 import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
+import { z } from 'zod';
+import { dateInput } from '../../utils/date-range';
+import { depositsService } from '../deposits/deposits.service';
 import { declineBodySchema } from './quote-tracking';
 import { estimatePdfService } from './estimate-pdf.service';
 import { estimateService } from './estimates.service';
 import { undeliveredText } from '../invoices/invoices.service';
+
+const depositPaymentSchema = z.object({
+    amount: z.number().positive().multipleOf(0.01, 'Use at most two decimals'),
+    method: z.enum(['CASH', 'CHECK', 'EFT', 'OTHER']),
+    reference: z.string().trim().max(100).optional(),
+    note: z.string().trim().max(500).optional(),
+    paidAt: dateInput.optional(),
+});
 
 export const estimateController = {
     create: async (req: Request, res: Response) => {
@@ -73,6 +84,22 @@ export const estimateController = {
             req.body
         );
         res.status(StatusCodes.OK).json({ status: 'success', data: { estimate } });
+    },
+
+    recordDeposit: async (req: Request, res: Response) => {
+        const input = depositPaymentSchema.parse(req.body);
+        const { deposit } = await depositsService.recordManual(req.params.id, req.user!.companyId, req.user!.userId, input);
+        res.status(StatusCodes.CREATED).json({ status: 'success', data: { deposit } });
+    },
+
+    jobDeposit: async (req: Request, res: Response) => {
+        const deposit = await depositsService.forJob(req.params.jobId, req.user!.companyId);
+        res.status(StatusCodes.OK).json({ status: 'success', data: { deposit } });
+    },
+
+    depositsToRefund: async (req: Request, res: Response) => {
+        const deposits = await depositsService.toRefund(req.user!.companyId);
+        res.status(StatusCodes.OK).json({ status: 'success', data: { deposits } });
     },
 
     convertToJob: async (req: Request, res: Response) => {

@@ -61,7 +61,7 @@ type PublicInvoice = {
             instructions: string | null;
         } | null;
     };
-    payments: Array<{ amount: number; method: string; date: string | null; status: string }>;
+    payments: Array<{ amount: number; method: string; date: string | null; status: string; deposit?: boolean }>;
     refunds?: Array<{ amount: number; date: string | null }>;
     credited?: number;
     creditBalance?: number;
@@ -242,7 +242,7 @@ export default function PayPage() {
                         {settledPayments.map((p, idx) => (
                             <div key={idx} className="flex items-baseline justify-between text-sm text-slate-600">
                                 <span>
-                                    Paid{p.date ? ` ${formatDate(p.date)}` : ''}
+                                    {p.deposit ? 'Deposit paid' : 'Paid'}{p.date ? ` ${formatDate(p.date)}` : ''}
                                 </span>
                                 <span>−{money(p.amount)}</span>
                             </div>

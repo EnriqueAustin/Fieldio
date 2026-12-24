@@ -26,6 +26,7 @@ type CustomerType =
     | 'INVOICE_SENT'
     | 'INVOICE_REMINDER'
     | 'PAYMENT_RECEIPT'
+    | 'DEPOSIT_RECEIPT'
     | 'APPOINTMENT_REMINDER'
     | 'ESTIMATE_SENT'
     | 'ESTIMATE_APPROVED'
@@ -68,6 +69,7 @@ const MASTER_GATED_TYPES: CustomerType[] = [
     'JOB_CANCELED',
     'JOB_RESCHEDULED',
     'PAYMENT_RECEIPT',
+    'DEPOSIT_RECEIPT',
     'ESTIMATE_APPROVED',
 ];
 
@@ -552,10 +554,39 @@ export const notificationService = {
                 );
                 break;
 
+            case 'DEPOSIT_RECEIPT': {
+                const text =
+                    `Thank you, we received your deposit of ${formatMoney(payload.amount)} for quote ${payload.quoteNumber}.` +
+                    (payload.calledOff
+                        ? ' The work is not going ahead, so we will be in touch about your refund.'
+                        : payload.due > 0
+                        ? ` ${formatMoney(payload.due)} of the deposit is still due.`
+                        : ' It comes off your final invoice.');
+                await viaEmail(() =>
+                    emailService.sendRaw(
+                        customer.email!,
+                        `Deposit received for quote ${payload.quoteNumber} - ${company.name}`,
+                        `Hi ${customer.name},\n\n${text}\n\nKind regards,\n${company.name}`,
+                        companyId,
+                        company.name,
+                        'deposit_receipt'
+                    )
+                );
+                await viaPhone(
+                    () => whatsappService.sendUpdate(customer.phone!, {
+                        companyName: company.name, body: text, companyId, template: 'deposit_receipt',
+                    }),
+                    () => smsService.sendText(customer.phone!, `${company.name}: ${text}`, companyId, 'deposit_receipt'),
+                    false
+                );
+                break;
+            }
+
             case 'ESTIMATE_APPROVED': {
                 const quoteNumber = payload.quoteNumber ?? String(payload.estimateId ?? '').slice(0, 8);
                 const text =
                     `Thank you, we received your signed quote ${quoteNumber} for ${formatMoney(payload.total)}.` +
+                    (payload.deposit > 0 ? ` To confirm the work, please pay the deposit of ${formatMoney(payload.deposit)}.` : '') +
                     (payload.viewUrl ? ` You can view it here: ${payload.viewUrl}` : '');
                 await viaEmail(() =>
                     emailService.sendRaw(

@@ -46,7 +46,7 @@ import { jobRef } from "@/lib/doc-numbers";
 import { JobNextStep } from "@/components/jobs/job-next-step";
 import { JobQuoteRequestBanner } from "@/components/jobs/quote-requests";
 import { SitePaymentsBanner } from "@/components/jobs/site-payments-banner";
-import { linesLocked } from "@/components/jobs/lines-locked";
+import { JobDepositBanner } from "../../../../components/jobs/job-deposit-banner";
 import { CertificatesSection } from "@/components/forms/certificates-section";
 import {
     Dialog,
@@ -151,6 +151,7 @@ interface Job {
     tech: { firstName?: string; lastName?: string; email: string } | null;
     van?: { id: string; name: string; registration?: string | null; members: VanMember[] } | null;
     invoice: { id: string; total: string; status: string; balance?: string } | null;
+    lineItemsLocked?: boolean;
     estimate?: { id: string; status?: string | null; total?: string | null } | null;
     signatures?: JobSignature[];
     notes?: JobNote[];
@@ -300,6 +301,7 @@ export default function JobDetailPage() {
 
     const fetchJob = () => {
         void queryClient.invalidateQueries({ queryKey: ["job-site-payments", id] });
+        void queryClient.invalidateQueries({ queryKey: ["job-deposit", id] });
         return queryClient.invalidateQueries({ queryKey: ["job", id] });
     };
     const fetchExpenses = () => queryClient.invalidateQueries({ queryKey: ["job-expenses", id] });
@@ -630,6 +632,7 @@ export default function JobDetailPage() {
                             canEdit={role === "ADMIN" || role === "OFFICE"}
                         />
                     )}
+                    {role && role !== "TECH" && <JobDepositBanner jobId={job.id} />}
                     {isOffice && <JobQuoteRequestBanner jobId={job.id} />}
                     <Tabs defaultValue="overview">
                         <TabsList className="max-w-full justify-start overflow-x-auto bg-slate-100/70">
@@ -950,7 +953,7 @@ export default function JobDetailPage() {
                                                     jobId={job.id}
                                                     item={item}
                                                     icon={lineItemTypeIcon(item.type)}
-                                                    editable={canEditLines && !linesLocked(job.invoice)}
+                                                    editable={canEditLines && !job.lineItemsLocked}
                                                     onChanged={fetchJob}
                                                 />
                                             ))}
@@ -958,7 +961,7 @@ export default function JobDetailPage() {
                                                 jobId={job.id}
                                                 lines={job.lineItems}
                                                 discount={job.discount}
-                                                editable={canEditLines && !linesLocked(job.invoice)}
+                                                editable={canEditLines && !job.lineItemsLocked}
                                                 onChanged={fetchJob}
                                             />
                                         </div>

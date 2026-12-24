@@ -30,6 +30,8 @@ import {
     DialogDescription,
 } from "../../../../components/ui/dialog";
 import { discountText, grossSubtotal } from "../../../../lib/discount";
+import type { QuoteDeposit } from "../../../../lib/deposit";
+import { DepositCard } from "../../../../components/estimates/deposit-card";
 import { EstimateOptionsPanel } from "../../../../components/estimates/estimate-options-panel";
 import { CreateEstimateDialog } from "../../../../components/estimates/create-estimate-dialog";
 import { useToast } from "../../../../hooks/use-toast";
@@ -45,6 +47,7 @@ interface LineItem {
     unitPrice: number;
     total: number;
     type?: string;
+    sourceJobId?: string;
 }
 
 interface Estimate {
@@ -57,6 +60,7 @@ interface Estimate {
     discountValue: string | null;
     discountLabel: string | null;
     discountAmount: string;
+    deposit: QuoteDeposit | null;
     tax: string | null;
     taxRate: string | null;
     taxLabel: string | null;
@@ -416,6 +420,8 @@ export default function EstimateDetailPage() {
                     customerName: data.customer.name,
                     items: data.items,
                     discount: data.discountType ? { type: data.discountType, value: data.discountValue ?? 0, label: data.discountLabel } : null,
+                    deposit: data.deposit,
+                    extraWork: items.some((i) => i.sourceJobId),
                     validUntil: data.validUntil,
                     status: data.status,
                     template: data.template ?? null,
@@ -537,6 +543,8 @@ export default function EstimateDetailPage() {
                     </>
                 )}
             </div>
+
+            {data.deposit && <DepositCard estimateId={data.id} status={data.status} deposit={data.deposit} />}
 
             {/* Good / Better / Best options */}
             <div className="surface-card p-5">

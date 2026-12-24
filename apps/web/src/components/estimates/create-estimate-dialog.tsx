@@ -17,6 +17,8 @@ import { Label } from "../ui/label";
 import api from "../../lib/api";
 import { computeVat } from "../../lib/vat";
 import { afterDiscount, discountOn, draftError, fromDraft, linesSubtotal, NO_DISCOUNT, termsText, toDraft, type DiscountTerms } from "../../lib/discount";
+import { depositDraftError, depositOn, fromDepositDraft, NO_DEPOSIT, toDepositDraft } from "../../lib/deposit";
+import { DepositFields } from "../finance/deposit-fields";
 import { DiscountFields } from "../finance/discount-fields";
 import { JobTypeSelect } from "../jobs/job-type-select";
 import { apiMessage, formatZAR } from "../../lib/utils";
@@ -27,6 +29,9 @@ export interface EditableQuote {
     customerName: string;
     items: unknown;
     discount: DiscountTerms | null;
+    deposit: { percent: number | null; amount: number } | null;
+    /** Extra work on a job that already exists can't ask for a deposit. */
+    extraWork?: boolean;
     validUntil: string | null;
     status?: string;
     template?: { id: string; name: string } | null;
@@ -65,6 +70,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
     const [templateId, setTemplateId] = useState("");
     const [lines, setLines] = useState<Line[]>([]);
     const [discountDraft, setDiscountDraft] = useState(NO_DISCOUNT);
+    const [depositDraft, setDepositDraft] = useState(NO_DEPOSIT);
     const [pbSearch, setPbSearch] = useState("");
     const [error, setError] = useState<string | null>(null);
 
@@ -109,6 +115,8 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
             ? { taxRate: Number(billing.taxRate ?? 0), taxLabel: billing.taxLabel ?? "VAT", taxNumber: billing.taxNumber }
             : null
     );
+    const depositError = depositDraftError(depositDraft, vat.total);
+    const deposit = depositError ? null : fromDepositDraft(depositDraft);
 
     useEffect(() => {
         if (!open || editQuote || !initialCustomer) return;
@@ -124,6 +132,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
         setValidUntil(editQuote.validUntil ? format(new Date(editQuote.validUntil), "yyyy-MM-dd") : "");
         setTemplateId(editQuote.template?.id ?? "");
         setDiscountDraft(toDraft(editQuote.discount));
+        setDepositDraft(toDepositDraft(editQuote.deposit));
         const items = Array.isArray(editQuote.items) ? (editQuote.items as any[]) : [];
         setLines(
             items.map((i) => ({
@@ -149,6 +158,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
         setTemplateId("");
         setLines([]);
         setDiscountDraft(NO_DISCOUNT);
+        setDepositDraft(NO_DEPOSIT);
         setPbSearch("");
         setError(null);
     };
@@ -198,6 +208,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                     .patch(`/finance/estimates/${editQuote.id}`, {
                         items,
                         discount,
+                        deposit,
                         validUntil: validUntil ? new Date(`${validUntil}T00:00:00`).toISOString() : null,
                         templateId: templateId || null,
                     })
@@ -209,6 +220,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                     items,
                     total: subtotal,
                     discount,
+                    deposit,
                     validUntil: validUntil || undefined,
                     templateId: templateId || undefined,
                 })
@@ -224,7 +236,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
         },
     });
 
-    const canSubmit = customerId && lines.length > 0 && lines.every((l) => l.name.trim()) && !discountError;
+    const canSubmit = customerId && lines.length > 0 && lines.every((l) => l.name.trim()) && !discountError && !depositError;
 
     return (
         <Dialog
@@ -388,6 +400,9 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                     </div>
 
                     <DiscountFields idPrefix="quote" draft={discountDraft} onChange={setDiscountDraft} subtotal={subtotal} />
+                    {!editQuote?.extraWork && (
+                        <DepositFields idPrefix="quote" draft={depositDraft} onChange={setDepositDraft} total={vat.total} />
+                    )}
 
                     <div className="space-y-1.5">
                         <Label htmlFor="quote-job-type">Job type</Label>
@@ -439,6 +454,14 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                                 <span className="text-xs text-muted-foreground">Total{vat.vatRegistered ? " (incl. VAT)" : ""}</span>
                                 <span className="text-xl font-bold tabular-nums">{formatZAR(vat.total)}</span>
                             </div>
+                            {deposit && (
+                                <div className="flex items-center justify-between gap-6">
+                                    <span className="text-muted-foreground">
+                                        Deposit{deposit.type === "PERCENT" ? ` (${deposit.value}%)` : ""}
+                                    </span>
+                                    <span className="font-medium tabular-nums">{formatZAR(depositOn(vat.total, deposit))}</span>
+                                </div>
+                            )}
                         </div>
                     </div>
 
