@@ -160,3 +160,38 @@ describe('GET /finance/estimates/:id signature', () => {
         expect(res.status).toBe(403);
     });
 });
+
+describe('deleting a draft quote', () => {
+    const remove = (id: string, auth = office) => request(app).delete(`/finance/estimates/${id}`).set('Authorization', auth);
+    const exists = (id: string) => fakePrisma.estimate.rows.some((e: any) => e.id === id);
+
+    beforeEach(() => {
+        fakePrisma.estimate.seed([
+            quote({ id: 'd_clean', status: 'DRAFT', sentAt: null, jobId: null }),
+            quote({ id: 'd_sent_before', status: 'DRAFT', sentAt: new Date('2027-01-01'), jobId: null }),
+            quote({ id: 'd_paid', status: 'DRAFT', sentAt: null, jobId: null }),
+            quote({ id: 'q_sent', status: 'SENT', sentAt: new Date('2027-01-01'), jobId: null }),
+            quote({ id: 'd_other', companyId: 'company_2', status: 'DRAFT', sentAt: null, jobId: null }),
+        ]);
+        fakePrisma.estimateOption.seed([{ id: 'opt_1', estimateId: 'd_clean', name: 'Basic', items: [], total: 1 }]);
+        fakePrisma.payment.seed([{ id: 'pay_1', companyId: COMPANY, estimateId: 'd_paid', amount: 100 }]);
+    });
+
+    it('removes the draft with its options and records who did it', async () => {
+        expect((await remove('d_clean')).status).toBe(200);
+        expect(exists('d_clean')).toBe(false);
+        expect(fakePrisma.estimateOption.rows.filter((o: any) => o.estimateId === 'd_clean')).toEqual([]);
+        expect(fakePrisma.auditLog.rows).toContainEqual(expect.objectContaining({ action: 'ESTIMATE_DRAFT_DELETED', entityId: 'd_clean', companyId: COMPANY }));
+    });
+
+    it.each(['d_sent_before', 'd_paid', 'q_sent'])('refuses %s', async (id) => {
+        expect((await remove(id)).status).toBe(409);
+        expect(exists(id)).toBe(true);
+    });
+
+    it("refuses another company's draft and technicians", async () => {
+        expect((await remove('d_other')).status).toBe(404);
+        expect((await remove('d_clean', authHeader({ role: 'TECHNICIAN', companyId: COMPANY }))).status).toBe(403);
+        expect(exists('d_other') && exists('d_clean')).toBe(true);
+    });
+});

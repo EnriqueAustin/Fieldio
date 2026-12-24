@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import api from "../../../lib/api";
+import { rememberLoginMethod } from "../../../lib/login-method";
 import { useAuthStore } from "../../../store/auth";
 import { FormError } from "../../../components/auth/form-error";
 import { PIN_LENGTH, PinInput } from "../../../components/auth/pin-input";
@@ -28,6 +29,7 @@ function SetPinForm() {
         try {
             const res = await api.post("/auth/set-pin", { token, pin });
             login(res.data.data.user, res.data.data.accessToken);
+            rememberLoginMethod("phone");
             // Full reload so the offline cache wires up for a technician.
             window.location.assign("/");
         } catch (err: any) {

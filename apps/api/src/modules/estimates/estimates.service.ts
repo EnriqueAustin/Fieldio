@@ -520,6 +520,28 @@ export const estimateService = {
         });
     },
 
+    /** Only a quote the customer never received can go; anything sent stays on record. */
+    deleteDraft: async (id: string, companyId: string, userId: string) => {
+        const estimate = await prisma.estimate.findFirst({ where: { id, companyId } });
+        if (!estimate) throw new AppError('Quote not found', StatusCodes.NOT_FOUND);
+        const refusal = () => new AppError('Only a draft that was never sent can be deleted', StatusCodes.CONFLICT);
+        if (estimate.status !== 'DRAFT' || estimate.sentAt || estimate.jobId) throw refusal();
+        if (await prisma.payment.findFirst({ where: { companyId, estimateId: id }, select: { id: true } })) throw refusal();
+
+        await prisma.$transaction(async (tx) => {
+            await tx.estimateOption.deleteMany({ where: { estimateId: id } });
+            // Repeats the check so a send that lands in between wins.
+            const { count } = await tx.estimate.deleteMany({ where: { id, companyId, status: 'DRAFT', sentAt: null, jobId: null } });
+            if (count === 0) throw refusal();
+            await tx.auditLog.create({
+                data: {
+                    companyId, userId, action: 'ESTIMATE_DRAFT_DELETED', entityId: id, entityType: 'ESTIMATE',
+                    metadata: { number: estimate.number, customerId: estimate.customerId, total: Number(estimate.total) },
+                },
+            });
+        });
+    },
+
     getOne: async (id: string, companyId: string) => {
         const estimate = await prisma.estimate.findFirst({
             where: { id, companyId },

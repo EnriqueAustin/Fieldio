@@ -60,6 +60,11 @@ export const estimateController = {
         res.status(StatusCodes.OK).json({ status: 'success', data: { estimate } });
     },
 
+    deleteDraft: async (req: Request, res: Response) => {
+        await estimateService.deleteDraft(req.params.id, req.user!.companyId, req.user!.userId);
+        res.status(StatusCodes.OK).json({ status: 'success', data: null });
+    },
+
     revise: async (req: Request, res: Response) => {
         const estimate = await estimateService.revise(req.params.id, req.user!.companyId);
         res.status(StatusCodes.CREATED).json({ status: 'success', data: { estimate } });

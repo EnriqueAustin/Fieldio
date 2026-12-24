@@ -25,15 +25,16 @@ export function PlanBanner() {
         const why = plan.status === "TRIAL" ? "Your trial has ended" : "Your subscription is unpaid";
         message = (
             <>
-                {why}, so this account is read-only. You can still see everything and nothing has been deleted.{" "}
+                {why}, so this account is read-only.{" "}
+                <span className="hidden sm:inline">You can still see everything and nothing has been deleted. </span>
                 <PlanContact contact={plan.contact} /> to carry on.
             </>
         );
     } else {
         message = (
             <>
-                Your trial ends on {formatDate(endsAt!)}. <PlanContact contact={plan.contact} /> to choose a plan. If you don&apos;t, you can
-                still see everything but not change it.
+                Your trial ends on {formatDate(endsAt!)}. <PlanContact contact={plan.contact} /> to choose a plan.
+                <span className="hidden sm:inline"> If you don&apos;t, you can still see everything but not change it.</span>
             </>
         );
     }

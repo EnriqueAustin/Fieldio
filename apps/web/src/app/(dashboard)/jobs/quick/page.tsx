@@ -12,6 +12,7 @@ import Link from "next/link";
 import { toLocalInput } from "@/lib/schedule-utils";
 import { NextFreeSlots } from "@/components/jobs/next-free-slots";
 import { getScheduleConflict, showScheduleWarnings, useOverlapConfirm } from "@/components/schedule/schedule-conflict";
+import { requiredFormNames, type RequiredFormTemplate } from "@/lib/required-forms";
 import { jobTypeFill, type JobTypeField } from "@/lib/job-type-defaults";
 import { displayName, isFieldStaff } from "@/lib/utils";
 
@@ -63,6 +64,8 @@ export default function QuickJobPage() {
     const [vans, setVans] = useState<VanOption[]>([]);
     const [templates, setTemplates] = useState<JobTemplate[]>([]);
     const [selectedTemplateId, setSelectedTemplateId] = useState("");
+    const [formTemplates, setFormTemplates] = useState<RequiredFormTemplate[]>([]);
+    const requiredForms = requiredFormNames(formTemplates, selectedTemplateId);
     const [existingCustomers, setExistingCustomers] = useState<ExistingCustomer[]>([]);
     const [customerSearch, setCustomerSearch] = useState("");
     const [searchingCustomers, setSearchingCustomers] = useState(false);
@@ -113,6 +116,9 @@ export default function QuickJobPage() {
         }).catch(() => {});
         api.get("/job-templates").then((res) => {
             setTemplates(res.data?.data?.templates ?? []);
+        }).catch(() => {});
+        api.get("/digital-forms/templates").then((res) => {
+            setFormTemplates(res.data?.data?.templates ?? []);
         }).catch(() => {});
     }, []);
 
@@ -515,6 +521,11 @@ export default function QuickJobPage() {
             <div className="space-y-6">
             <div className="surface-card p-6 space-y-4">
                 <h2 className="font-semibold">Job Details</h2>
+                {requiredForms.length > 0 && (
+                    <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm font-medium text-amber-800">
+                        The technician can only complete this job once this is filled in: {requiredForms.join(", ")}.
+                    </p>
+                )}
                 {templates.length > 0 && (
                     <div className="space-y-2">
                         <Label>Use template (optional)</Label>

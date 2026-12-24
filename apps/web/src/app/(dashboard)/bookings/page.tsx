@@ -15,7 +15,7 @@ import {
     Copy,
     Check,
 } from "lucide-react";
-import { format, formatDistanceToNow } from "date-fns";
+import { addMinutes, format, formatDistanceToNow } from "date-fns";
 import { useAuthStore } from "../../../store/auth";
 import { cn } from "../../../lib/utils";
 import { useRouter } from "next/navigation";
@@ -42,6 +42,8 @@ type Booking = {
 };
 
 const HOUR = 3_600_000;
+// Must match WINDOW_MINUTES in the API's bookings controller.
+const BOOKING_WINDOW_MINUTES = 120;
 
 /** How long a NEW request has waited for a reply, and how worried to be. */
 function waitTone(b: Booking): "late" | "slow" | null {
@@ -346,9 +348,9 @@ export default function BookingsPage() {
                                 {selected.preferredDate && (
                                     <Row
                                         icon={Calendar}
-                                        text={`Preferred: ${format(
-                                            new Date(selected.preferredDate),
-                                            "EEE d MMM, HH:mm"
+                                        text={`Preferred: ${format(new Date(selected.preferredDate), "EEE d MMM, HH:mm")} to ${format(
+                                            addMinutes(new Date(selected.preferredDate), BOOKING_WINDOW_MINUTES),
+                                            "HH:mm"
                                         )}`}
                                     />
                                 )}

@@ -12,6 +12,7 @@ import {
     XCircle,
     Loader2,
     PenLine,
+    Trash2,
     Pencil,
     Copy,
     Download,
@@ -89,6 +90,7 @@ export default function EstimateDetailPage() {
     const qc = useQueryClient();
     const { toast } = useToast();
     const [approving, setApproving] = useState(false);
+    const [deleting, setDeleting] = useState(false);
     const [declining, setDeclining] = useState(false);
     const [editing, setEditing] = useState(false);
     const [signerName, setSignerName] = useState("");
@@ -204,6 +206,17 @@ export default function EstimateDetailPage() {
         },
         onError: (e: any) =>
             toast({ title: "Could not decline", description: e?.response?.data?.message ?? "", variant: "destructive" }),
+    });
+
+    const remove = useMutation({
+        mutationFn: () => api.delete(`/finance/estimates/${id}`),
+        onSuccess: () => {
+            qc.invalidateQueries({ queryKey: ["estimates"] });
+            toast({ title: "Draft deleted" });
+            router.push("/estimates");
+        },
+        onError: (e: any) =>
+            toast({ title: "Could not delete the draft", description: e?.response?.data?.message ?? "", variant: "destructive" }),
     });
 
     const download = useMutation({
@@ -342,6 +355,16 @@ export default function EstimateDetailPage() {
                                 <Briefcase className="h-4 w-4" />
                                 View job
                             </Link>
+                        </Button>
+                    )}
+                    {data.status === "DRAFT" && !data.sentAt && !data.jobId && (
+                        <Button
+                            variant="ghost"
+                            onClick={() => setDeleting(true)}
+                            className="gap-1.5 text-rose-600 hover:text-rose-700"
+                        >
+                            <Trash2 className="h-4 w-4" />
+                            Delete draft
                         </Button>
                     )}
                     {!isTerminal && (
@@ -559,6 +582,25 @@ export default function EstimateDetailPage() {
                 pending={decline.isPending}
                 onConfirm={(why) => decline.mutate(why)}
             />
+
+            <Dialog open={deleting} onOpenChange={setDeleting}>
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Delete this draft?</DialogTitle>
+                        <DialogDescription>
+                            {quoteRef(data)} for {data.customer.name} was never sent. Deleting it can&apos;t be undone.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="flex justify-end gap-2">
+                        <Button variant="outline" onClick={() => setDeleting(false)}>
+                            Keep it
+                        </Button>
+                        <Button variant="destructive" onClick={() => remove.mutate()} disabled={remove.isPending}>
+                            {remove.isPending ? "Deleting…" : "Delete draft"}
+                        </Button>
+                    </div>
+                </DialogContent>
+            </Dialog>
 
             <Dialog open={approving} onOpenChange={setApproving}>
                 <DialogContent>

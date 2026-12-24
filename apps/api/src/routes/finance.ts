@@ -22,6 +22,7 @@ financeRouter.get('/estimates', officeRead, catchAsync(estimateController.getAll
 financeRouter.get('/estimates/:id', officeRead, catchAsync(estimateController.getOne));
 financeRouter.get('/estimates/:id/pdf', officeRead, catchAsync(estimateController.pdf));
 financeRouter.patch('/estimates/:id', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(estimateController.update));
+financeRouter.delete('/estimates/:id', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(estimateController.deleteDraft));
 financeRouter.post('/estimates/:id/send', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(estimateController.send));
 financeRouter.post('/estimates/:id/decline', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(estimateController.decline));
 financeRouter.post('/estimates/:id/revise', restrictTo('ADMIN', 'OFFICE', 'DISPATCHER'), catchAsync(estimateController.revise));
