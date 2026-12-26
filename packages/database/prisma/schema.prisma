@@ -88,6 +88,7 @@ model Company {
   VanInventoryTarget    VanInventoryTarget[]
   InventoryAlert        InventoryAlert[]
   KpiSnapshot           KpiSnapshot[]
+  ownerEmails           OwnerEmail[]
   PushSubscription      PushSubscription[]
   refunds               Refund[]
   sitePayments          SitePayment[]
@@ -130,6 +131,8 @@ model User {
   passwordHash        String
   // Typed in by an admin, so someone else knows it: the person is asked to choose their own.
   passwordIsTemporary Boolean @default(false)
+  // Owners only; the company's own switch must be on too.
+  weeklySummaryEmail  Boolean @default(true)
 
   // Sign-in number in international form (+27…); technicians only.
   phone          String?   @unique
@@ -179,9 +182,36 @@ model User {
   callsHandled          CallLog[]
   refundsRecorded       Refund[]
   sitePayments          SitePayment[]
+  ownerEmails           OwnerEmail[]
 
   @@index([companyId])
   @@index([branchId])
+}
+
+enum OwnerEmailStatus {
+  SENDING
+  SENT
+  FAILED
+  SKIPPED
+}
+
+// One row per owner, kind and period, written before sending so a restart can't send twice.
+model OwnerEmail {
+  id        String           @id @default(uuid())
+  companyId String
+  userId    String
+  kind      String // e.g. "weekly_summary"
+  period    String // Company-local date the email is about, "YYYY-MM-DD"
+  status    OwnerEmailStatus @default(SENDING)
+  attempts  Int              @default(1)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, kind, period])
+  @@index([companyId])
 }
 
 model RefreshToken {

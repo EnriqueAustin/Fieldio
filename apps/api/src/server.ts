@@ -21,6 +21,7 @@ import { startMembershipMaintenanceScheduler } from './modules/memberships/maint
 import { startInventoryAlertScheduler } from './modules/inventory-alerts/inventory-alerts.service';
 import { startAppointmentReminderScheduler } from './modules/scheduling/reminders.service';
 import { startVanServiceScheduler } from './modules/vans/van-service.service';
+import { startWeeklySummaryScheduler } from './modules/owner-emails/weekly-summary.service';
 import { startIdempotencyKeyPurgeScheduler } from './middleware/idempotency';
 import { startLocationRetentionScheduler } from './modules/tracking/location-retention';
 
@@ -78,6 +79,7 @@ import { publicTrackerRouter } from './routes/scheduling';
 import { searchRouter } from './routes/search';
 import { pushRouter } from './routes/push';
 import { notificationFeedRouter } from './routes/notificationFeed';
+import { ownerSummaryRouter } from './routes/ownerSummary';
 if (config.NODE_ENV === 'production' && !isEncryptionConfigured()) {
   logger.warn('DATA_ENCRYPTION_KEY is not set: payment keys and two-step sign-in secrets are stored unencrypted');
 }
@@ -229,6 +231,7 @@ app.use('/documents', documentsRouter);
 app.use('/inventory-alerts', inventoryAlertsRouter);
 app.use('/branches', branchesRouter);
 app.use('/notification-templates', notificationTemplatesRouter);
+app.use('/owner-summary', ownerSummaryRouter);
 app.use('/search', searchRouter);
 app.use('/push', pushRouter);
 app.use('/notifications', notificationFeedRouter);
@@ -249,6 +252,7 @@ httpServer.listen(config.PORT, () => {
   startInventoryAlertScheduler();
   startAppointmentReminderScheduler();
   startVanServiceScheduler();
+  startWeeklySummaryScheduler();
   startIdempotencyKeyPurgeScheduler();
   startLocationRetentionScheduler();
 });
