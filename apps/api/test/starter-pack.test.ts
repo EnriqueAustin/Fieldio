@@ -55,6 +55,17 @@ describe('pack content', () => {
 });
 
 describe('applying a pack', () => {
+    it.each(['plumbing', 'electrical'])('%s: the booked message asks for someone to be there, and older saved wording stays', async (trade) => {
+        await apply(trade);
+        const templates = () => db.company.rows[0].settings.notifications.templates;
+        expect(templates().JOB_BOOKED.body).toContain('make sure someone is there');
+
+        const older = { ...templates().JOB_BOOKED, body: templates().JOB_BOOKED.body.replace('is there', 'is home') };
+        templates().JOB_BOOKED = older;
+        await apply(trade);
+        expect(templates().JOB_BOOKED).toEqual(older);
+    });
+
     it('sets up job types, a CoC that blocks completion of the right ones, prices and wording', async () => {
         const res = await apply('plumbing');
         expect(res.status).toBe(201);
