@@ -70,6 +70,8 @@ const send = async (params: {
           }
         : {}),
     });
+    // Resend reports a refused email in the result instead of throwing.
+    if (result.error) throw new Error(result.error.message);
     if (log) {
       await prisma.notificationLog
         .update({
@@ -121,7 +123,44 @@ const wrap = (title: string, body: string, companyName?: string) => `
 const payButton = (url: string, label: string) =>
   `<p><a href="${escapeHtml(url)}" style="display:inline-block; background:#111827; color:#fff; padding:12px 20px; border-radius:8px; text-decoration:none;">${escapeHtml(label)}</a></p>`;
 
+/** An email from Fieldio itself to a company's owner. */
+export interface OwnerMessage {
+  subject: string;
+  title: string;
+  paragraphs: { label?: string; text: string }[][];
+  button?: { label: string; path: string };
+  footnote?: string;
+}
+
+const ownerMessageHtml = (message: OwnerMessage) =>
+  [
+    ...message.paragraphs.map(
+      (lines) =>
+        `<p>${lines.map((l) => `${l.label ? `<strong>${escapeHtml(l.label)}</strong> ` : ""}${escapeHtml(l.text)}`).join("<br />")}</p>`,
+    ),
+    message.button
+      ? payButton(`${config.WEB_URL}${message.button.path}`, message.button.label)
+      : "",
+    message.footnote
+      ? `<p style="color:#6b7280; font-size:13px;">${escapeHtml(message.footnote)}</p>`
+      : "",
+  ].join("");
+
 export const emailService = {
+  sendToOwner: (
+    to: string,
+    message: OwnerMessage,
+    template: string,
+    companyId: string,
+  ) =>
+    send({
+      to,
+      subject: message.subject,
+      template,
+      companyId,
+      html: wrap(message.title, ownerMessageHtml(message)),
+    }),
+
   sendRaw: (
     to: string,
     subject: string,

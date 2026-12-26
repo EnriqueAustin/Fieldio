@@ -100,6 +100,10 @@ export const companySettingsSchema = z.object({
         // How long a new quote stands unless the office picks a date on it.
         validityDays: z.number().int().min(1).max(365).default(30),
     }).default({}),
+    // Monday email to the owners with the week's money. Each owner can also opt out alone.
+    ownerSummary: z.object({
+        enabled: z.boolean().default(false),
+    }).default({}),
     contact: z.object({
         phone: z.string().optional().nullable(),
         email: z.string().optional().nullable(),
@@ -277,6 +281,9 @@ export const defaultCompanySettings: CompanySettings = {
     },
     quoting: {
         validityDays: 30,
+    },
+    ownerSummary: {
+        enabled: false,
     },
     contact: {
         phone: null,

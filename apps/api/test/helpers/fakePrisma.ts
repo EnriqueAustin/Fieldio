@@ -321,6 +321,7 @@ export function createFakePrisma() {
         smsThread: table('smsThread'),
         smsMessage: table('smsMessage'),
         notificationLog: table('notificationLog'),
+        ownerEmail: table('ownerEmail', [['userId', 'kind', 'period']]),
         jobTemplate: table('jobTemplate'),
         callLog: table('callLog'),
         // Web Push devices (push.test.ts); endpoint is unique like the real model.

@@ -40,7 +40,8 @@ Drag and drop unassigned jobs from the "Unassigned Pool" onto a technician's tim
     *   **Someone left?** Tap **Edit**, then **Deactivate**. Their history stays and their place on your plan opens up.
 *   **Company → Your plan**: Your plan, how many people it covers and when your trial ends. When a trial ends unpaid the account is read-only: you can see everything, but not change it.
 *   **Starter pack**: On the set-up checklist or the Job types page, add the plumbing or electrical pack. It brings job types with the CoC required, a price book and customer messages. The prices are only a guide, so set your own before you quote.
-*   **Notifications**: Customize the emails/SMS sent to customers.
+*   **Company → Quotes are valid for (days)**: New quotes get a valid-until date 30 days ahead. Set your own number here, or change or clear the date on any quote.
+*   **Notifications**: Customize the emails/SMS sent to customers. Owners can also turn on a weekly summary: an email every Monday at 07:00 with last week's money in, unpaid invoices and jobs done. **Send me a preview** shows it first.
 
 ---
 
