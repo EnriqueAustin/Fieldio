@@ -278,3 +278,8 @@ run('a deposit only reads as unpaid while the customer can still pay it', () => 
     assert.equal(depositState({ ...deposit, payable: false }), 'CLOSED');
     assert.equal(depositState({ ...deposit, paid: 300, due: 0, payable: false, toRefund: 300 }), 'TO_REFUND');
 });
+
+run('quotes are valid for 30 days until the company picks its own number', () => {
+    assert.equal(normalizeCompanySettings({}).quoting.validityDays, 30);
+    assert.equal(normalizeCompanySettings({ quoting: { validityDays: 14 } }).quoting.validityDays, 14);
+});

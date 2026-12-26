@@ -96,6 +96,10 @@ export const companySettingsSchema = z.object({
     fieldQuoting: z.object({
         enabled: z.boolean().default(false),
     }).default({}),
+    quoting: z.object({
+        // How long a new quote stands unless the office picks a date on it.
+        validityDays: z.number().int().min(1).max(365).default(30),
+    }).default({}),
     contact: z.object({
         phone: z.string().optional().nullable(),
         email: z.string().optional().nullable(),
@@ -270,6 +274,9 @@ export const defaultCompanySettings: CompanySettings = {
     notifications: defaultNotificationSettings,
     fieldQuoting: {
         enabled: false,
+    },
+    quoting: {
+        validityDays: 30,
     },
     contact: {
         phone: null,

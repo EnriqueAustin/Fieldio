@@ -75,7 +75,7 @@ describe('POST /finance/estimates/:id/revise', () => {
             total: 1150,
             items: lines,
         });
-        for (const carried of ['signerName', 'signatureUrl', 'signedAt', 'publicToken', 'sentAt', 'declinedAt', 'declineReason', 'validUntil', 'jobId']) {
+        for (const carried of ['signerName', 'signatureUrl', 'signedAt', 'publicToken', 'sentAt', 'declinedAt', 'declineReason', 'jobId']) {
             expect(draft[carried] ?? null).toBeNull();
         }
 
