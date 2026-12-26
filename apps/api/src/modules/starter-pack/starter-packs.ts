@@ -131,7 +131,7 @@ export const STARTER_PACKS: Record<Trade, StarterPack> = {
         messages: {
             JOB_BOOKED: phoneMessage(
                 'Hi {{customerName}}, your plumber from {{companyName}} is booked for {{jobDate}}. ' +
-                    'Please make sure someone is home and we can reach the main stopcock. Phone us if the time does not suit you.',
+                    'Please make sure someone is there and we can reach the main stopcock. Phone us if the time does not suit you.',
             ),
             TECH_EN_ROUTE: phoneMessage('Hi {{customerName}}, {{technicianName}} from {{companyName}} is on the way.'),
             JOB_COMPLETED: phoneMessage(
@@ -239,7 +239,7 @@ export const STARTER_PACKS: Record<Trade, StarterPack> = {
         messages: {
             JOB_BOOKED: phoneMessage(
                 'Hi {{customerName}}, your electrician from {{companyName}} is booked for {{jobDate}}. ' +
-                    'Please make sure someone is home and we can reach the DB board. The power may be off while we work. ' +
+                    'Please make sure someone is there and we can reach the DB board. The power may be off while we work. ' +
                     'Phone us if the time does not suit you.',
             ),
             TECH_EN_ROUTE: phoneMessage('Hi {{customerName}}, {{technicianName}} from {{companyName}} is on the way.'),
