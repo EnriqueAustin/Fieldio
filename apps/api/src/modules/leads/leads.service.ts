@@ -1,4 +1,5 @@
 import { prisma } from '@fieldio/database';
+import { companyValidUntil } from '../estimates/quote-expiry';
 import { AppError } from '../../middleware/error';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
@@ -160,7 +161,7 @@ export const leadsService = {
             // A starter DRAFT quote the office then fills in on the estimates page.
             const total = parsed.total ?? Number(lead.leadValue ?? 0);
             const estimate = await prisma.estimate.create({
-                data: { companyId, customerId: lead.id, items: [], total, status: 'DRAFT' },
+                data: { companyId, customerId: lead.id, items: [], total, status: 'DRAFT', validUntil: await companyValidUntil(companyId) },
             });
             result.estimateId = estimate.id;
         } else {

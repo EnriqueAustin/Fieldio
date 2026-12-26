@@ -5,6 +5,7 @@ import { Request, Response } from 'express';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 import { prisma } from '@fieldio/database';
+import { companyValidUntil } from '../estimates/quote-expiry';
 import { AppError } from '../../middleware/error';
 import { logger } from '../../utils/logger';
 import { socketService } from '../../services/socket.service';
@@ -249,12 +250,13 @@ export const bookingsController = {
         if (!booking) throw new AppError('Booking not found', StatusCodes.NOT_FOUND);
         if (booking.status === 'CONVERTED') throw new AppError('Booking has already been converted', StatusCodes.CONFLICT);
 
+        const validUntil = await companyValidUntil(companyId);
         const result = await prisma.$transaction(async (tx) => {
             await claimBooking(tx, booking.id, companyId);
             const customer = await resolveBookingCustomer(tx, companyId, booking);
             await resolveBookingProperty(tx, companyId, customer.id, booking);
             const estimate = await tx.estimate.create({
-                data: { companyId, customerId: customer.id, status: 'DRAFT', items: [], total: 0 },
+                data: { companyId, customerId: customer.id, status: 'DRAFT', items: [], total: 0, validUntil },
             });
             await tx.customerNote.create({
                 data: {

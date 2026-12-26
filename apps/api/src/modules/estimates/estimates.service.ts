@@ -12,7 +12,7 @@ import { withUnitCosts } from '../jobs/jobs.service';
 import { addTemplateChecklistToJob, findJobTemplateForCompany } from '../job-templates/job-templates.service';
 import { quoteRef } from '../../utils/doc-numbers';
 import { signStoredUrl } from '../../services/photo-urls';
-import { expiredMessage, isQuoteExpired, renewedValidUntil } from './quote-expiry';
+import { companyValidUntil, defaultValidUntil, expiredMessage, isQuoteExpired, quoteEndsAt, renewedValidUntil } from './quote-expiry';
 import { logger } from '../../utils/logger';
 import { applyDiscount, assertDiscountFits, discountInputSchema, savedTerms, type DiscountTerms } from '../discounts/discount';
 
@@ -105,7 +105,8 @@ const createEstimateSchema = z.object({
     total: z.number(),
     discount: discountInputSchema.nullish(),
     deposit: depositInputSchema.nullish(),
-    validUntil: z.string().optional(),
+    // Left out gives the company's default; null means no date.
+    validUntil: z.string().nullish(),
     templateId: z.string().uuid().nullable().optional(),
 });
 
@@ -124,6 +125,11 @@ const assertNotPast = (validUntil?: string | null) => {
     if (validUntil && new Date(validUntil).getTime() < Date.now() - 86_400_000) {
         throw new AppError('Valid-until date is in the past', StatusCodes.BAD_REQUEST);
     }
+};
+
+const chosenOrDefaultDate = (chosen: string | null | undefined, settings: NormalizedSettings): Date | null => {
+    if (chosen === undefined) return defaultValidUntil(settings);
+    return chosen ? new Date(chosen) : null;
 };
 
 const EDITABLE_STATUSES = ['DRAFT', 'SENT', 'EXPIRED'] as const;
@@ -169,7 +175,7 @@ const fieldEstimateSchema = z.object({
         quantity: z.number().positive().default(1),
         type: z.enum(['SERVICE', 'MATERIAL', 'LABOR']).default('SERVICE'),
     })).min(1),
-    validUntil: z.string().optional(),
+    validUntil: z.string().nullish(),
 });
 
 const approveEstimateSchema = z.object({
@@ -298,7 +304,7 @@ export const estimateService = {
                 templateId: input.templateId ?? null,
                 items,
                 ...money,
-                validUntil: input.validUntil ? new Date(input.validUntil) : null,
+                validUntil: chosenOrDefaultDate(input.validUntil, settings),
                 status: 'DRAFT',
             },
         });
@@ -314,7 +320,10 @@ export const estimateService = {
         const estimate = await prisma.estimate.findFirst({ where: { id, companyId } });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
         assertQuoteEditable(estimate);
-        assertNotPast(input.validUntil);
+        // A date that has lapsed since may stay as it was: sending the quote renews it.
+        const sameDate = !!input.validUntil && !!estimate.validUntil
+            && Math.abs(new Date(input.validUntil).getTime() - estimate.validUntil.getTime()) < 86_400_000;
+        if (!sameDate) assertNotPast(input.validUntil);
         if (input.templateId && input.templateId !== estimate.templateId) {
             await findJobTemplateForCompany(prisma, companyId, input.templateId);
         }
@@ -415,7 +424,7 @@ export const estimateService = {
                 total: vat.total,
                 status: 'SENT',
                 sentAt: new Date(),
-                validUntil: parsed.validUntil ? new Date(parsed.validUntil) : null,
+                validUntil: chosenOrDefaultDate(parsed.validUntil, settings),
             },
         });
 
@@ -467,9 +476,11 @@ export const estimateService = {
         const now = new Date();
         const expired = isQuoteExpired(estimate, now);
         const goingOut = estimate.status === 'DRAFT' || expired;
-        // Renew only a validity that has lapsed or is missing; a date the office
-        // just set on the expired quote is kept.
-        const validityLapsed = !estimate.validUntil || estimate.validUntil.getTime() + 86_400_000 < now.getTime();
+        // Renew only a validity that has lapsed, or is missing on an expired quote. A draft that
+        // waited past its date would otherwise reach the customer already expired.
+        const endsAt = quoteEndsAt(estimate.validUntil);
+        const needsNewDate = endsAt ? goingOut && endsAt < now : expired;
+        const settings = needsNewDate ? await loadCompanySettings(companyId) : null;
         const updated = await prisma.estimate.update({
             where: { id: estimate.id },
             data: {
@@ -479,7 +490,7 @@ export const estimateService = {
                 ...(goingOut
                     ? { sentAt: now, followupCount: 0, followupLastSentAt: null }
                     : { sentAt: estimate.sentAt ?? now }),
-                ...(expired && validityLapsed ? { validUntil: renewedValidUntil(estimate, now) } : {}),
+                ...(settings ? { validUntil: renewedValidUntil(estimate, now, settings) } : {}),
             },
         });
 
@@ -557,9 +568,11 @@ export const estimateService = {
 
     /**
      * Copies a declined or expired quote into a new draft the office can edit and
-     * re-send. The original stays as the record; signature, link and dates are not carried over.
+     * re-send. The original stays as the record; signature, link and dates are not carried over
+     * (the copy gets a fresh valid-until).
      */
     revise: async (id: string, companyId: string) => {
+        const validUntil = await companyValidUntil(companyId);
         return prisma.$transaction(async (tx) => {
             const source = await tx.estimate.findFirst({ where: { id, companyId } });
             if (!source) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
@@ -586,6 +599,7 @@ export const estimateService = {
                     depositRequired: source.depositRequired,
                     depositPercent: source.depositPercent,
                     depositAmount: source.depositAmount,
+                    validUntil,
                     status: 'DRAFT',
                 },
             });

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRequestKeys } from "../../lib/request-key";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { format } from "date-fns";
+import { addDays, format } from "date-fns";
 import { Plus, Trash2, Loader2, Search, Check } from "lucide-react";
 import {
     Dialog,
@@ -67,7 +67,8 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
     const [customerId, setCustomerId] = useState("");
     const [customerName, setCustomerName] = useState("");
     const [customerSearch, setCustomerSearch] = useState("");
-    const [validUntil, setValidUntil] = useState("");
+    // Null until someone sets or clears the date, so a new quote shows the company's default.
+    const [chosenValidUntil, setValidUntil] = useState<string | null>(null);
     const [templateId, setTemplateId] = useState("");
     const [lines, setLines] = useState<Line[]>([]);
     const [discountDraft, setDiscountDraft] = useState(NO_DISCOUNT);
@@ -92,13 +93,15 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
 
     // Company VAT settings drive the live quote breakdown. The server is still
     // authoritative; this just previews Subtotal / VAT / Total before saving.
-    const { data: billing } = useQuery({
-        queryKey: ["company-billing", "estimate-dialog"],
-        queryFn: () =>
-            api.get("/company/me").then((r) => r.data?.data?.company?.settings?.billing ?? null),
+    const { data: settings } = useQuery({
+        queryKey: ["company-settings", "estimate-dialog"],
+        queryFn: () => api.get("/company/me").then((r) => r.data?.data?.company?.settings ?? null),
         enabled: open,
-        staleTime: 5 * 60_000,
     });
+    const billing = settings?.billing;
+    const validityDays: number | undefined = settings?.quoting?.validityDays;
+    const defaultValidUntil = validityDays ? format(addDays(new Date(), validityDays), "yyyy-MM-dd") : "";
+    const validUntil = chosenValidUntil ?? (editQuote ? "" : defaultValidUntil);
 
     const pbItems: PriceBookItem[] = priceBook ?? [];
     const filteredPb = useMemo(() => {
@@ -155,7 +158,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
         setCustomerId("");
         setCustomerName("");
         setCustomerSearch("");
-        setValidUntil("");
+        setValidUntil(null);
         setTemplateId("");
         setLines([]);
         setDiscountDraft(NO_DISCOUNT);
@@ -224,7 +227,8 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                     total: subtotal,
                     discount,
                     deposit,
-                    validUntil: validUntil || undefined,
+                    // Left out, the server uses the company's default; null is a date the office cleared.
+                    validUntil: validUntil || (chosenValidUntil === null ? undefined : null),
                     templateId: templateId || undefined,
             };
             return api
@@ -441,6 +445,7 @@ export function CreateEstimateDialog({ open, onOpenChange, onCreated, editQuote,
                                 onChange={(e) => setValidUntil(e.target.value)}
                             />
                             <p className="text-[11px] text-muted-foreground pt-0.5">
+                                {validUntil ? "Clear the date for a quote that doesn't expire." : "No date: this quote doesn't expire."}{" "}
                                 Price-book prices are excl. VAT.
                             </p>
                         </div>

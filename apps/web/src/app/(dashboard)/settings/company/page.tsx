@@ -100,6 +100,13 @@ const companySchema = z.object({
         fieldQuoting: z.object({
             enabled: z.boolean(),
         }),
+        quoting: z.object({
+            validityDays: z.coerce
+                .number()
+                .int("Use a whole number of days")
+                .min(1, "Use 1 to 365 days")
+                .max(365, "Use 1 to 365 days"),
+        }),
         financing: z.object({
             enabled: z.boolean(),
             showOnEstimates: z.boolean(),
@@ -142,7 +149,7 @@ export default function CompanySettingsPage() {
     const [success, setSuccess] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
-    const { register, handleSubmit, reset, watch, setValue, formState: { isSubmitting } } = useForm<CompanyForm>({
+    const { register, handleSubmit, reset, watch, setValue, formState: { isSubmitting, errors } } = useForm<CompanyForm>({
         resolver: zodResolver(companySchema),
         defaultValues: {
             name: "",
@@ -273,7 +280,7 @@ export default function CompanySettingsPage() {
                             </div>
                         </div>
 
-                        <div className="grid gap-4 md:grid-cols-3">
+                        <div className="grid gap-4 md:grid-cols-2">
                             <div className="space-y-2">
                                 <Label htmlFor="invoiceHeading">Invoice Heading</Label>
                                 <Input id="invoiceHeading" {...register("settings.billing.invoiceHeading")} />
@@ -286,6 +293,17 @@ export default function CompanySettingsPage() {
                             <div className="space-y-2">
                                 <Label htmlFor="companyRegistrationNumber">Company Registration Number</Label>
                                 <Input id="companyRegistrationNumber" {...register("settings.billing.companyRegistrationNumber")} />
+                            </div>
+                            <div className="space-y-2">
+                                <Label htmlFor="quoteValidityDays">Quotes are valid for (days)</Label>
+                                <Input id="quoteValidityDays" type="number" min={1} max={365} {...register("settings.quoting.validityDays")} />
+                                {errors.settings?.quoting?.validityDays ? (
+                                    <p className="text-xs text-destructive">{errors.settings.quoting.validityDays.message}</p>
+                                ) : (
+                                    <p className="text-xs text-muted-foreground">
+                                        Sets the valid-until date on new quotes. You can change or clear it on each quote. Quotes you already have keep their dates.
+                                    </p>
+                                )}
                             </div>
                         </div>
 

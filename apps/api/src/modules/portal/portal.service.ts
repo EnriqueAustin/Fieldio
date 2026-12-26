@@ -12,7 +12,7 @@ import { socketService } from '../../services/socket.service';
 import type { ClosedDate } from '../company/closed-dates';
 import { defaultCompanySettings, normalizeCompanySettings, type CompanySettings } from '../company/company-settings';
 import { computeMonthlyPayment } from '../financing/financing.service';
-import { isQuoteExpired } from '../estimates/quote-expiry';
+import { isQuoteExpired, quoteEndsAt } from '../estimates/quote-expiry';
 import { recordQuoteViews } from '../estimates/quote-tracking';
 import { estimatePdfService } from '../estimates/estimate-pdf.service';
 import { estimateService } from '../estimates/estimates.service';
@@ -187,6 +187,26 @@ const toPortalMessaging = (c: { messagingOptOutAt: Date | null; emailOptOutAt: D
     emailStopped: !!c.emailOptOutAt,
 });
 
+const DAY_MS = 86_400_000;
+const LINK_DAYS = 30;
+const UNDATED_QUOTE_LINK_DAYS = 365;
+
+/** A link lasts 30 days, or a day longer than the last open quote the customer can accept from it. */
+async function linkExpiry(customerId: string, companyId: string, estimateId?: string): Promise<Date> {
+    const now = Date.now();
+    const quotes = await prisma.estimate.findMany({
+        where: { customerId, companyId, status: 'SENT' },
+        select: { id: true, validUntil: true },
+    });
+    const ends = quotes.map((q) => {
+        const end = quoteEndsAt(q.validUntil);
+        if (end) return end.getTime() + DAY_MS;
+        // A quote without a date never runs out, but a link to a customer's records must.
+        return q.id === estimateId ? now + UNDATED_QUOTE_LINK_DAYS * DAY_MS : 0;
+    });
+    return new Date(Math.max(now + LINK_DAYS * DAY_MS, ...ends));
+}
+
 export const portalService = {
     /** With a quote id, the link opens straight on that quote. */
     generatePortalLink: async (customerId: string, companyId: string, estimateId?: string) => {
@@ -196,7 +216,7 @@ export const portalService = {
         if (!customer) throw new AppError('Customer not found', StatusCodes.NOT_FOUND);
 
         const token = crypto.randomBytes(32).toString('hex');
-        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
+        const expiresAt = await linkExpiry(customerId, companyId, estimateId);
 
         await prisma.customerPortalToken.create({
             data: { companyId, customerId, token, expiresAt },

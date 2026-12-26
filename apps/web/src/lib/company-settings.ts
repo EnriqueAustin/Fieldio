@@ -63,6 +63,9 @@ export type CompanySettings = {
     fieldQuoting: {
         enabled: boolean;
     };
+    quoting: {
+        validityDays: number;
+    };
     financing: {
         enabled: boolean;
         showOnEstimates: boolean;
@@ -339,6 +342,9 @@ export const defaultCompanySettings: CompanySettings = {
     fieldQuoting: {
         enabled: false,
     },
+    quoting: {
+        validityDays: 30,
+    },
     businessHours: defaultBusinessHours,
     closedDates: [],
     notifications: defaultNotificationSettings,
@@ -431,6 +437,9 @@ export const normalizeCompanySettings = (input: unknown): CompanySettings => {
         },
         fieldQuoting: {
             enabled: merged.fieldQuoting?.enabled ?? false,
+        },
+        quoting: {
+            validityDays: merged.quoting?.validityDays ?? defaultCompanySettings.quoting.validityDays,
         },
         businessHours: (Object.keys(defaultBusinessHours) as DayKey[]).reduce((acc, day) => {
             acc[day] = {

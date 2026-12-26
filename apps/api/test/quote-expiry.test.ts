@@ -18,10 +18,10 @@ describe('quote expiry rule', () => {
         expect(isQuoteExpired({ status: 'EXPIRED', validUntil: null }, now)).toBe(true);
     });
 
-    it('renews for the same span the quote originally had, else 30 days', () => {
+    it('renews for the same span the quote originally had, else the company default', () => {
         const sentAt = new Date('2026-11-01T00:00:00Z');
         const validUntil = new Date(sentAt.getTime() + 14 * DAY);
         expect(renewedValidUntil({ status: 'EXPIRED', validUntil, sentAt }, now).getTime()).toBe(now.getTime() + 14 * DAY);
-        expect(renewedValidUntil({ status: 'EXPIRED', validUntil: null }, now).getTime()).toBe(now.getTime() + 30 * DAY);
+        expect(renewedValidUntil({ status: 'EXPIRED', validUntil: null }, now)).toEqual(new Date('2027-01-02T00:00:00+02:00'));
     });
 });
