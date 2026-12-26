@@ -1,6 +1,6 @@
 # Owner's weekly summary: plan
 
-A short message to the owner every Monday morning: money in, unpaid invoices, jobs done. This is a plan and wording only. Nothing is built, connected or sent yet.
+A short message to the owner every Monday morning: money in, unpaid invoices, jobs done. The email version is built (`apps/api/src/modules/owner-emails`) and stays off until an owner turns it on. WhatsApp is not built.
 
 ## Who gets it
 Active `ADMIN` users only, because it shows money. Never office staff, dispatchers or technicians. Each owner can switch it off for themselves.

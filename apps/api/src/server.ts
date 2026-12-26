@@ -22,6 +22,7 @@ import { startInventoryAlertScheduler } from './modules/inventory-alerts/invento
 import { startAppointmentReminderScheduler } from './modules/scheduling/reminders.service';
 import { startVanServiceScheduler } from './modules/vans/van-service.service';
 import { startWeeklySummaryScheduler } from './modules/owner-emails/weekly-summary.service';
+import { startTrialEndingScheduler } from './modules/owner-emails/trial-ending.service';
 import { startIdempotencyKeyPurgeScheduler } from './middleware/idempotency';
 import { startLocationRetentionScheduler } from './modules/tracking/location-retention';
 
@@ -253,6 +254,7 @@ httpServer.listen(config.PORT, () => {
   startAppointmentReminderScheduler();
   startVanServiceScheduler();
   startWeeklySummaryScheduler();
+  startTrialEndingScheduler();
   startIdempotencyKeyPurgeScheduler();
   startLocationRetentionScheduler();
 });

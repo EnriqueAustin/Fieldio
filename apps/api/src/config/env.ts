@@ -130,6 +130,8 @@ export const envSchema = z.object({
     // Where an account owner is told to go to choose or pay for a plan.
     FIELDIO_CONTACT_EMAIL: z.preprocess(blankToUndefined, z.string().email().default('legal@fieldio.app')),
     FIELDIO_CONTACT_PHONE: z.preprocess(blankToUndefined, z.string().optional()),
+    // Emails owners 3 days before their trial ends and on its last day. OFF unless explicitly "true"/"1".
+    TRIAL_ENDING_EMAILS: z.any().transform(parseBooleanFlag),
 
     // Maps
     MAPBOX_TOKEN: z.string().optional(),
