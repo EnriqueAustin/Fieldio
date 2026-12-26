@@ -320,7 +320,10 @@ export const estimateService = {
         const estimate = await prisma.estimate.findFirst({ where: { id, companyId } });
         if (!estimate) throw new AppError('Estimate not found', StatusCodes.NOT_FOUND);
         assertQuoteEditable(estimate);
-        assertNotPast(input.validUntil);
+        // A date that has lapsed since may stay as it was: sending the quote renews it.
+        const sameDate = !!input.validUntil && !!estimate.validUntil
+            && Math.abs(new Date(input.validUntil).getTime() - estimate.validUntil.getTime()) < 86_400_000;
+        if (!sameDate) assertNotPast(input.validUntil);
         if (input.templateId && input.templateId !== estimate.templateId) {
             await findJobTemplateForCompany(prisma, companyId, input.templateId);
         }

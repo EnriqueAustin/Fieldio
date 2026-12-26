@@ -132,6 +132,15 @@ describe('sending keeps the date', () => {
         expect(Math.round((time(quote('q').validUntil) - Date.now()) / DAY)).toBe(30);
     });
 
+    it('an old draft can be corrected without touching its lapsed date, but not given another past one', async () => {
+        const lapsed = new Date(Date.now() - 10 * DAY);
+        seedQuote({ createdAt: new Date(Date.now() - 40 * DAY), validUntil: lapsed });
+        const edit = (validUntil: Date) => request(app).patch('/finance/estimates/q').set('Authorization', office)
+            .send({ items: [{ name: 'Geyser', quantity: 1, unitPrice: 900 }], validUntil: validUntil.toISOString() });
+        expect((await edit(lapsed)).status).toBe(200);
+        expect((await edit(new Date(Date.now() - 5 * DAY))).status).toBe(400);
+    });
+
     it('editing without mentioning the date keeps it, and clearing it clears it', async () => {
         const { id } = await create();
         const items = [{ name: 'Geyser', quantity: 1, unitPrice: 900 }];
