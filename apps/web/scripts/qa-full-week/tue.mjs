@@ -61,7 +61,7 @@ async function signIn(person, options) {
     await page.fill(email ? '#email' : '#phone', email ?? number);
     await page.fill(email ? '#password' : '#pin', password ?? pin);
     await page.click('button[type=submit]');
-    await page.waitForURL((u) => u.pathname === '/');
+    await page.waitForURL((u) => u.pathname === '/home');
     await settle(page);
     return page;
 }
@@ -419,7 +419,7 @@ async function officeChangesThePlan(page) {
     const cancelled = await book('Geyser isolator', '10:40', '11:20');
     const moved = await book('Stove isolator', '11:30', '12:10');
     await moveClock(page, `${DAY}10:36`);
-    await go(page, '/');
+    await go(page, '/home');
     await seen(page.getByText('Stove isolator')).waitFor();
     await pause(page, 2000);
     await page.context().setOffline(true);
@@ -460,7 +460,7 @@ async function pausesAndOverlaps(page) {
     const first = await book('Kitchen plugs', '12:40', '13:20');
     const second = await book('Passage light', '13:30', '14:30');
     await at(`${DAY}12:30`, page);
-    await go(page, '/');
+    await go(page, '/home');
     await openJob(page, 'Kitchen plugs');
     await button(page, 'Start route').click();
     await statusIs(first, 'EN_ROUTE');
@@ -516,7 +516,7 @@ async function pausesAndOverlaps(page) {
 async function forgottenOvernight(page) {
     const id = await book('Outside plug', '15:00', '16:00');
     await at(`${DAY}14:45`, page);
-    await go(page, '/');
+    await go(page, '/home');
     await openJob(page, 'Outside plug');
     await button(page, 'Start route').click();
     await statusIs(id, 'EN_ROUTE');
@@ -526,7 +526,7 @@ async function forgottenOvernight(page) {
     await customerSigns(page, 'Mr J Botha');
 
     await at('2027-01-13T07:30', page);
-    await go(page, '/');
+    await go(page, '/home');
     await openJob(page, 'Outside plug');
     await button(page, 'Complete job').click();
     await statusIs(id, 'COMPLETED');
@@ -569,7 +569,7 @@ async function zaneleBetweenOfficeAndField() {
     check('Without signal she is told why she cannot switch view', await seen(page.getByText('You need signal to switch views')).isVisible());
     await page.context().setOffline(false);
     await until(() => lane.sql(`SELECT count(*)::int AS n FROM "JobChecklist" WHERE "jobId" = '${id}' AND required AND NOT "isCompleted"`)[0].n === 0);
-    await go(page, '/');
+    await go(page, '/home');
 
     await viewSwitch(page, 'office');
     await page.getByText(/Good day, Zanele/).waitFor();

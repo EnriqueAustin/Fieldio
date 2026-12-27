@@ -9,6 +9,7 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { FormError } from "./form-error";
 import { PinInput } from "./pin-input";
+import { HOME_PATH } from "../../lib/home-path";
 
 export function PhoneLoginForm() {
     const login = useAuthStore((s) => s.login);
@@ -26,7 +27,7 @@ export function PhoneLoginForm() {
             const res = await api.post("/auth/login-pin", { phone, pin });
             login(res.data.data.user, res.data.data.accessToken);
             // Full reload so the offline cache wires up for a technician.
-            window.location.assign("/");
+            window.location.assign(HOME_PATH);
         } catch (err: any) {
             setBusy(false);
             setPin("");

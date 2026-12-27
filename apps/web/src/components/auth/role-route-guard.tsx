@@ -7,6 +7,7 @@ import { Lock } from "lucide-react";
 import { useAuthStore } from "../../store/auth";
 import { canOpenPath } from "../../lib/route-access";
 import { Button } from "../ui/button";
+import { HOME_PATH } from "../../lib/home-path";
 
 /**
  * Keeps each role on the pages it can use. Technicians go back to their field
@@ -14,14 +15,14 @@ import { Button } from "../ui/button";
  * The API enforces the same rules, so this is about not showing dead ends.
  */
 export function RoleRouteGuard({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname() ?? "/";
+  const pathname = usePathname() ?? HOME_PATH;
   const router = useRouter();
   const role = useAuthStore((s) => s.user?.role);
   const allowed = canOpenPath(role, pathname);
   const isTech = role === "TECHNICIAN";
 
   useEffect(() => {
-    if (!allowed && isTech) router.replace("/");
+    if (!allowed && isTech) router.replace(HOME_PATH);
   }, [allowed, isTech, router]);
 
   if (allowed) return <>{children}</>;
@@ -39,7 +40,7 @@ export function RoleRouteGuard({ children }: { children: React.ReactNode }) {
         Ask the account owner if you need access to it.
       </p>
       <Button asChild className="mt-6">
-        <Link href="/">Go to your home page</Link>
+        <Link href={HOME_PATH}>Go to your home page</Link>
       </Button>
     </div>
   );

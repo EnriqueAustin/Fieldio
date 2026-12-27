@@ -239,7 +239,7 @@ export const notificationService = {
         void pushService.sendToUser(userId, companyId, {
             title,
             body: push.body ?? message,
-            url: push.url ?? '/',
+            url: push.url ?? '/home',
             tag: push.jobId ? `job-${push.jobId}` : `notification-${notification.id}`,
         });
         return notification;

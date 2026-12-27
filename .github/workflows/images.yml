@@ -5,7 +5,8 @@
 # Runs when a v* tag is pushed, or by hand from the Actions tab. It is skipped
 # until the repository variable API_DOMAIN is set (Settings → Secrets and
 # variables → Actions → Variables), because the web image bakes in the API
-# address. TURNSTILE_SITE_KEY is optional and also baked into the web image.
+# address. Set APP_DOMAIN too: the website needs it for link previews.
+# TURNSTILE_SITE_KEY is optional and also baked into the web image.
 name: Build images
 
 on:
@@ -56,6 +57,7 @@ jobs:
           # Only the web Dockerfile reads these; the API build ignores them.
           build-args: |
             NEXT_PUBLIC_API_URL=https://${{ vars.API_DOMAIN }}
+            NEXT_PUBLIC_SITE_URL=https://${{ vars.APP_DOMAIN }}
             NEXT_PUBLIC_TURNSTILE_SITE_KEY=${{ vars.TURNSTILE_SITE_KEY }}
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}

@@ -131,10 +131,10 @@ describe('PATCH /jobs/:id van change', () => {
 
         expect(res.status).toBe(200);
         expect(notifyUser).toHaveBeenCalledWith(
-            OLD_CREW, C, 'ALERT', 'Job reassigned', expect.any(String), { jobId: JOB, url: '/' },
+            OLD_CREW, C, 'ALERT', 'Job reassigned', expect.any(String), { jobId: JOB, url: '/home' },
         );
         expect(notifyUser).toHaveBeenCalledWith(
-            NEW_CREW, C, 'JOB_ASSIGNED', 'New van job', expect.any(String), { jobId: JOB, url: `/?job=${JOB}` },
+            NEW_CREW, C, 'JOB_ASSIGNED', 'New van job', expect.any(String), { jobId: JOB, url: `/home?job=${JOB}` },
         );
         // The lead tech is still on the job: no "reassigned" for them.
         expect(notifyUser.mock.calls.filter((c) => c[0] === LEAD)).toHaveLength(0);
@@ -148,7 +148,7 @@ describe('PATCH /jobs/:id van change', () => {
 
         expect(res.status).toBe(200);
         expect(notifyUser).toHaveBeenCalledWith(
-            OLD_CREW, C, 'ALERT', 'Job reassigned', expect.any(String), { jobId: JOB, url: '/' },
+            OLD_CREW, C, 'ALERT', 'Job reassigned', expect.any(String), { jobId: JOB, url: '/home' },
         );
         await vi.waitFor(() => expect(deliveredTo(OLD_CREW, 'job:updated')).toHaveLength(1));
     });
@@ -174,7 +174,7 @@ describe('PATCH /schedule/jobs/:id van change', () => {
         await vi.waitFor(() => expect(deliveredTo(OLD_CREW, 'schedule:updated')).toHaveLength(1));
         expect(deliveredTo(OLD_CREW, 'schedule:updated')[0].data.previousVanId).toBe(VAN_X);
         expect(notifyUser).toHaveBeenCalledWith(
-            OLD_CREW, C, 'ALERT', 'Job reassigned', expect.any(String), { jobId: JOB, url: '/' },
+            OLD_CREW, C, 'ALERT', 'Job reassigned', expect.any(String), { jobId: JOB, url: '/home' },
         );
     });
 });

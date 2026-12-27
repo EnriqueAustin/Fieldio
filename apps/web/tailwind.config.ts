@@ -7,6 +7,8 @@ const config = {
         './components/**/*.{ts,tsx}',
         './app/**/*.{ts,tsx}',
         './src/**/*.{ts,tsx}',
+        '!./src/app/*site*/**',
+        '!./src/components/site/**',
         '../../packages/ui/src/**/*.{ts,tsx}',
     ],
     prefix: "",

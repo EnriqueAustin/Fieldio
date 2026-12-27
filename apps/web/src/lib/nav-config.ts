@@ -34,6 +34,7 @@ import {
     type LucideIcon,
 } from "lucide-react";
 import type { CompanyModules, ModuleKey } from "./company-settings";
+import { HOME_PATH } from "./home-path";
 
 // `module` tags an item as belonging to an optional module. Untagged items are
 // core (Dashboard, Schedule, Jobs, Customers, Quotes, Invoices, Vans, Reports,
@@ -45,7 +46,7 @@ export type NavGroup = { label?: string; items: NavItem[] };
 const adminGroups: NavGroup[] = [
     {
         items: [
-            { label: "Dashboard", href: "/", icon: LayoutDashboard },
+            { label: "Dashboard", href: HOME_PATH, icon: LayoutDashboard },
             { label: "Schedule", href: "/schedule", icon: Calendar },
             { label: "Recurring plans", href: "/recurring", icon: Repeat },
             { label: "Jobs", href: "/jobs", icon: Briefcase },
@@ -109,7 +110,7 @@ const adminGroups: NavGroup[] = [
 const dispatcherGroups: NavGroup[] = [
     {
         items: [
-            { label: "Dispatch", href: "/", icon: LayoutDashboard },
+            { label: "Dispatch", href: HOME_PATH, icon: LayoutDashboard },
             { label: "Schedule", href: "/schedule", icon: Calendar },
             { label: "Recurring plans", href: "/recurring", icon: Repeat },
             { label: "Jobs", href: "/jobs", icon: Briefcase },
@@ -140,7 +141,7 @@ const dispatcherGroups: NavGroup[] = [
 const officeGroups: NavGroup[] = [
     {
         items: [
-            { label: "Dashboard", href: "/", icon: LayoutDashboard },
+            { label: "Dashboard", href: HOME_PATH, icon: LayoutDashboard },
             { label: "Schedule", href: "/schedule", icon: Calendar },
             { label: "Recurring plans", href: "/recurring", icon: Repeat },
             { label: "Jobs", href: "/jobs", icon: Briefcase },
@@ -190,7 +191,7 @@ const officeGroups: NavGroup[] = [
 const csrGroups: NavGroup[] = [
     {
         items: [
-            { label: "Dashboard", href: "/", icon: LayoutDashboard },
+            { label: "Dashboard", href: HOME_PATH, icon: LayoutDashboard },
             { label: "Inbox", href: "/inbox", icon: MessageSquare, module: "inbox" },
             { label: "Calls", href: "/calls", icon: Phone, module: "calls" },
             { label: "Bookings", href: "/bookings", icon: Inbox, module: "bookings" },
@@ -237,7 +238,7 @@ const salesGroups: NavGroup[] = [
 const accountantGroups: NavGroup[] = [
     {
         items: [
-            { label: "Dashboard", href: "/", icon: LayoutDashboard },
+            { label: "Dashboard", href: HOME_PATH, icon: LayoutDashboard },
             { label: "Invoices", href: "/invoices", icon: Receipt },
             { label: "Statements", href: "/statements", icon: FileText, module: "statements" },
             { label: "Credit Notes", href: "/credit-notes", icon: FileText, module: "creditNotes" },
@@ -264,7 +265,7 @@ const accountantGroups: NavGroup[] = [
 const technicianGroups: NavGroup[] = [
     {
         items: [
-            { label: "My Jobs", href: "/", icon: Briefcase },
+            { label: "My Jobs", href: HOME_PATH, icon: Briefcase },
             { label: "My Schedule", href: "/my-schedule", icon: Calendar },
             { label: "Inbox", href: "/inbox", icon: MessageSquare, module: "inbox" },
         ],
@@ -310,7 +311,7 @@ export type MobileNavItem = { label: string; href: string; icon: LucideIcon; mod
 // earns a tab. It previously lived only in the sidebar, which is hidden on the
 // phone that is the only device most technicians use.
 const technicianMobile: MobileNavItem[] = [
-    { label: "Jobs", href: "/", icon: Briefcase },
+    { label: "Jobs", href: HOME_PATH, icon: Briefcase },
     { label: "Schedule", href: "/my-schedule", icon: Calendar },
     { label: "Hours", href: "/time-tracking", icon: Clock },
     { label: "Van", href: "/my-van/stock", icon: Package },
@@ -325,14 +326,14 @@ const dispatcherMobile: MobileNavItem[] = [
 ];
 
 const officeMobile: MobileNavItem[] = [
-    { label: "Home", href: "/", icon: LayoutDashboard },
+    { label: "Home", href: HOME_PATH, icon: LayoutDashboard },
     { label: "Jobs", href: "/jobs", icon: Briefcase },
     { label: "Customers", href: "/customers", icon: Users },
     { label: "Inbox", href: "/inbox", icon: MessageSquare, module: "inbox" },
 ];
 
 const adminMobile: MobileNavItem[] = [
-    { label: "Home", href: "/", icon: LayoutDashboard },
+    { label: "Home", href: HOME_PATH, icon: LayoutDashboard },
     { label: "Schedule", href: "/schedule", icon: Calendar },
     { label: "Jobs", href: "/jobs", icon: Briefcase },
     { label: "Customers", href: "/customers", icon: Users },

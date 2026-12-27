@@ -33,7 +33,17 @@ const nextConfig = {
   ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" } : {}),
   // Lets a production build run beside `next dev` without sharing .next.
   ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
-  headers: async () => [{ source: "/:path*", headers: securityHeaders }],
+  headers: async () => [
+    { source: "/:path*", headers: securityHeaders },
+    {
+      source: "/site/:path*",
+      headers: [{ key: "Cache-Control", value: "public, max-age=604800, stale-while-revalidate=2592000" }],
+    },
+  ],
+  // Job links sent before the website took over "/". The query is kept.
+  redirects: async () => [
+    { source: "/", has: [{ type: "query", key: "job" }], destination: "/home", permanent: false },
+  ],
   experimental: {
     serverComponentsExternalPackages: ["@prisma/client", "bcryptjs"],
     // Trace files from the monorepo root so workspace packages are included.

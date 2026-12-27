@@ -109,7 +109,7 @@ try {
     await field.fill('#confirm', '482915');
     await shot(field, 'set-pin-phone');
     await field.click('button[type=submit]');
-    await field.waitForURL((u) => u.pathname === '/');
+    await field.waitForURL((u) => u.pathname === '/home');
 
     const { users } = await api('GET', '/users');
     const tech = users.find((u) => u.firstName === 'Bongani');
@@ -130,7 +130,7 @@ try {
     await api('POST', '/digital-forms/templates', { name: 'Geyser photo record', schema: { fields: [{ key: 'photo', label: 'Photo of the geyser', type: 'photo', required: true }] } });
     await api('POST', `/jobs/${ownerJob.id}/line-items`, { name: 'Copper pipe', type: 'MATERIAL', quantity: 2, unitPrice: 987.65 });
 
-    await field.goto(WEB);
+    await field.goto(`${WEB}/home`);
     await field.getByText('Leaking tap').first().waitFor();
     await field.goto(`${WEB}/settings/account`);
     await field.getByText('Change PIN').first().waitFor();
@@ -191,7 +191,7 @@ try {
     await both.getByRole('link', { name: /Customers/ }).first().waitFor();
     check('Owner gets back to the office', true);
 
-    await field.goto(`${WEB}/?job=${techJob.id}`);
+    await field.goto(`${WEB}/home?job=${techJob.id}`);
     const route = field.getByRole('button', { name: /start route|on my way/i }).first();
     await route.waitFor();
     await field.screenshot({ path: `${shots}/access-read-only-form-photo.png` });
@@ -221,7 +221,7 @@ try {
     const before = await statusOf();
     check('Nothing was changed while read-only', before === 'ASSIGNED', before);
 
-    await office.goto(WEB);
+    await office.goto(`${WEB}/home`);
     await office.getByText(/this account is read-only/).waitFor();
     await shot(office, 'read-only-desktop');
     await office.goto(`${WEB}/settings/company`);
@@ -242,7 +242,7 @@ try {
     for (let i = 0; i < 20 && !(await records()).length; i++) await field.waitForTimeout(500);
     const sentForms = await records();
     check('The form arrives once, with its photo', sentForms.length === 1 && /photoId|dataUrl/.test(JSON.stringify(sentForms[0].answers ?? sentForms[0])), JSON.stringify(sentForms));
-    await office.goto(WEB);
+    await office.goto(`${WEB}/home`);
     await settle(office);
     check('Banner is gone once paid', !/read-only/.test(await text(office)));
 

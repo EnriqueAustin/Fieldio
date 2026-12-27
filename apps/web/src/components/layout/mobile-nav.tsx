@@ -18,7 +18,7 @@ export function MobileNav() {
     const pendingHref = useNavPending((s) => s.pendingHref);
     const current = pendingHref ?? pathname;
     const isActive = (href: string) =>
-        href === "/" ? current === "/" : current === href || current.startsWith(href + "/");
+        current === href || current.startsWith(href + "/");
 
     return (
         <div className="mobile-nav-bar">

@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 /**
  * Office/admin happy path against the standard demo seed
  * (packages/database/prisma/seed.ts): admin `admin@aquaflow.co.za` /
- * password123. Login redirects to the dashboard index (`/`).
+ * password123. Login redirects to the dashboard index (`/home`).
  */
 const ADMIN = { email: 'admin@aquaflow.co.za', password: 'password123' };
 
@@ -14,7 +14,7 @@ test.describe('Office happy path', () => {
         await page.fill('input[type="password"]', ADMIN.password);
         await page.click('button[type="submit"]');
 
-        await expect(page).toHaveURL('/');
+        await expect(page).toHaveURL('/home');
         await expect(page.getByRole('heading', { name: /Welcome back/i })).toBeVisible();
     });
 
@@ -23,7 +23,7 @@ test.describe('Office happy path', () => {
         await page.fill('input[type="email"]', ADMIN.email);
         await page.fill('input[type="password"]', ADMIN.password);
         await page.click('button[type="submit"]');
-        await page.waitForURL('/');
+        await page.waitForURL('/home');
 
         await page.goto('/jobs');
         await expect(page.getByRole('heading', { name: 'Jobs' })).toBeVisible();

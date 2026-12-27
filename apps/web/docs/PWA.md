@@ -10,7 +10,8 @@ Bubblewrap/TWA).
 
 ### Manifest — `public/manifest.json`
 
-- `name` "Fieldio", `short_name` "Fieldio", `id`/`start_url`/`scope` "/"
+- `name` "Fieldio", `short_name` "Fieldio", `id`/`scope` "/", `start_url` "/home"
+  ("/" is the public website; keep `id` as "/" so installed apps update in place)
 - `display: standalone` (+ `display_override`), `orientation: portrait`
 - `theme_color` / `background_color` `#0f172a` (matches the app's `--primary`
   navy in `globals.css`)
@@ -39,7 +40,7 @@ from the monorepo root). Outputs:
 > submission — either drop new PNGs into `public/icons/` or edit the SVG in the
 > generator and re-run `node scripts/generate-pwa-icons.mjs`.
 
-### Meta / viewport — `src/app/layout.tsx`
+### Meta / viewport — `src/app/(app)/layout.tsx`
 
 - `theme-color` `#0f172a`
 - `apple-mobile-web-app-capable` + status bar style `black-translucent` (via
@@ -49,18 +50,23 @@ from the monorepo root). Outputs:
 - Safe-area insets handled in `globals.css` (body padding + `.pb-safe` util) so
   content clears the notch and home indicator when standalone.
 
-### Service worker — `public/sw.js` (`fieldio-v3`)
+### Service worker — `public/sw.js` (`fieldio-v6`)
 
 Extends the existing hand-written SW (no workbox/next-pwa). Strategies retained:
 
-- **Navigations:** network-first → cached page → cached shell (`/`) →
+- **Navigations:** network-first → cached page → cached home (`/home`) →
   `/offline.html`. A cold, signal-less launch now shows the Fieldio offline
   frame instead of a browser error.
 - **Same-origin static assets:** stale-while-revalidate.
 - **Non-GET / cross-origin:** passthrough — the RQ persister and idb-keyval
   offline queue still own read caching and mutation replay.
 
-Precache (app shell): `/`, `/offline.html`, `/manifest.json`, and all icons.
+- **"/" (the website):** never cached. With no signal it redirects to `/home`,
+  for home-screen icons added before the app moved there. With signal, the
+  website's head script sends an installed app to `/home`.
+
+Precache: `/home`, `/my-schedule` and `/my-van/stock` with their scripts,
+`/offline.html`, `/manifest.json`, and all icons.
 
 **Update flow:** the SW no longer auto-`skipWaiting()`. A new worker parks in
 `waiting`; `PwaLifecycle` detects it and shows an "Update available — Reload"
@@ -91,7 +97,7 @@ Registers `/sw.js` (production only), drives the update toast, reloads on
 | Themed address bar (`theme_color`) | ✅ `#0f172a` |
 | `viewport` meta + `viewport-fit=cover` | ✅ |
 | apple-touch-icon | ✅ `/icons/apple-touch-icon.png` |
-| Offline start (200 when offline) | ✅ SW nav fallback → cached `/` / `offline.html` |
+| Offline start (200 when offline) | ✅ SW nav fallback → cached `/home` / `offline.html` |
 | Content sized correctly / no horizontal scroll | ✅ (existing responsive layout) |
 | HTTPS | ⚠ deployment concern (localhost is treated as secure) |
 | Real (non-placeholder) icons | ⚠ **manual** — see placeholder note above |

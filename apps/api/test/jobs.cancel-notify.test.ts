@@ -72,7 +72,7 @@ describe('POST /jobs/:id/cancel notifies the people affected', () => {
         const [userId, companyId, type, title, message, push] = notifyUser.mock.calls[0];
         expect([userId, companyId, type, title]).toEqual([TECH, COMPANY, 'ALERT', 'Job cancelled']);
         expect(message).toContain('Burst geyser');
-        expect(push).toEqual({ jobId: 'job_1', url: '/' });
+        expect(push).toEqual({ jobId: 'job_1', url: '/home' });
 
         expect(notifyCustomer).toHaveBeenCalledTimes(1);
         const [customerId, cCompany, cType, payload] = notifyCustomer.mock.calls[0];

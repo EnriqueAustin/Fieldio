@@ -1,5 +1,8 @@
 import { parseStatementText, statementDate } from '../src/components/finance/statement-parser.ts';
 import { createRequestKeys } from '../src/lib/request-key.ts';
+import { readFileSync } from 'node:fs';
+import { appPath, homeJobPath } from '../src/lib/home-path.ts';
+import { plans } from '../src/lib/site/content.ts';
 import assert from 'node:assert/strict';
 import {
     defaultCompanySettings,
@@ -282,4 +285,20 @@ run('a deposit only reads as unpaid while the customer can still pay it', () => 
 run('quotes are valid for 30 days until the company picks its own number', () => {
     assert.equal(normalizeCompanySettings({}).quoting.validityDays, 30);
     assert.equal(normalizeCompanySettings({ quoting: { validityDays: 14 } }).quoting.validityDays, 14);
+});
+
+run('links from before the website moved into the app still open the app', () => {
+    assert.equal(appPath('/'), '/home');
+    assert.equal(appPath('/?job=a%2Fb'), homeJobPath('a/b'));
+    for (const url of ['/home?job=1', '/jobs/1', '/my-schedule']) assert.equal(appPath(url), url);
+});
+
+run('the installed app opens on the signed-in home and keeps its identity', () => {
+    const manifest = JSON.parse(readFileSync(new URL('../public/manifest.json', import.meta.url), 'utf8'));
+    assert.equal(manifest.start_url, '/home');
+    assert.equal(manifest.id, '/');
+});
+
+run('the website shows the agreed prices', () => {
+    assert.deepEqual(plans.map((p) => [p.name, p.price, p.users]), [['Solo', 349, '1 user'], ['Team', 999, 'Up to 5 users'], ['Crew', 2499, 'Up to 15 users']]);
 });
