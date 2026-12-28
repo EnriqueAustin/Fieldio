@@ -1,0 +1,27 @@
+@config "../../../tailwind.site.config.ts";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-bottom: 5rem;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+  body {
+    @apply bg-paper font-sans text-ink antialiased;
+  }
+  :focus-visible {
+    outline: 3px solid theme("colors.brand.DEFAULT");
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
+  ::selection {
+    background: theme("colors.brand.wash");
+  }
+}

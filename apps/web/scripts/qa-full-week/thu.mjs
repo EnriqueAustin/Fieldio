@@ -301,7 +301,7 @@ async function reminders(page, invoiceId) {
 try {
     const jobs = await finishTheJobs();
     const page = await signIn('priya', LAPTOP);
-    await go(page, '/');
+    await go(page, '/home');
     await page.waitForTimeout(800);
     const queue = await main(page);
     check('Finished jobs are waiting under Ready to invoice', ['No power at tills', 'Kitchen light not working'].every((title) => queue.includes(title)));

@@ -14,6 +14,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { socket } from "../../lib/socket";
 import { useToast } from "../ui/use-toast";
 import { useAuthStore } from "../../store/auth";
+import { HOME_PATH, appPath } from "../../lib/home-path";
 
 interface StoredNotification {
   id: string;
@@ -72,14 +73,16 @@ export function NotificationBell() {
 
   const openNotification = (n: StoredNotification) => {
     if (n.readAt === null) markRead.mutate({ ids: [n.id] });
-    if (!n.url || n.url === "/") return;
+    if (!n.url) return;
+    const url = appPath(n.url);
+    if (url === HOME_PATH) return;
     setOpen(false);
-    const jobId = n.url.match(/^\/\?job=(.+)$/)?.[1];
-    if (jobId && window.location.pathname === "/") {
+    const jobId = url.startsWith(`${HOME_PATH}?job=`) ? url.slice(HOME_PATH.length + 5) : null;
+    if (jobId && window.location.pathname === HOME_PATH) {
       window.dispatchEvent(new CustomEvent(OPEN_JOB_EVENT, { detail: decodeURIComponent(jobId) }));
       return;
     }
-    router.push(n.url);
+    router.push(url);
   };
 
   const notifications = data?.notifications ?? [];

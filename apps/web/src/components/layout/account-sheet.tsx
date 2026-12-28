@@ -106,9 +106,7 @@ export function AccountSheet({ open, onClose, onLogout }: AccountSheetProps) {
                             <nav className="grid gap-0.5">
                                 {group.items.map((item) => {
                                     const active =
-                                        item.href === "/"
-                                            ? pathname === "/"
-                                            : pathname === item.href || pathname.startsWith(item.href + "/");
+                                        pathname === item.href || pathname.startsWith(item.href + "/");
                                     return (
                                         <Link
                                             key={item.href}

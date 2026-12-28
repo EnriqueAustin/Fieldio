@@ -124,7 +124,7 @@ async function ownerSetsUp(companyId, temporaryPassword) {
     await page.getByRole('button', { name: 'Save Hours' }).click();
     await page.getByText('Business hours saved.').waitFor();
 
-    await go(page, '/');
+    await go(page, '/home');
     await page.getByText('3 of 7 done').waitFor();
     await page.getByRole('button', { name: 'Add electrical pack' }).dblclick();
     await page.getByText('5 of 7 done').waitFor();
@@ -230,7 +230,7 @@ async function acceptInvite(person, options, name) {
     await submit(page, person.password, 'Different1');
     await page.getByText('Passwords do not match').waitFor();
     await submit(page, person.password);
-    await page.waitForURL((u) => u.pathname === '/');
+    await page.waitForURL((u) => u.pathname === '/home');
     await settle(page);
     check(`${name} gets in with the invite`, true);
     const second = await device(browser, lane, options);
@@ -260,7 +260,7 @@ async function thembaSetsHisPin() {
     await shot(page, 'easy-pin');
     check('An easy PIN (123456) is refused with the reason', /too easy|easy to guess/i.test(said), said.slice(-160));
     await choose(page, pin);
-    await page.waitForURL((u) => u.pathname === '/');
+    await page.waitForURL((u) => u.pathname === '/home');
     await page.getByText("You're clear for now").waitFor();
     check('Themba gets in without an email address', true);
     await fits(page, "Themba's first screen");
@@ -284,7 +284,7 @@ async function thembaSetsHisPin() {
     await signIn(spaced(phone), '739184');
     await page.getByText(/do not match/).waitFor();
     await signIn(`+27 ${phone.slice(1)}`, pin);
-    await page.waitForURL((u) => u.pathname === '/');
+    await page.waitForURL((u) => u.pathname === '/home');
     check('Themba signs out, gets the PIN wrong, and gets back in', true);
     await page.context().close();
 }
@@ -606,7 +606,7 @@ async function ownerOnHerPhone() {
     await settle(page);
     check('Set-up checklist is gone once everything is done', !/of 7 done/.test(await textOf(page)));
     await shot(page, 'owner-phone');
-    for (const path of ['/', '/schedule', '/customers', '/estimates', '/settings/users', '/settings/company', '/jobs/quick']) {
+    for (const path of ['/home', '/schedule', '/customers', '/estimates', '/settings/users', '/settings/company', '/jobs/quick']) {
         await go(page, path);
         await fits(page, `${path} on the owner's phone`);
     }

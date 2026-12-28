@@ -10,21 +10,20 @@
 // the in-app "update available" toast), then activates and clientsClaim()s so
 // the next controllerchange can trigger a single reload.
 
-const CACHE_NAME = "fieldio-v5";
+const CACHE_NAME = "fieldio-v6";
 const OFFLINE_URL = "/offline.html";
+// The signed-in home. "/" is the public website, which the app never falls back to.
+const HOME_URL = "/home";
+// Older home-screen icons and alerts still open "/" or "/?job=<id>".
+const appPath = (path) => path.replace(/^\/(?=$|\?)/, HOME_URL);
 // Bumped when the push/notificationclick handlers change. The app asks the
 // active worker for this (GET_CAPABILITIES) before subscribing, so an older
 // worker without the handlers never receives pushes it can't display.
 const PUSH_HANDLER_VERSION = 1;
 
-// App shell + assets we want available on a cold, signal-less launch. The two
-// field routes are precached so a tech who force-quit the app can still open
-// their schedule and van stock with no signal (they were navigation-only before,
-// so only "/" survived cold offline).
-const APP_SHELL = [
-  "/",
-  "/my-schedule",
-  "/my-van/stock",
+// Pages a tech can open on a cold, signal-less launch, stored with the scripts they need.
+const APP_PAGES = [HOME_URL, "/my-schedule", "/my-van/stock"];
+const APP_FILES = [
   OFFLINE_URL,
   "/manifest.json",
   "/icons/icon-192.png",
@@ -34,11 +33,25 @@ const APP_SHELL = [
   "/icons/apple-touch-icon.png",
 ];
 
+// Activation deletes the old cache, so a page stored without its scripts would
+// open blank with no signal until it had been visited again online.
+async function precachePage(cache, url) {
+  const response = await fetch(url, { cache: "reload" });
+  if (!response.ok || response.redirected) return;
+  const html = await response.clone().text();
+  const assets = new Set(html.match(/\/_next\/static\/[^"'\\\s<>]+/g));
+  await Promise.allSettled([...assets].map((asset) => cache.add(asset)));
+  await cache.put(url, response);
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
       // Don't let one 404 abort the whole precache.
-      Promise.allSettled(APP_SHELL.map((url) => cache.add(url))),
+      Promise.allSettled([
+        ...APP_FILES.map((url) => cache.add(url)),
+        ...APP_PAGES.map((url) => precachePage(cache, url)),
+      ]),
     ),
   );
   // NB: intentionally no skipWaiting() here — see file header.
@@ -87,7 +100,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
 
   // App navigations: network-first, and cache each successful page so it can be
-  // served on a later cold, signal-less launch (not just "/"). On failure fall
+  // served on a later cold, signal-less launch. On failure fall
   // back to the matching cached page, then the cached app shell, then the
   // dedicated offline page so a cold offline launch shows the Fieldio frame.
   if (request.mode === "navigate") {
@@ -99,6 +112,7 @@ self.addEventListener("fetch", (event) => {
           // (A redirect to /login can't be cache.put under a nav request,
           // and we never want to pin an auth bounce as a page.)
           if (
+            url.pathname !== "/" &&
             networkResponse &&
             networkResponse.ok &&
             networkResponse.type === "basic" &&
@@ -112,10 +126,13 @@ self.addEventListener("fetch", (event) => {
           }
           return networkResponse;
         } catch {
+          if (url.pathname === "/") {
+            return Response.redirect(appPath(`/${url.search}`));
+          }
           const cache = await caches.open(CACHE_NAME);
           return (
             (await cache.match(request)) ||
-            (await cache.match("/")) ||
+            (await cache.match(HOME_URL)) ||
             (await cache.match(OFFLINE_URL))
           );
         }
@@ -189,8 +206,8 @@ self.addEventListener("push", (event) => {
     data: {
       url:
         typeof data.url === "string" && /^\/(?![/\\])/.test(data.url)
-          ? data.url
-          : "/",
+          ? appPath(data.url)
+          : HOME_URL,
     },
   };
   if (data.tag) {
@@ -204,7 +221,9 @@ self.addEventListener("push", (event) => {
 // Focus an open Fieldio window (navigating it to the alert's page) or open one.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const path = (event.notification.data && event.notification.data.url) || "/";
+  const path = appPath(
+    (event.notification.data && event.notification.data.url) || HOME_URL,
+  );
   const target = new URL(path, self.location.origin).href;
   event.waitUntil(
     (async () => {

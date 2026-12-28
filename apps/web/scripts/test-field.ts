@@ -13,6 +13,8 @@ import {
     savedLineItemId,
 } from '../src/lib/offline-mutations';
 import { firstProblem, limitProblem, startingValues, todayIn } from '../src/components/dashboard/technician/form-rules';
+import { canOpenPath } from '../src/lib/route-access';
+import { EMPTY_DRAFT, buildQuote } from '../src/lib/site/quote';
 import { sitePaymentText } from '../src/components/jobs/site-payment-text';
 import {
     clockStopped,
@@ -98,6 +100,17 @@ const COC = [
 const FORM = { userId: 'u1', jobId: 'j1', templateId: 'coc' };
 
 async function main() {
+    await run('every role can open the signed-in home, and a technician still only their own pages', () => {
+        for (const role of ['ADMIN', 'OFFICE', 'DISPATCHER', 'CSR', 'SALES', 'ACCOUNTANT', 'TECHNICIAN']) assert.ok(canOpenPath(role, '/home'), role);
+        assert.equal(canOpenPath('TECHNICIAN', '/invoices'), false);
+    });
+
+    await run('the free quote maker adds VAT only for a VAT-registered business', () => {
+        const lines = [{ id: 1, description: 'Geyser', qty: '2', price: '1 250,50' }];
+        assert.equal(buildQuote({ ...EMPTY_DRAFT, lines }).totalCents, 250100);
+        assert.equal(buildQuote({ ...EMPTY_DRAFT, lines, vatRegistered: true }).totalCents, 287615);
+    });
+
     await run('up next: work under way, then the emergency, then today by time, never overdue', () => {
         const overdue = job('overdue', { scheduledStart: at(11) });
         const early = job('early');

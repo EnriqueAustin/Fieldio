@@ -57,7 +57,7 @@ async function visit(page, label, path, { phone = false } = {}) {
 async function office(who, paths, device, label) {
     const { context, page } = await signIn(who, device);
     for (const path of paths) await visit(page, label, path, { phone: device === PHONE });
-    await page.goto(WEB);
+    await page.goto(`${WEB}/home`);
     await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => undefined);
     await page.screenshot({ path: `${shots}/${label.replace(/\W+/g, '-')}.png` });
     await context.close();
@@ -65,8 +65,8 @@ async function office(who, paths, device, label) {
 
 async function bongani() {
     const { context, page } = await signIn('bongani', PHONE);
-    for (const path of ['/', '/my-schedule', '/time-tracking', '/my-van/stock', '/settings/account']) await visit(page, 'Tech phone', path, { phone: true });
-    await visit(page, 'Tech phone', `/?job=${state.jobs.geyser}`, { phone: true });
+    for (const path of ['/home', '/my-schedule', '/time-tracking', '/my-van/stock', '/settings/account']) await visit(page, 'Tech phone', path, { phone: true });
+    await visit(page, 'Tech phone', `/home?job=${state.jobs.geyser}`, { phone: true });
     check('Tech screens show no money', !/\bR\s?\d[\d\s]*[.,]\d\d\b/.test(await page.locator('body').innerText()));
     await page.screenshot({ path: `${shots}/tech-job.png` });
     await context.close();
@@ -74,7 +74,7 @@ async function bongani() {
 
 async function leratoOffline() {
     const { context, page } = await signIn('lerato', PHONE);
-    await page.goto(`${WEB}/?job=${state.jobs.emergency}`);
+    await page.goto(`${WEB}/home?job=${state.jobs.emergency}`);
     await page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => undefined);
     await page.waitForFunction(() => navigator.serviceWorker?.controller, null, { timeout: 15_000 }).catch(() => undefined);
     await page.waitForTimeout(1500);
@@ -108,13 +108,13 @@ async function customer() {
     await context.close();
 }
 
-const OFFICE_PAGES = ['/', '/schedule', '/jobs', '/customers', '/estimates', '/invoices', '/credit-notes', '/statements', '/inbox', '/forms', '/job-templates', '/time-tracking', `/jobs/${state.jobs.geyser}`, `/invoices/${state.invoices.part}`];
+const OFFICE_PAGES = ['/home', '/schedule', '/jobs', '/customers', '/estimates', '/invoices', '/credit-notes', '/statements', '/inbox', '/forms', '/job-templates', '/time-tracking', `/jobs/${state.jobs.geyser}`, `/invoices/${state.invoices.part}`];
 const run = (name, fn) => fn().catch((e) => check(name, false, e.message.split('\n')[0]));
 await Promise.all([
     run('Owner', () => office('sipho', [...OFFICE_PAGES, '/reports', '/kpi', '/vans', '/bookings', '/settings/company', '/settings/users', '/settings/price-book', '/settings/account'], DESKTOP, 'Owner laptop')),
-    run('Owner phone', () => office('sipho', ['/', '/schedule', '/jobs', '/customers', '/invoices', '/settings/users', '/settings/company', `/jobs/${state.jobs.geyser}`], PHONE, 'Owner phone')),
+    run('Owner phone', () => office('sipho', ['/home', '/schedule', '/jobs', '/customers', '/invoices', '/settings/users', '/settings/company', `/jobs/${state.jobs.geyser}`], PHONE, 'Owner phone')),
     run('Office', () => office('nomsa', OFFICE_PAGES, DESKTOP, 'Office laptop')),
-    run('Dispatcher', () => office('thandi', ['/', '/schedule', '/jobs', '/customers', '/bookings', '/inbox', '/vans', '/time-tracking', `/jobs/${state.jobs.burst}`], DESKTOP, 'Dispatcher laptop')),
+    run('Dispatcher', () => office('thandi', ['/home', '/schedule', '/jobs', '/customers', '/bookings', '/inbox', '/vans', '/time-tracking', `/jobs/${state.jobs.burst}`], DESKTOP, 'Dispatcher laptop')),
     run('Bongani', bongani),
     run('Lerato offline', leratoOffline),
     run('Customer', customer),

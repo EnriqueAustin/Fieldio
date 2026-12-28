@@ -457,10 +457,10 @@ describe('job notification deep links', () => {
         expect(res.status).toBe(200);
         expect(notifyUser).toHaveBeenCalledWith(
             NEW_TECH, COMPANY, 'JOB_ASSIGNED', expect.any(String), expect.any(String),
-            { jobId: 'job_1', url: '/?job=job_1' },
+            { jobId: 'job_1', url: '/home?job=job_1' },
         );
         expect(notifyUser).toHaveBeenCalledWith(
-            TECH, COMPANY, 'ALERT', 'Job reassigned', expect.any(String), { jobId: 'job_1', url: '/' },
+            TECH, COMPANY, 'ALERT', 'Job reassigned', expect.any(String), { jobId: 'job_1', url: '/home' },
         );
     });
 });

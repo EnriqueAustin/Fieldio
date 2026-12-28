@@ -4,6 +4,7 @@ import { useAuthStore } from "../../store/auth"
 import { useRouter } from "next/navigation"
 import { useEffect, useState } from "react"
 import { ensureFreshSession } from "../../lib/api"
+import { HOME_PATH } from "../../lib/home-path";
 
 export default function ProtectedRoute({
     children,
@@ -40,7 +41,7 @@ export default function ProtectedRoute({
 
     useEffect(() => {
         if (!isBootstrapping && allowedRoles && user && !allowedRoles.includes(user.role)) {
-            router.push("/")
+            router.push(HOME_PATH)
         }
     }, [allowedRoles, isBootstrapping, router, user])
 

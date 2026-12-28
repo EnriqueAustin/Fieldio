@@ -210,7 +210,7 @@ describe('notificationService.notifyUser web push', () => {
         seedSubs();
         await notificationService.notifyUser('tech_1', COMPANY, 'JOB_ASSIGNED', 'New job assigned', 'You have been assigned to: Geyser', {
             jobId: 'job_9',
-            url: '/?job=job_9',
+            url: '/home?job=job_9',
         });
 
         await vi.waitFor(() => expect(webpush.sendNotification).toHaveBeenCalledTimes(2));
@@ -221,7 +221,7 @@ describe('notificationService.notifyUser web push', () => {
         expect(body).toEqual({
             title: 'New job assigned',
             body: 'You have been assigned to: Geyser',
-            url: '/?job=job_9',
+            url: '/home?job=job_9',
             tag: 'job-job_9',
         });
         expect(webpush.setVapidDetails).toHaveBeenCalledWith('mailto:ops@example.test', 'BTestPublicKey', 'testPrivateKey');

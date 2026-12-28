@@ -12,6 +12,7 @@ import { useAuthStore } from "../../store/auth";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { HOME_PATH } from "../../lib/home-path";
 
 const loginSchema = z.object({
     email: z.string().email("Invalid email address"),
@@ -49,9 +50,9 @@ export function EmailLoginForm() {
             // Hard-navigate so the app remounts and the technician persister wires
             // up cleanly. Office users keep fast SPA navigation.
             if (user?.role === "TECHNICIAN") {
-                window.location.assign("/");
+                window.location.assign(HOME_PATH);
             } else {
-                router.push("/");
+                router.push(HOME_PATH);
             }
         } catch (err: any) {
             setError(err.response?.data?.message || "Login failed");

@@ -118,7 +118,7 @@ export function TechnicianView({ user }: TechnicianViewProps) {
         }
     }, [assignedJobs, nextJob, selectedJobId]);
 
-    // Deep link from My Schedule ("Finish" → /?job=<id>) opens that job's field
+    // Deep link from My Schedule ("Finish" → /home?job=<id>) opens that job's field
     // flow once the list has it. The param is dropped so a reload or back
     // doesn't reopen it.
     const deepLinkHandled = useRef(false);

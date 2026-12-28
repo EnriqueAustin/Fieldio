@@ -25,9 +25,10 @@ import { NavProgress } from "./nav-progress";
 import { ViewSwitch } from "./view-switch";
 import { markNavPending, useNavPending } from "../../store/nav-pending";
 import { useQueryClient } from "@tanstack/react-query";
-import { PERSIST_KEY, savedFieldActions, unsyncedFieldActions } from "../../app/providers";
+import { PERSIST_KEY, savedFieldActions, unsyncedFieldActions } from "../../app/(app)/providers";
 import { clearDeviceDataForUser, countPendingPhotos } from "../../lib/offline-db";
 import { toast } from "../ui/use-toast";
+import { homeJobPath } from "../../lib/home-path";
 
 interface SearchResults {
     customers: Array<{ id: string; name: string; email: string | null; phone: string | null }>;
@@ -120,7 +121,7 @@ function GlobalSearch({ isTechnician = false }: { isTechnician?: boolean }) {
                                 <div>
                                     <div className="px-4 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Jobs</div>
                                     {results.jobs.map((j) => (
-                                        <button key={j.id} onClick={() => go(isTechnician ? `/?job=${j.id}` : `/jobs/${j.id}`)} className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-slate-50">
+                                        <button key={j.id} onClick={() => go(isTechnician ? homeJobPath(j.id) : `/jobs/${j.id}`)} className="flex w-full items-center gap-3 px-4 py-2 text-left hover:bg-slate-50">
                                             <Briefcase className="h-4 w-4 text-slate-400 shrink-0" />
                                             <div className="min-w-0">
                                                 <div className="text-sm font-medium truncate">{j.title}</div>
@@ -234,7 +235,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const pendingHref = useNavPending((s) => s.pendingHref);
     const current = pendingHref ?? pathname;
     const isActive = (href: string) =>
-        href === "/" ? current === "/" : current === href || current.startsWith(href + "/");
+        current === href || current.startsWith(href + "/");
 
     return (
         <div className="min-h-screen bg-[hsl(var(--background))]">

@@ -36,7 +36,7 @@ const signIn = async (person, options) => {
         await page.fill('#pin', pin);
     }
     await page.click('button[type=submit]');
-    await page.waitForURL((url) => url.pathname === '/');
+    await page.waitForURL((url) => url.pathname === '/home');
     await settle(page);
     return page;
 };
@@ -90,7 +90,7 @@ async function customersAnswerQuotes(priya) {
         await draw(page);
     }
     const signedAt = await mark();
-    await go(priya, '/');
+    await go(priya, '/home');
     await fatima.getByRole('button', { name: 'Approve & sign' }).dblclick();
     await fatima.getByText(/You approved this quote/).waitFor();
     check('Priya hears about it without a refresh', await soon(() => priya.getByText(/approved quote Q-00001/).first().isVisible(), 5000));

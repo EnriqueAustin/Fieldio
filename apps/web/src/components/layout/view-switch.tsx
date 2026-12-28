@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { HardHat, Loader2, Monitor } from "lucide-react";
 import api from "../../lib/api";
-import { unsyncedFieldActions } from "../../app/providers";
+import { unsyncedFieldActions } from "../../app/(app)/providers";
 import { useAuthStore } from "../../store/auth";
 import { toast } from "../ui/use-toast";
 
