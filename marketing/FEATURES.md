@@ -19,7 +19,7 @@ Job management software for South African trade businesses: plumbers, electricia
 - **One-tap contact.** Navigate with Google Maps or Waze, or call or WhatsApp the customer.
 - **Job status.** Assigned → on the way → on site → done. The status drives the job clock, so techs never fill in timesheets.
 - **Checklists.** Checklist notes from the office, with required items that gate completion.
-- **Forms and compliance.** Digital forms, including a Plumbing Certificate of Compliance (PIRB CoC), geyser inspection, job completion and site safety. Only permitted users can issue a CoC.
+- **Forms and compliance.** A plumbing (geyser) and an electrical CoC record: the firm's own record behind the official certificate, never the certificate itself. Firms build any other forms, such as geyser inspection or site safety, in the form builder. Only permitted users can complete a CoC record.
 - **On-site records.** Before and after photos with captions, photo markup, job files, notes, voice dictation and expenses with a receipt photo.
 - **Customer sign-off.** The customer signs on the phone before the job is closed.
 - **Parts and labour.** Techs add parts and labour from the price book and see quantities only, never prices or costs.

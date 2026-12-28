@@ -11,8 +11,6 @@ function siteOrigin(): string {
 /** The website's public address, fixed at build time (NEXT_PUBLIC_SITE_URL). */
 export const SITE_URL = siteOrigin();
 
-export const SITE_PAGES = ["/", "/free-quote-maker", "/hourly-rate-calculator", "/privacy", "/terms"];
-
 export function pageMetadata({ title, description, path }: { title: string; description: string; path: string }): Metadata {
     return {
         title,

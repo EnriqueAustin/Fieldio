@@ -13,7 +13,8 @@ mkdirSync(shots, { recursive: true });
 
 const DESKTOP = { viewport: { width: 1440, height: 900 } };
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
-const SITE_PAGES = ['/', '/free-quote-maker', '/hourly-rate-calculator', '/privacy', '/terms'];
+const SITE_PAGES = [...(await (await fetch(`${WEB}/sitemap.xml`)).text()).matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => new URL(m[1]).pathname);
+const FULL_SHOTS = ['/', '/free-quote-maker', '/hourly-rate-calculator'];
 
 let failed = 0;
 const check = (name, ok, note = '') => {
@@ -23,52 +24,101 @@ const check = (name, ok, note = '') => {
 const path = (page) => page.url().replace(WEB, '');
 
 async function website(browser) {
-    for (const [label, device] of [['desktop', DESKTOP], ['phone', PHONE], ['small phone', { ...PHONE, viewport: { width: 320, height: 640 } }]]) {
-        const context = await browser.newContext(device);
-        const page = await context.newPage();
-        const errors = [];
-        page.on('pageerror', (e) => errors.push(e.message));
-        page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-        for (const url of SITE_PAGES) {
-            const seen = [];
-            const onRequest = (r) => seen.push(r.url());
-            page.on('request', onRequest);
-            await page.goto(WEB + url, { waitUntil: 'networkidle' });
-            page.off('request', onRequest);
-            const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-            const login = page.locator('header a', { hasText: 'Log in' });
-            const box = await login.boundingBox();
-            const rightmost = box && device.viewport.width - (box.x + box.width) <= 80 && box.y < 60;
-            const viewport = await page.locator('meta[name=viewport]').getAttribute('content');
-            const problems = [
-                wide > 0 && `scrolls sideways by ${wide}px`,
-                !rightmost && 'Log in is not at the top right',
-                /maximum-scale|user-scalable/.test(viewport) && 'zoom is blocked',
-                seen.some((u) => u.includes(':3021') || u.endsWith('/sw.js') || u.includes('manifest.json')) && 'loads part of the app',
-                (await page.locator('a[href*="register"]').count()) > 0 && 'has a Register link',
-                !(await page.locator('meta[name=description]').getAttribute('content')) && 'no description',
-                !(await page.locator('meta[property="og:image"]').getAttribute('content'))?.startsWith('http') && 'no share image',
-                ...errors.splice(0),
-            ].filter(Boolean);
-            check(`${label} ${url}`, problems.length === 0, problems.join('; '));
-        }
-        if (label !== 'small phone') {
-            for (const url of SITE_PAGES.slice(0, 3)) {
-                await page.goto(WEB + url, { waitUntil: 'networkidle' });
-                const name = `${label}-${url.slice(1) || 'home'}`;
-                await page.screenshot({ path: join(shots, `${name}-top.png`) });
-                await page.evaluate(async () => {
-                    document.querySelectorAll('img').forEach((i) => (i.loading = 'eager'));
-                    for (let y = 0; y < document.body.scrollHeight; y += 600) { window.scrollTo(0, y); await new Promise((r) => setTimeout(r, 40)); }
-                    window.scrollTo(0, 0);
-                });
-                await page.waitForLoadState('networkidle');
-                await page.screenshot({ path: join(shots, `${name}-full.png`), fullPage: true });
-            }
-        }
-        await context.close();
-    }
+    const devices = [['desktop', DESKTOP], ['phone', PHONE], ['small phone', { ...PHONE, viewport: { width: 320, height: 640 } }]];
+    await Promise.all([...devices.map(([label, device]) => sitePages(browser, label, device)), linksAndTitles(), menus(browser)]);
+    await journeys(browser);
+}
 
+/** Every page is reachable, every link on it goes somewhere, and no two share a title or description. */
+async function linksAndTitles() {
+    const html = await Promise.all(SITE_PAGES.map(async (url) => [url, await (await fetch(WEB + url)).text()]));
+    const links = new Set(html.flatMap(([, text]) => [...text.matchAll(/(?:href|src)="(\/[^"#?]*)/g)].map((m) => m[1])));
+    const broken = [];
+    await Promise.all([...links].map(async (l) => (await fetch(WEB + l)).ok || broken.push(l)));
+    check(`${links.size} links on ${SITE_PAGES.length} pages`, broken.length === 0, broken.join(', '));
+    const linked = SITE_PAGES.filter((url) => !links.has(url));
+    check('every page is linked from another', linked.length === 0, linked.join(', '));
+    for (const [what, pattern] of [['title', /<title>(.*?)<\/title>/], ['description', /<meta name="description" content="(.*?)"/], ['main heading', /<h1[^>]*>(.*?)<\/h1>/s]]) {
+        const values = html.map(([, text]) => text.match(pattern)?.[1]);
+        check(`every page has its own ${what}`, values.every(Boolean) && new Set(values).size === values.length);
+    }
+    check('an unknown guide is a 404', (await fetch(`${WEB}/guides/nope`)).status === 404);
+}
+
+async function menus(browser) {
+    const phone = await browser.newPage(PHONE);
+    await phone.goto(`${WEB}/`);
+    await phone.locator('header summary').click();
+    await phone.locator('header details').getByRole('link', { name: 'Electricians' }).click();
+    await phone.waitForURL(`${WEB}/trades/electricians`);
+    check('the phone menu opens a page', !(await phone.locator('header details').getAttribute('open')));
+    await phone.close();
+
+    const page = await browser.newPage(DESKTOP);
+    await page.goto(`${WEB}/pricing`, { waitUntil: 'networkidle' });
+    const quotes = page.locator('header').getByRole('link', { name: 'Quotes and invoices' });
+    const hidden = !(await quotes.isVisible());
+    await page.locator('header').getByRole('link', { name: 'Features', exact: true }).focus();
+    await quotes.waitFor();
+    check('the Features menu opens from the keyboard', hidden);
+    const costs = async (n) => {
+        await page.locator('#users').fill(String(n));
+        return page.locator('#users ~ ul').innerText();
+    };
+    const [one, five, fifteen] = [await costs(1), await costs(5), await costs(15)];
+    check('the cost slider adds up', /R349/.test(one) && /R999/.test(five) && /R1,745/.test(five) && /R2,499/.test(fifteen) && /R5,235/.test(fifteen));
+    await costs(2);
+    check('the cost slider says when Fieldio costs more', /ServCraft and Tradify costs? less/.test(await page.locator('#cost-title').locator('xpath=ancestor::section').innerText()));
+    await page.close();
+}
+
+async function sitePages(browser, label, device) {
+    const context = await browser.newContext(device);
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+    for (const url of SITE_PAGES) {
+        const seen = [];
+        const onRequest = (r) => seen.push(r.url());
+        page.on('request', onRequest);
+        await page.goto(WEB + url, { waitUntil: 'networkidle' });
+        page.off('request', onRequest);
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        const login = page.locator('header a', { hasText: 'Log in' });
+        const box = await login.boundingBox();
+        const rightmost = box && device.viewport.width - (box.x + box.width) <= 80 && box.y < 60;
+        const viewport = await page.locator('meta[name=viewport]').getAttribute('content');
+        const problems = [
+            wide > 0 && `scrolls sideways by ${wide}px`,
+            !rightmost && 'Log in is not at the top right',
+            /maximum-scale|user-scalable/.test(viewport) && 'zoom is blocked',
+            seen.some((u) => u.includes(':3021') || u.endsWith('/sw.js') || u.includes('manifest.json')) && 'loads part of the app',
+            (await page.locator('a[href^="/register"]').count()) > 0 && 'has a Register link',
+            !(await page.locator('meta[name=description]').getAttribute('content')) && 'no description',
+            !(await page.locator('meta[property="og:image"]').getAttribute('content'))?.startsWith('http') && 'no share image',
+            ...errors.splice(0),
+        ].filter(Boolean);
+        check(`${label} ${url}`, problems.length === 0, problems.join('; '));
+    }
+    if (label !== 'small phone') {
+        for (const url of FULL_SHOTS) {
+            await page.goto(WEB + url, { waitUntil: 'networkidle' });
+            const name = `${label}-${url.slice(1) || 'home'}`;
+            await page.screenshot({ path: join(shots, `${name}-top.png`) });
+            await page.evaluate(async () => {
+                document.querySelectorAll('img').forEach((i) => (i.loading = 'eager'));
+                for (let y = 0; y < document.body.scrollHeight; y += 600) { window.scrollTo(0, y); await new Promise((r) => setTimeout(r, 40)); }
+                window.scrollTo(0, 0);
+            });
+            await page.waitForLoadState('networkidle');
+            await page.screenshot({ path: join(shots, `${name}-full.png`), fullPage: true });
+        }
+    }
+    await context.close();
+}
+
+async function journeys(browser) {
     const page = await browser.newPage(DESKTOP);
     await page.goto(`${WEB}/`);
     await page.locator('header a', { hasText: 'Log in' }).click();

@@ -1,18 +1,22 @@
+/** A WhatsApp chat with Fieldio, with the first message already typed. */
+export const waLink = (text: string) => `https://wa.me/27738595637?text=${encodeURIComponent(text)}`;
+
 export const whatsapp = {
     display: "073 859 5637",
-    href: `https://wa.me/27738595637?text=${encodeURIComponent("Hi, I'd like to start a Fieldio free trial.")}`,
+    href: waLink("Hi, I'd like to start a Fieldio free trial."),
 };
 
-export const foundingHref = `https://wa.me/27738595637?text=${encodeURIComponent("Hi, I'd like the Fieldio founding offer: Team at R499 a month.")}`;
+export const foundingHref = waLink("Hi, I'd like the Fieldio founding offer: Team at R499 a month.");
+export const rateTrialHref = waLink("Hi, I used the hourly rate calculator and I'd like to start a Fieldio free trial.");
+export const quoteTrialHref = waLink("Hi, I used the free quote maker and I'd like to start a Fieldio free trial.");
+export const demoHref = waLink("Hi, I'd like to see Fieldio before I start a trial. Can you show me how it works?");
 
-export const rateTrialHref = `https://wa.me/27738595637?text=${encodeURIComponent("Hi, I used the hourly rate calculator and I'd like to start a Fieldio free trial.")}`;
-
-export const quoteTrialHref = `https://wa.me/27738595637?text=${encodeURIComponent("Hi, I used the free quote maker and I'd like to start a Fieldio free trial.")}`;
+export type Faq = { q: string; a: string };
 
 export const meta = {
     title: "Job management software for South African trades | Fieldio",
     description:
-        "Job management software for plumbers, electricians and other trades. Quotes, scheduling, CoCs and VAT invoices in rand. Free 14-day trial on WhatsApp.",
+        "Job management software for plumbers, electricians and other trades. Quotes, scheduling, CoC records and VAT invoices in rand. Free 14-day trial on WhatsApp.",
 };
 
 export const plans = [
@@ -58,6 +62,7 @@ export const featureGroups = [
             "Google Maps, Waze, call or WhatsApp the customer in one tap",
             "Status drives the job clock, so no timesheets",
             "Checklists with required items before completion",
+            "Plumbing and electrical CoC records, plus forms you build",
             "Before and after photos, markup, files, notes, voice dictation",
             "Expenses with a receipt photo",
             "Customer signs on the phone before the job closes",
@@ -108,8 +113,8 @@ export const faqs = [
         a: "No. Techs add parts and labour from your price book, but they only see items and quantities. Prices and costs stay with the office.",
     },
     {
-        q: "Can we issue a plumbing CoC from the app?",
-        a: "Yes. Fieldio has a digital Plumbing Certificate of Compliance (PIRB CoC) form, plus geyser inspection, job completion and site safety forms. You choose which people are allowed to issue a CoC.",
+        q: "Can we do our CoCs in Fieldio?",
+        a: "Fieldio keeps your record of the job behind the certificate: test results or geyser checks, photos, the official CoC number and a signature. The official certificate is still issued through the PIRB, or by a registered person for electrical work. You choose who in your team may complete a CoC record.",
     },
     {
         q: "Does it work with Sage or Xero?",
