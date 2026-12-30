@@ -190,7 +190,7 @@ export function RateCalculator({ pageUrl, trialHref }: { pageUrl: string; trialH
                         rel="noopener"
                         className="font-semibold text-white underline decoration-white/50 underline-offset-4 hover:decoration-white"
                     >
-                        Try it free for 14 days
+                        Try it free for 30 days
                     </a>
                 </p>
             </section>

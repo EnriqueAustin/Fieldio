@@ -1,10 +1,13 @@
-import { Check, ChevronDown, CloudOff, EyeOff, Lock, MapPin, Plus, Timer } from "lucide-react";
+import { CloudOff, EyeOff, Lock, MapPin, Plus, Timer } from "lucide-react";
 import { HomeEffects } from "@/components/site/home-effects";
 import { JsonLd } from "@/components/site/json-ld";
 import { OfficeTabs } from "@/components/site/office-tabs";
+import { PricingCards } from "@/components/site/pricing-cards";
 import { Phone, Screenshot } from "@/components/site/screenshot";
+import { MoreLink } from "@/components/site/ui";
 import { WhatsAppButton } from "@/components/site/whatsapp-button";
-import { faqs, featureGroups, foundingHref, meta, plans, whatsapp } from "@/lib/site/content";
+import { demoHref, faqs, meta, plans, whatsapp } from "@/lib/site/content";
+import { tradeLinks } from "@/lib/site/nav";
 import { SITE_URL, pageMetadata } from "@/lib/site/seo";
 
 export const metadata = pageMetadata({ ...meta, path: "/" });
@@ -60,11 +63,6 @@ const steps = [
     },
 ];
 
-const formsAlt =
-    "Forms and compliance list on the technician app: Plumbing Certificate of Compliance (PIRB CoC), geyser inspection report, job completion report and site safety assessment.";
-
-const rand = (n: number) => `R${n.toString().replace(/\B(?=(\d{3})+$)/g, ",")}`;
-
 const home = `${SITE_URL}/`;
 const jsonLd = {
     "@context": "https://schema.org",
@@ -119,13 +117,23 @@ export default function HomePage() {
                 <div className="mt-8 grid gap-8 lg:mt-12 lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_1fr] lg:gap-x-16 lg:gap-y-7 xl:grid-cols-[minmax(0,1fr)_24rem]">
                     <div className="flex flex-col gap-7 lg:col-start-1 lg:row-start-1">
                         <p className="text-pretty max-w-[40ch] text-[clamp(1.125rem,1.6vw,1.5rem)] leading-normal text-ink-soft">
-                            Software for plumbers, electricians and other trades: quotes, scheduling, plumbing CoCs and VAT invoices in rand. Your techs get a
+                            Software for plumbers, electricians and other trades: quotes, scheduling, CoC records and VAT invoices in rand. Your techs get a
                             phone app that keeps their jobs on hand when the signal drops.
                         </p>
                         <div className="flex flex-col items-start gap-3">
-                            <WhatsAppButton />
+                            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                                <WhatsAppButton />
+                                <a
+                                    href={demoHref}
+                                    target="_blank"
+                                    rel="noopener"
+                                    className="inline-flex min-h-11 items-center font-semibold underline decoration-ink/30 underline-offset-4 hover:decoration-ink"
+                                >
+                                    Ask for a demo first
+                                </a>
+                            </div>
                             <p className="text-[0.95rem] text-mute">
-                                14 days free. We set it up with you on WhatsApp, <span className="whitespace-nowrap tabular-nums">073 859 5637</span>.
+                                30 days free. We set it up with you on WhatsApp, <span className="whitespace-nowrap tabular-nums">073 859 5637</span>.
                             </p>
                         </div>
                     </div>
@@ -147,6 +155,19 @@ export default function HomePage() {
                     </p>
                 </div>
             </section>
+
+            <nav aria-label="Trades" className="border-t border-line">
+                <ul className="mx-auto grid max-w-[84rem] px-5 sm:grid-cols-2 sm:gap-x-10 sm:px-8 lg:grid-cols-5 lg:gap-x-8 lg:py-6">
+                    {tradeLinks.map((t) => (
+                        <li key={t.href} className="border-b border-line last:border-0 lg:border-0">
+                            <a href={t.href} className="group/trade block py-4">
+                                <span className="block text-lg font-semibold group-hover/trade:text-brand">{t.label}</span>
+                                <span className="block leading-snug text-mute">{t.blurb}</span>
+                            </a>
+                        </li>
+                    ))}
+                </ul>
+            </nav>
 
             <section id="how" aria-labelledby="how-title" className="border-t border-line bg-white">
                 <div className="mx-auto max-w-[84rem] px-5 py-16 sm:px-8 lg:py-28">
@@ -226,6 +247,12 @@ export default function HomePage() {
                     <div className="mt-12">
                         <OfficeTabs />
                     </div>
+                    <a
+                        href="/features/scheduling"
+                        className="mt-8 inline-flex min-h-11 items-center font-semibold underline decoration-white/50 underline-offset-4 hover:decoration-white"
+                    >
+                        More on scheduling and dispatch
+                    </a>
                 </div>
             </section>
 
@@ -273,6 +300,9 @@ export default function HomePage() {
                                 </div>
                             </li>
                         </ul>
+                        <div className="mt-8">
+                            <MoreLink href="/features/technician-app">See the technician app</MoreLink>
+                        </div>
                     </div>
                     <div className="hidden grid-cols-2 items-start gap-4 sm:grid sm:gap-6">
                         <Phone
@@ -291,34 +321,30 @@ export default function HomePage() {
             </section>
 
             <section aria-labelledby="coc-title" className="bg-copper-wash">
-                <div className="mx-auto grid max-w-[84rem] gap-12 px-5 py-16 sm:px-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:items-center lg:gap-20 lg:py-28">
-                    <div className="order-2 lg:order-1">
-                        <Phone name="phone-tech-forms-coc" alt={formsAlt} className="mx-auto max-w-[19rem] sm:hidden" sizes="19rem" />
-                        <div className="hidden overflow-hidden rounded-3xl bg-white shadow-[0_24px_50px_-30px_rgb(154_85_38/0.5)] ring-1 ring-copper/20 sm:block">
-                            <div className="aspect-[5/4] overflow-hidden">
-                                <Screenshot
-                                    name="phone-tech-forms-coc"
-                                    alt={formsAlt}
-                                    sizes="(min-width: 1024px) 40vw, 100vw"
-                                    className="h-auto w-full -translate-y-[8%] scale-[1.06] origin-top"
-                                />
-                            </div>
-                        </div>
-                    </div>
+                <div className="mx-auto grid max-w-[84rem] gap-12 px-5 py-16 sm:px-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-center lg:gap-16 lg:py-28">
+                    <Screenshot
+                        name="desktop-coc-register"
+                        alt="CoC register listing certificate records by number, customer, technician and date."
+                        sizes="(min-width: 1024px) 58vw, 100vw"
+                        className="order-2 block h-auto w-full rounded-xl bg-white shadow-[0_24px_50px_-30px_rgb(154_85_38/0.5)] ring-1 ring-copper/20 sm:rounded-2xl lg:order-1"
+                    />
                     <div className="order-1 lg:order-2">
                         <h2 id="coc-title" className="text-balance text-[clamp(2rem,4.2vw,3.6rem)] font-[680] leading-[1.03] tracking-[-0.025em]">
-                            Plumbing CoCs filled in on site, kept with the job
+                            Find any CoC in seconds
                         </h2>
                         <p className="mt-5 max-w-[48ch] text-lg leading-relaxed text-ink-soft">
-                            Fieldio includes a digital Plumbing Certificate of Compliance (PIRB CoC), plus geyser inspection, job completion and site safety
-                            forms. For other trades, the checklists, job completion and site safety forms work the same way.
+                            Your team fills in the plumbing or electrical CoC record on site: checks, test results, photos, the official certificate number and a
+                            signature. Search for it later by number, customer or address.
                         </p>
                         <p className="mt-6 flex max-w-[48ch] gap-3 text-lg leading-relaxed">
                             <Lock aria-hidden="true" className="mt-1 size-5 shrink-0 text-copper-deep" />
                             <span>
-                                <strong className="font-semibold">Only the people you allow can issue a CoC.</strong>
+                                <strong className="font-semibold">Only the people you allow can complete a CoC record.</strong>
                             </span>
                         </p>
+                        <div className="mt-6">
+                            <MoreLink href="/features/coc-and-forms">See CoCs and forms</MoreLink>
+                        </div>
                     </div>
                 </div>
             </section>
@@ -366,36 +392,43 @@ export default function HomePage() {
                             <li>
                                 <strong className="font-semibold text-ink">Sage-ready exports</strong> with a reconciliation report.
                             </li>
+                            <li>
+                                <MoreLink href="/features/quotes-and-invoices">See quotes and invoices</MoreLink>
+                            </li>
                         </ul>
                     </div>
                 </div>
             </section>
 
-            <section aria-labelledby="all-title" className="border-y border-line bg-white">
-                <div className="mx-auto max-w-[84rem] px-5 py-16 sm:px-8 lg:py-24">
-                    <h2 id="all-title" className="text-[clamp(1.6rem,2.8vw,2.4rem)] font-[680] leading-tight tracking-[-0.02em]">
-                        Also in Fieldio
-                    </h2>
-                    <div className="mt-10 grid gap-x-10 gap-y-12 sm:grid-cols-2 xl:grid-cols-4">
-                        {featureGroups.map((g) => (
-                            <details key={g.title} data-feature-group open className="group/f">
-                                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 border-b border-ink pb-3 text-lg font-semibold md:pointer-events-none [&::-webkit-details-marker]:hidden">
-                                    <h3>{g.title}</h3>
-                                    <ChevronDown
-                                        aria-hidden="true"
-                                        className="size-5 text-brand transition-transform group-open/f:rotate-180 motion-reduce:transition-none md:hidden"
-                                    />
-                                </summary>
-                                <ul className="mt-4 flex flex-col gap-3 text-[0.98rem] leading-snug text-ink-soft">
-                                    {g.items.map((item) => (
-                                        <li key={item} className="flex gap-2.5">
-                                            <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-brand" />
-                                            {item}
-                                        </li>
-                                    ))}
-                                </ul>
-                            </details>
-                        ))}
+            <section aria-labelledby="customer-title" className="border-y border-line bg-white">
+                <div className="mx-auto grid max-w-[84rem] gap-12 px-5 py-16 sm:px-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,34rem)] lg:items-center lg:gap-20 lg:py-28">
+                    <div>
+                        <h2 id="customer-title" className="text-balance text-[clamp(2rem,4.2vw,3.6rem)] font-[680] leading-[1.03] tracking-[-0.025em]">
+                            Customers help themselves, so your phone rings less
+                        </h2>
+                        <p className="mt-5 max-w-[50ch] text-lg leading-relaxed text-ink-soft">
+                            They book a visit on your booking page, follow the tech on the way, approve the quote and see their invoices. It all opens from a link,
+                            with no app or password.
+                        </p>
+                        <div className="mt-6 flex flex-col items-start">
+                            <MoreLink href="/features/customers">See customers and bookings</MoreLink>
+                            <MoreLink href="/features">See everything in Fieldio</MoreLink>
+                        </div>
+                    </div>
+                    <div className="grid grid-cols-2 items-start gap-4 sm:gap-8">
+                        <Phone
+                            compact
+                            name="phone-customer-booking"
+                            alt="Booking page where a customer picks a day and time slot."
+                            sizes="(min-width: 1024px) 16rem, 45vw"
+                        />
+                        <Phone
+                            compact
+                            name="phone-customer-portal"
+                            alt="Customer portal showing jobs, invoices and the balance owing."
+                            className="mt-10"
+                            sizes="(min-width: 1024px) 16rem, 45vw"
+                        />
                     </div>
                 </div>
             </section>
@@ -410,43 +443,12 @@ export default function HomePage() {
                     </p>
                 </div>
 
-                <div className="mt-12 grid gap-4 md:grid-cols-3">
-                    {plans.map((p) => {
-                        const featured = "founding" in p;
-                        return (
-                            <div
-                                key={p.name}
-                                className={`flex min-w-0 flex-col rounded-3xl p-6 sm:p-8 ${featured ? "bg-ink text-white" : "bg-white ring-1 ring-line"}`}
-                            >
-                                <h3 className="text-xl font-semibold">{p.name}</h3>
-                                <p className={`mt-1 ${featured ? "text-white/70" : "text-mute"}`}>{p.users}</p>
-                                <p className="mt-8 flex flex-wrap items-baseline gap-x-1.5">
-                                    <span className="tabular-nums text-[2.8rem] font-[720] leading-none tracking-[-0.02em]">{rand(p.price)}</span>
-                                    <span className={featured ? "text-white/70" : "text-mute"}>per month</span>
-                                </p>
-                                <p className={`mt-5 leading-relaxed ${featured ? "text-white/80" : "text-ink-soft"}`}>{p.fit}</p>
-                                {"founding" in p && (
-                                    <p className="mt-6 rounded-2xl bg-copper-deep px-4 py-3.5 leading-snug text-white">
-                                        <strong className="font-semibold">Founding offer:</strong> the first 10 firms get Team at{" "}
-                                        <span className="tabular-nums font-semibold">{rand(p.founding)}</span> a month for the first 12 months, then{" "}
-                                        <span className="tabular-nums font-semibold">R749</span> for as long as they stay.
-                                        <a
-                                            href={foundingHref}
-                                            target="_blank"
-                                            rel="noopener"
-                                            className="mt-2 inline-flex min-h-11 items-center font-semibold underline decoration-white/60 underline-offset-4 hover:decoration-white"
-                                        >
-                                            Ask for the founding offer
-                                        </a>
-                                    </p>
-                                )}
-                            </div>
-                        );
-                    })}
+                <div className="mt-12">
+                    <PricingCards />
                 </div>
                 <div className="mt-10 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:gap-6">
                     <WhatsAppButton />
-                    <p className="text-[0.95rem] text-mute">Every plan starts with 14 days free.</p>
+                    <MoreLink href="/pricing">Compare the cost for your team</MoreLink>
                 </div>
             </section>
 
@@ -521,7 +523,7 @@ export default function HomePage() {
                             >
                                 {whatsapp.display}
                             </a>
-                            . We'll set up your company with you, and you get 14 days free.
+                            . We'll set up your company with you, and you get 30 days free.
                         </p>
                     </div>
                     <WhatsAppButton variant="light" className="self-start lg:self-auto" />

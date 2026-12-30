@@ -9,8 +9,8 @@
  *   Local:
  *     npx tsx scripts/create-company.ts --company "..." --email ... --first ... --last ...
  *
- * Starts a 14-day trial on the Team plan unless told otherwise:
- *   --plan solo|team|crew   --trial-days 14   --trade plumbing|electrical (loads the starter pack)
+ * Starts a 30-day trial on the Team plan unless told otherwise:
+ *   --plan solo|team|crew   --trial-days 30   --trade plumbing|electrical (loads the starter pack)
  * Use set-plan.ts to change the plan or mark the company as paid later.
  *
  * Prints a temporary password once. Ask the owner to change it after signing in
@@ -33,7 +33,7 @@ async function main() {
     const firstName = arg('first')?.trim() || undefined;
     const lastName = arg('last')?.trim() || undefined;
     if (!companyName || !email) {
-        console.error('Usage: --company "Company name" --email owner@example.co.za [--first Name --last Surname] [--plan solo|team|crew] [--trial-days 14] [--trade plumbing|electrical]');
+        console.error('Usage: --company "Company name" --email owner@example.co.za [--first Name --last Surname] [--plan solo|team|crew] [--trial-days 30] [--trade plumbing|electrical]');
         process.exit(2);
     }
 

@@ -2,7 +2,7 @@
 
 ## Who it's for and where they come from
 
-Owners of South African plumbing, electrical and other trade businesses, mostly arriving from a Facebook group post on a phone. They give the page a few seconds. The one action: start a free 14-day trial on WhatsApp (073 859 5637).
+Owners of South African plumbing, electrical and other trade businesses, mostly arriving from a Facebook group post on a phone. They give the page a few seconds. The one action: start a free 30-day trial on WhatsApp (073 859 5637).
 
 ## Stack
 
@@ -25,7 +25,7 @@ What we borrow:
 
 - **A lifecycle walk-through** (Tradify's six steps): one job from booked to invoiced, each step with a real screenshot. This becomes the page's spine.
 - **Local proof stated plainly** (ServCraft): offline use, rand pricing, Sage, CoC. Our version is stronger on compliance (PIRB CoC with permission control) and tech pricing privacy.
-- **A reassurance line under the action**: "14 days free. We set it up with you on WhatsApp."
+- **A reassurance line under the action**: "30 days free. We set it up with you on WhatsApp."
 - **Pricing on the page** (Fergus) in rand, flat per business, which is a real difference from per-user peers.
 
 What we avoid:

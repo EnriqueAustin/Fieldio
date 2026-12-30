@@ -68,8 +68,17 @@ describe('when an account is read-only', () => {
     });
 
     it('a trial runs to the end of its last day in South Africa', () => {
-        expect(trialEnd(14, new Date('2027-01-01T23:30:00Z')).toISOString()).toBe('2027-01-16T21:59:59.000Z');
+        expect(trialEnd(30, new Date('2027-01-01T23:30:00Z')).toISOString()).toBe('2027-02-01T21:59:59.000Z');
         expect(newTrial('SOLO')).toMatchObject({ plan: 'SOLO', userLimit: 1, billingStatus: 'TRIAL' });
+    });
+
+    it('a new company gets 30 days free', () => {
+        vi.useFakeTimers({ now: new Date('2027-01-01T10:00:00Z') });
+        try {
+            expect(newTrial().trialEndsAt.toISOString()).toBe('2027-01-31T21:59:59.000Z');
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
 

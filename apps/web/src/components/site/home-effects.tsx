@@ -30,10 +30,6 @@ export function HomeEffects() {
         steps.forEach((s) => journey.observe(s));
         observers.push(journey);
 
-        if (!window.matchMedia("(min-width: 768px)").matches) {
-            document.querySelectorAll("[data-feature-group]").forEach((d) => d.removeAttribute("open"));
-        }
-
         const bar = document.querySelector<HTMLElement>("[data-sticky-cta]");
         const top = document.getElementById("top");
         const end = document.getElementById("start");
