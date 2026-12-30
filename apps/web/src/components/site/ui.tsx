@@ -31,7 +31,7 @@ export function TrialActions() {
                     Ask for a demo first
                 </a>
             </div>
-            <p className="text-[0.95rem] text-mute">14 days free. We set it up with you.</p>
+            <p className="text-[0.95rem] text-mute">30 days free. We set it up with you.</p>
         </div>
     );
 }
@@ -110,7 +110,7 @@ export function ClosingCta({ title = "Try it on next week's jobs" }: { title?: s
                     </h2>
                     <p className="mt-5 max-w-[44ch] text-lg leading-relaxed">
                         WhatsApp us on <span className="whitespace-nowrap tabular-nums">{whatsapp.display}</span>. We'll set up your company with you, and
-                        you get 14 days free.
+                        you get 30 days free.
                     </p>
                 </div>
                 <WhatsAppButton variant="light" className="self-start lg:self-auto" />

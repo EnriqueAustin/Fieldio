@@ -12,7 +12,7 @@
  *   --plan solo|team|crew   also sets that plan's user limit
  *   --users 8 | none        a different limit from the plan's own
  *   --paid                  paying customer: full access, no end date
- *   --trial-days 14         trial that ends that many days from today
+ *   --trial-days 30         trial that ends that many days from today
  *   --unpaid                read-only now, nothing deleted
  */
 import { prisma } from '@fieldio/database';

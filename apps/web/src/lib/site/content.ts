@@ -16,7 +16,7 @@ export type Faq = { q: string; a: string };
 export const meta = {
     title: "Job management software for South African trades | Fieldio",
     description:
-        "Job management software for plumbers, electricians and other trades. Quotes, scheduling, CoC records and VAT invoices in rand. Free 14-day trial on WhatsApp.",
+        "Job management software for plumbers, electricians and other trades. Quotes, scheduling, CoC records and VAT invoices in rand. Free 30-day trial on WhatsApp.",
 };
 
 export const plans = [
@@ -98,10 +98,10 @@ export const featureGroups = [
 export const faqs = [
     {
         q: "How does the free trial work?",
-        a: "Send us a WhatsApp on 073 859 5637. We set up your company with you and you use Fieldio free for 14 days.",
+        a: "Send us a WhatsApp on 073 859 5637. We set up your company with you and you use Fieldio free for 30 days.",
     },
     {
-        q: "What happens after the 14 days?",
+        q: "What happens after the 30 days?",
         a: "If you carry on, you pay the monthly price for your plan. If you don't, your account becomes read-only and nothing is deleted. You can still sign in, see your records and export your books, but you can't add or change anything.",
     },
     {

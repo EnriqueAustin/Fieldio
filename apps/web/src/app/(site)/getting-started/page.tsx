@@ -9,7 +9,7 @@ export const metadata = pageMetadata({
 });
 
 const steps = [
-    { title: "Send us a WhatsApp", body: "Tell us your trade and how many people you have. We create your company and send you a login. Your 14 days start then." },
+    { title: "Send us a WhatsApp", body: "Tell us your trade and how many people you have. We create your company and send you a login. Your 30 days start then." },
     { title: "Add your trade pack", body: "Plumbers and electricians start with job types, checklists, a price book and customer messages. Set your own prices before you quote." },
     { title: "Bring your customers and prices", body: "Save your lists as CSV files from Excel or Google Sheets and import them. There is a template for each." },
     { title: "Add your details", body: "Your logo, bank details, VAT number if you have one, and business hours. These go on your quotes and invoices." },

@@ -8,7 +8,7 @@ export const foundingHref = `https://wa.me/27738595637?text=${encodeURIComponent
 export const meta = {
   title: "Fieldio: job management for South African trades",
   description:
-    "Quotes, scheduling, plumbing CoCs and VAT invoices in rand, with a phone app that keeps jobs on hand when signal drops. Start a free 14-day trial on WhatsApp.",
+    "Quotes, scheduling, plumbing CoCs and VAT invoices in rand, with a phone app that keeps jobs on hand when signal drops. Start a free 30-day trial on WhatsApp.",
 };
 
 // Prices are flat per business per month. VAT wording is still undecided: add it here once settled.
@@ -91,7 +91,7 @@ export const featureGroups = [
 export const faqs = [
   {
     q: "How does the free trial work?",
-    a: "Send us a WhatsApp on 073 859 5637. We set up your company with you and you use Fieldio free for 14 days.",
+    a: "Send us a WhatsApp on 073 859 5637. We set up your company with you and you use Fieldio free for 30 days.",
   },
   {
     q: "What happens when my tech has no signal?",

@@ -8,7 +8,7 @@ import { CheckList, ClosingCta, FaqSection, MoreLink, TrialActions, h1Class, h2C
 
 export const metadata = pageMetadata({
     title: "Pricing: from R349 a month, not per user | Fieldio",
-    description: "One flat monthly price for your business. Solo R349, Team R999 for up to 5 users, Crew R2,499 for up to 15. Every feature included. 14 days free.",
+    description: "One flat monthly price for your business. Solo R349, Team R999 for up to 5 users, Crew R2,499 for up to 15. Every feature included. 30 days free.",
     path: "/pricing",
 });
 
@@ -25,7 +25,7 @@ const included = [
 
 const faqs: Faq[] = [
     { q: "Who counts as a user?", a: "Anyone with a login: you, your office staff, your techs and your bookkeeper. Customers who use the portal or booking page don't count. When someone leaves, deactivate them and their place opens up." },
-    { q: "Which plan is the trial on?", a: "The trial runs on Team, with up to 5 users, for 14 days. Choose your plan when it ends." },
+    { q: "Which plan is the trial on?", a: "The trial runs on Team, with up to 5 users, for 30 days. Choose your plan when it ends." },
     { q: "What happens when the trial ends?", a: "If you carry on, you pay the monthly price for your plan. If you don't, your account becomes read-only. You can still sign in, see your records and export them, and nothing is deleted." },
     { q: "Can I change plans?", a: "Yes. WhatsApp us when your team grows or shrinks and we'll move you." },
     { q: "Are there costs outside Fieldio?", a: "If you take payments online, PayFast or Stripe charge you their own fees." },

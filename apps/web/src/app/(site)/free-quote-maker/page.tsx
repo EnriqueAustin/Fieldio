@@ -83,7 +83,7 @@ export default function FreeQuoteMakerPage() {
                             rel="noopener"
                             className="font-semibold underline decoration-ink/40 underline-offset-4 hover:decoration-ink"
                         >
-                            Try it free for 14 days
+                            Try it free for 30 days
                         </a>
                     </p>
                     <p className="mt-5 text-lg">

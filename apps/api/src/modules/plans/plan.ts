@@ -7,7 +7,7 @@ export const PLANS = {
 } as const;
 
 export type PlanKey = keyof typeof PLANS;
-export const TRIAL_DAYS = 14;
+export const TRIAL_DAYS = 30;
 
 export type BillingState = {
     plan?: PlanKey | null;

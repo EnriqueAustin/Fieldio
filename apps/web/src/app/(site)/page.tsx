@@ -133,7 +133,7 @@ export default function HomePage() {
                                 </a>
                             </div>
                             <p className="text-[0.95rem] text-mute">
-                                14 days free. We set it up with you on WhatsApp, <span className="whitespace-nowrap tabular-nums">073 859 5637</span>.
+                                30 days free. We set it up with you on WhatsApp, <span className="whitespace-nowrap tabular-nums">073 859 5637</span>.
                             </p>
                         </div>
                     </div>
@@ -523,7 +523,7 @@ export default function HomePage() {
                             >
                                 {whatsapp.display}
                             </a>
-                            . We'll set up your company with you, and you get 14 days free.
+                            . We'll set up your company with you, and you get 30 days free.
                         </p>
                     </div>
                     <WhatsAppButton variant="light" className="self-start lg:self-auto" />

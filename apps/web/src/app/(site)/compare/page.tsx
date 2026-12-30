@@ -19,7 +19,7 @@ const rows: [string, ...string[]][] = [
     ["2 users, a month", ...per(2)],
     ["5 users, a month", ...per(5)],
     ["15 users, a month", ...per(15)],
-    ["Free trial", "14 days", "14 days", "14 days"],
+    ["Free trial", "30 days", "14 days", "14 days"],
     ["Accounting", "Sage-ready file exports", "Links to Sage, Xero and QuickBooks", "Links to Xero and QuickBooks"],
     ["Extra branches", "Included", "R999 for each branch", "Not listed"],
 ];

@@ -15,8 +15,8 @@ const db = fakePrisma as any;
 const SA = 'Africa/Johannesburg';
 const sa = (local: string) => new Date(`${local}+02:00`);
 const settings = config as { TRIAL_ENDING_EMAILS: boolean };
-const START = sa('2026-12-15T10:00:00');
-const END = trialEnd(14, START); // 29 December
+const START = sa('2026-11-29T10:00:00');
+const END = trialEnd(30, START); // 29 December
 let send: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
@@ -69,7 +69,7 @@ describe('who and when', () => {
 
     it('starts again when the trial is extended', async () => {
         await trialEndingService.runSweep(sa('2026-12-26T09:00:00'));
-        db.company.rows[0].trialEndsAt = trialEnd(21, START);
+        db.company.rows[0].trialEndsAt = trialEnd(37, START);
         await trialEndingService.runSweep(sa('2026-12-29T09:00:00'));
         await trialEndingService.runSweep(sa('2027-01-02T09:00:00'));
         expect(send).toHaveBeenCalledTimes(2);

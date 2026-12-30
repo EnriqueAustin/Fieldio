@@ -242,7 +242,7 @@ Postgres and the API should show healthy. The API applies database migrations it
 fieldio exec api node dist/create-company.js --company "Test Plumbing" --email you@yourdomain.co.za --first Enrique --last Austin --plan team --trade plumbing
 ```
 
-`--plan` is solo, team or crew, `--trade` is plumbing or electrical and loads that trade’s starter pack, and `--trial-days` changes the 14-day trial.
+`--plan` is solo, team or crew, `--trade` is plumbing or electrical and loads that trade’s starter pack, and `--trial-days` changes the 30-day trial.
 
 - [ ] Upload one job photo and check it shows. That proves R2 works.
 - [ ] Do the real-phone test in DEPLOY.md section 7: install to the home screen, get a job alert with the app closed, work a job in airplane mode with a photo and a signature, then check it syncs.

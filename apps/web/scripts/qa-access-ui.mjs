@@ -30,7 +30,7 @@ const email = `owner.${run}@qa.example.test`;
 const created = operator('create-company', '--company', `Ndlovu Plumbing QA ${run}`, '--email', email, '--first', 'Thabo', '--last', 'Ndlovu', '--plan', 'team');
 const password = /Password: (\S+)/.exec(created)[1];
 const companyId = /\(([0-9a-f-]{36})\)/.exec(created)[1];
-check('create-company starts a Team trial', /Team, up to 5 people, 14-day trial/.test(created), created.replace(password, '***'));
+check('create-company starts a Team trial', /Team, up to 5 people, 30-day trial/.test(created), created.replace(password, '***'));
 const setPlan = (...args) => operator('set-plan', '--company', companyId, ...args);
 
 const signedIn = await (await fetch(`${API}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) })).json();
